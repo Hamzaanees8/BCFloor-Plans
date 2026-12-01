@@ -1,4 +1,8 @@
+import path from 'path';
+import dotenv from 'dotenv';
 import { defineConfig, devices } from '@playwright/test';
+
+dotenv.config({ path: path.resolve(__dirname, 'e2e/.env.e2e') });
 
 /**
  * Playwright E2E configuration for BCF Booking, Calendar, Travel & Breaks UI Suite.

@@ -24,6 +24,10 @@
 # misc
 .DS_Store
 *.pem
+*.ppk
+*.key
+*.bak
+.aws/
 
 # debug
 npm-debug.log*

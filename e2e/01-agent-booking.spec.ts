@@ -25,7 +25,7 @@ import {
  */
 
 const TARGET_DATE_T5 = getVancouverDateOffset(5);
-const BOOK_NOW_URL = process.env.E2E_BOOK_NOW_URL || 'http://agent.localhost:3000/agent/book-now/bcf-e2e-test-org';
+const BOOK_NOW_URL = process.env.E2E_BOOK_NOW_URL || 'http://localhost:3000/agent/book-now/bcf-e2e-test-org';
 
 test.describe('Agent Booking & Privacy', () => {
   test('Guest-to-Agent book-now flow logs in, sees booked slots blocked, selects a slot, and submits a real order', async ({
