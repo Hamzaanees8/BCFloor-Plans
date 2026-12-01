@@ -229,7 +229,16 @@ const Page = () => {
               className="w-full h-full object-contain p-1"
             />
           </div>
-          {row.original.name}
+          {row.original.uuid ? (
+            <Link
+              href={`/dashboard/services/create/${row.original.uuid}`}
+              className="hover:underline cursor-pointer"
+            >
+              {row.original.name}
+            </Link>
+          ) : (
+            row.original.name
+          )}
         </div>
       ),
     },

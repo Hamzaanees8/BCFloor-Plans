@@ -46,13 +46,42 @@ export interface UpdateListingPayload {
     status?: boolean,
 }
 
-export async function GetListing(token: string) {
+export interface PaginationMeta {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    from: number | null;
+    to: number | null;
+    has_more: boolean;
+}
+
+export interface ListingQueryParams {
+    page?: number;
+    per_page?: number;
+    search?: string;
+    status?: string;
+    tour_activated?: string;
+    agent?: string;
+    sort_by?: string;
+    paginate?: boolean;
+}
+
+export interface ListingResponse {
+    status: boolean;
+    message?: string;
+    data: any[];
+    pagination?: PaginationMeta;
+}
+
+export async function GetListing(token: string, params?: ListingQueryParams): Promise<ListingResponse> {
 
     try {
         const response = await api.get(`/properties`, {
             headers: {
                 'Authorization': `Bearer ${token}`,
             },
+            params,
         });
 
         const listingsData = await response.data;
@@ -62,7 +91,7 @@ export async function GetListing(token: string) {
 
         return listingsData;
     } catch (error) {
-        console.error("Failed to fetch admin data:", error);
+        console.error("Failed to fetch listings data:", error);
         throw error;
     }
 }

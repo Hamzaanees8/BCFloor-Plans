@@ -1062,6 +1062,46 @@ textarea::placeholder {
   font-display: swap;
 }
 
+@font-face {
+  font-family: 'ACaslonProBold';
+  src: url('/fonts/ACaslonPro-Bold.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'ACaslonProItalic';
+  src: url('/fonts/ACaslonPro-Italic.otf') format('opentype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'ACaslonProRegular';
+  src: url('/fonts/ACaslonPro-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'BickhamScriptBold';
+  src: url('/fonts/BickhamScriptPro-Bold.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'BickhamScriptRegular';
+  src: url('/fonts/BickhamScriptPro-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ==========================================================================
    BcfpStandard6 Custom Fonts
    Font files live in /public/fonts/BcfpStandard6/

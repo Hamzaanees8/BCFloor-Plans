@@ -85,10 +85,24 @@ export interface UpdateServicePayload {
     _method?: string;
 }
 
-export function payloadToFormData(payload: ServicePayload): FormData {
+export function payloadToFormData(payload: Partial<ServicePayload>): FormData {
     const formData = new FormData();
 
     for (const [key, value] of Object.entries(payload)) {
+        if (key === 'product_options' && Array.isArray(value)) {
+            formData.append('sync_product_options', '1');
+            value.forEach((item, index) => {
+                if (typeof item === 'object' && item !== null) {
+                    for (const [subKey, subValue] of Object.entries(item)) {
+                        if (subValue !== undefined && subValue !== null && subValue !== '') {
+                            formData.append(`product_options[${index}][${subKey}]`, subValue as string | Blob);
+                        }
+                    }
+                }
+            });
+            continue;
+        }
+
         if (key === 'add_ons' && Array.isArray(value)) {
             formData.append('sync_add_ons', '1');
             let validIndex = 0;
@@ -361,7 +375,7 @@ export async function UpdatePackage(payload: PackagePayload, token: string, pack
     return response.data;
 }
 
-export async function UpdateService(payload: ServicePayload, token: string, serviceId: string) {
+export async function UpdateService(payload: Partial<ServicePayload>, token: string, serviceId: string) {
 
     const formData = payloadToFormData(payload)
     formData.append('_method', "PUT")

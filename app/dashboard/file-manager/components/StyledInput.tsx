@@ -1434,7 +1434,10 @@ export default function StyledInput({
           return "ArialBold, sans-serif";
         if (f.includes("arial")) return "ArialRegular, sans-serif";
         if (f.includes("caslon-bold")) return "ACaslonProBold, serif";
+        if (f.includes("caslon-italic")) return "ACaslonProItalic, serif";
         if (f.includes("caslon")) return "ACaslonProRegular, serif";
+        if (f.includes("bickham-bold")) return "BickhamScriptBold, cursive";
+        if (f.includes("bickham")) return "BickhamScriptRegular, cursive";
         if (f.includes("serif") && !f.includes("sans-serif")) return "serif";
         if (inputStyle?.fontFamily) return inputStyle.fontFamily;
         return "sans-serif";
@@ -1942,8 +1945,8 @@ export default function StyledInput({
                     "font-caslon-bold": "Caslon Pro Bold",
                     "font-caslon-regular": "Caslon Pro Regular",
                     "font-caslon-italic": "Caslon Pro Italic",
-                    "font-bickham-bold": "Bickham Script Bold",
-                    "font-bickham-regular": "Bickham Script",
+                    "font-bickham-bold": "Bickham Script Pro Bold",
+                    "font-bickham-regular": "Bickham Script Pro",
                     "font-caslon": "Caslon Pro Bold",
                     "font-bickham": "Bickham Script",
                     "font-gothic": "Gothic",
@@ -2009,6 +2012,31 @@ export default function StyledInput({
                       label: "Arial Bold",
                       value: "font-arial-bold",
                       css: "ArialBold, sans-serif",
+                    },
+                    {
+                      label: "Bickham Script Pro",
+                      value: "font-bickham-regular",
+                      css: "BickhamScriptRegular, cursive",
+                    },
+                    {
+                      label: "Bickham Script Pro Bold",
+                      value: "font-bickham-bold",
+                      css: "BickhamScriptBold, cursive",
+                    },
+                    {
+                      label: "Caslon Pro Bold",
+                      value: "font-caslon-bold",
+                      css: "ACaslonProBold, serif",
+                    },
+                    {
+                      label: "Caslon Pro Italic",
+                      value: "font-caslon-italic",
+                      css: "ACaslonProItalic, serif",
+                    },
+                    {
+                      label: "Caslon Pro Regular",
+                      value: "font-caslon-regular",
+                      css: "ACaslonProRegular, serif",
                     },
                     {
                       label: "Champagne & Limousines",

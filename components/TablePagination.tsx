@@ -11,6 +11,7 @@ interface PaginationProps<TData> {
     userType?: string;
     className?: string;
     itemsPerPage?: number;
+    totalCount?: number;
 
     // TanStack Table mode
     table?: Table<TData>;
@@ -18,6 +19,7 @@ interface PaginationProps<TData> {
     // Simple pagination mode
     onPageChange?: (page: number, paginatedData: TData[]) => void;
     initialPage?: number;
+    currentPage?: number;
 }
 
 export function Pagination<TData>({
@@ -26,12 +28,21 @@ export function Pagination<TData>({
     userType = "",
     className = "",
     itemsPerPage = 10,
+    totalCount,
     table,
     onPageChange,
     initialPage = 1,
+    currentPage: controlledCurrentPage,
 }: PaginationProps<TData>) {
     // State for simple pagination
-    const [currentPage, setCurrentPage] = useState(initialPage);
+    const [currentPage, setCurrentPage] = useState(controlledCurrentPage ?? initialPage);
+
+    // Keep currentPage in sync if controlled externally
+    useEffect(() => {
+        if (controlledCurrentPage !== undefined) {
+            setCurrentPage(controlledCurrentPage);
+        }
+    }, [controlledCurrentPage]);
 
     // Calculate values based on mode
     const isTanStackMode = !!table;
@@ -42,15 +53,19 @@ export function Pagination<TData>({
     const tanStackCurrentPage = table ? table.getState().pagination.pageIndex + 1 : 1;
 
     // Simple pagination values
-    const simpleTotalPages = Math.ceil(data.length / itemsPerPage);
-    const simpleStartIndex = (currentPage - 1) * itemsPerPage;
-    const simpleEndIndex = Math.min(simpleStartIndex + itemsPerPage, data.length);
+    const simpleTotalPages = Math.ceil((totalCount ?? data.length) / itemsPerPage);
+    const simpleStartIndex = ((controlledCurrentPage ?? currentPage) - 1) * itemsPerPage;
+    const simpleEndIndex = Math.min(simpleStartIndex + itemsPerPage, totalCount ?? data.length);
     const simpleDisplayCount = simpleEndIndex - simpleStartIndex;
 
     // Use appropriate values based on mode
     const displayCount = isTanStackMode ? tanStackDisplayCount : simpleDisplayCount;
     const totalPages = isTanStackMode ? tanStackTotalPages : simpleTotalPages;
-    const activePage = isTanStackMode ? tanStackCurrentPage : currentPage;
+    const activePage = isTanStackMode ? tanStackCurrentPage : (controlledCurrentPage ?? currentPage);
+    const totalItems = totalCount !== undefined ? totalCount : data.length;
+    const pageSize = isTanStackMode && table ? table.getState().pagination.pageSize : itemsPerPage;
+    const fromIndex = totalItems === 0 ? 0 : (activePage - 1) * pageSize + 1;
+    const toIndex = Math.min(fromIndex + displayCount - 1, totalItems);
 
     // Handle page change for simple pagination
     const handleSimplePageChange = (page: number) => {
@@ -113,14 +128,6 @@ export function Pagination<TData>({
         return [1, '...', current - 1, current, current + 1, '...', total];
     };
 
-    // Reset to page 1 when data changes (for simple pagination)
-    useEffect(() => {
-        if (!isTanStackMode && currentPage !== 1) {
-            setCurrentPage(1);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, isTanStackMode]);
-
     if (data.length === 0) {
         return null;
     }
@@ -128,7 +135,9 @@ export function Pagination<TData>({
     return (
         <div className={`flex items-center justify-between px-4 py-3 border-t ${className}`}>
             <div className="text-sm text-[#666666]">
-                Showing {displayCount} of {data.length} {dataName}
+                {totalCount !== undefined
+                    ? `Showing ${fromIndex} to ${toIndex} of ${totalItems} ${dataName}`
+                    : `Showing ${displayCount} of ${data.length} ${dataName}`}
             </div>
             <div className="flex items-center gap-2">
                 <Button

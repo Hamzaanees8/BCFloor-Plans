@@ -35,11 +35,15 @@ interface DataTableProps<TData> {
     emptyMessage?: string;
     errorMessage?: string;
     initialPagination?: PaginationState;
+    pagination?: PaginationState;
     onPaginationChange?: (pagination: PaginationState) => void;
     // White-labeling overrides
     headerBgOverride?: string;
     rowClick?: (data: TData) => void;
     autoResetPageIndex?: boolean;
+    manualPagination?: boolean;
+    pageCount?: number;
+    totalCount?: number;
 }
 
 export function DataTable<TData>({
@@ -52,38 +56,59 @@ export function DataTable<TData>({
     emptyMessage = "No Data Available",
     errorMessage = "Failed to load data.",
     initialPagination = { pageIndex: 0, pageSize: 10 },
+    pagination: controlledPagination,
     onPaginationChange,
     headerBgOverride,
     rowClick,
     autoResetPageIndex = true,
+    manualPagination = false,
+    pageCount,
+    totalCount,
 }: DataTableProps<TData>) {
     const [sorting, setSorting] = React.useState<SortingState>([]);
     const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
     const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
     const [rowSelection, setRowSelection] = React.useState({});
-    const [pagination, setPagination] = React.useState<PaginationState>(initialPagination);
+    const [internalPagination, setInternalPagination] = React.useState<PaginationState>(initialPagination);
+    const pagination = controlledPagination !== undefined ? controlledPagination : internalPagination;
 
     const role = (userType as string) || "admin";
 
     // Default header background logic using white-label CSS variables
     const headerBg = headerBgOverride || `var(--${role}-page-bg, #E4E4E4)`;
 
-    // Clamp pagination pageIndex if it exceeds the total pages available for the new data
+    const initialPageIndex = initialPagination.pageIndex;
+    const initialPageSize = initialPagination.pageSize;
+
     React.useEffect(() => {
-        if (!autoResetPageIndex && data.length > 0) {
+        if (controlledPagination === undefined) {
+            setInternalPagination({ pageIndex: initialPageIndex, pageSize: initialPageSize });
+        }
+    }, [initialPageIndex, initialPageSize, controlledPagination]);
+
+    const onPaginationChangeRef = React.useRef(onPaginationChange);
+    onPaginationChangeRef.current = onPaginationChange;
+
+    // Clamp pagination pageIndex if it exceeds the total pages available for the new data (only client-side)
+    React.useEffect(() => {
+        if (!manualPagination && !autoResetPageIndex && data.length > 0) {
             const totalPages = Math.ceil(data.length / pagination.pageSize);
             if (pagination.pageIndex >= totalPages) {
-                setPagination((prev) => ({
-                    ...prev,
+                const next = {
+                    ...pagination,
                     pageIndex: Math.max(0, totalPages - 1),
-                }));
+                };
+                setInternalPagination(next);
+                if (onPaginationChangeRef.current) onPaginationChangeRef.current(next);
             }
         }
-    }, [data.length, pagination.pageSize, pagination.pageIndex, autoResetPageIndex]);
+    }, [data.length, pagination, autoResetPageIndex, manualPagination]);
 
     const table = useReactTable({
         data,
         columns,
+        manualPagination,
+        pageCount: manualPagination ? (pageCount ?? -1) : undefined,
         state: {
             sorting,
             columnFilters,
@@ -93,7 +118,9 @@ export function DataTable<TData>({
         },
         onPaginationChange: (updater) => {
             const nextPagination = typeof updater === "function" ? updater(pagination) : updater;
-            setPagination(nextPagination);
+            if (controlledPagination === undefined) {
+                setInternalPagination(nextPagination);
+            }
             if (onPaginationChange) onPaginationChange(nextPagination);
         },
         onSortingChange: setSorting,
@@ -104,7 +131,7 @@ export function DataTable<TData>({
         getFilteredRowModel: getFilteredRowModel(),
         onColumnVisibilityChange: setColumnVisibility,
         onRowSelectionChange: setRowSelection,
-        autoResetPageIndex,
+        autoResetPageIndex: manualPagination ? false : autoResetPageIndex,
     });
 
     return (
@@ -176,6 +203,8 @@ export function DataTable<TData>({
                 data={data}
                 dataName={dataName}
                 userType={userType}
+                totalCount={totalCount}
+                currentPage={pagination.pageIndex + 1}
             />
         </div>
     );
