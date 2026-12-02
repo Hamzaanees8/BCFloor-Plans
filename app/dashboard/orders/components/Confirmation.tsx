@@ -21,7 +21,11 @@ import {
 
 import { Input } from "@/components/ui/input";
 import { Plus, File, Loader2 } from "lucide-react";
-import { GetDiscount } from "../../global-settings/global-settings";
+import {
+  isServiceEligibleForDiscount,
+  getBestEligibleCodeOrQuantityDiscount,
+  resolveServiceDiscountForItem,
+} from "../utils/discountUtils";
 import {
   CalculateRealtimeTaxPreview,
   RealtimeTaxPreviewResponseData,
@@ -64,37 +68,6 @@ export type Discount = {
     name?: string;
   }[];
 };
-
-export function isServiceEligibleForDiscount(
-  discount: Pick<Discount, "services"> | null | undefined,
-  serviceUuid?: string,
-): boolean {
-  if (!discount) return false;
-  if (!discount.services || discount.services.length === 0) return true;
-  if (!serviceUuid) return false;
-  return discount.services.some((s) => s.uuid === serviceUuid);
-}
-
-function getBestEligibleCodeOrQuantityDiscount(
-  appliedCodeDiscount: Discount | null,
-  appliedQuantityDiscounts: Discount[],
-  serviceUuid?: string,
-): Discount | null {
-  const candidates: Discount[] = [];
-  if (isServiceEligibleForDiscount(appliedCodeDiscount, serviceUuid)) {
-    candidates.push(appliedCodeDiscount!);
-  }
-  candidates.push(
-    ...appliedQuantityDiscounts.filter((d) =>
-      isServiceEligibleForDiscount(d, serviceUuid),
-    ),
-  );
-  return candidates.reduce<Discount | null>((best, curr) => {
-    const currPercent = parseFloat(curr.percentage ?? "0");
-    const bestPercent = best ? parseFloat(best.percentage ?? "0") : 0;
-    return currPercent > bestPercent ? curr : best;
-  }, null);
-}
 export interface NotificationOptions {
   notify_agent?: boolean;
   notify_vendor?: boolean;
@@ -124,7 +97,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     appliedCodeDiscount,
     setAppliedCodeDiscount,
     appliedQuantityDiscounts,
-    setAppliedQuantityDiscounts,
+    discounts,
     agentDiscount,
     total,
     setTotal,
@@ -160,7 +133,6 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     router.push("/dashboard/calendar");
   };
 
-  const [discounts, setDiscounts] = React.useState<Discount[]>([]);
   const [vendorsData, setVendorsData] = React.useState<VendorData[]>([]);
   const [createdOrderUuid, setCreatedOrderUuid] = useState<string>("");
   const [orderData, setOrderData] = React.useState<Order | null>(null);
@@ -311,160 +283,26 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
   const resolveServiceDiscount = React.useCallback(
     (sel: SelectedService) => {
       const originalPrice = getOriginalPrice(sel);
-      if (originalPrice <= 0 || sel.payment_status?.toUpperCase() === "PAID") {
-        return {
-          type: "none" as const,
-          name: "",
-          rateText: "",
-          savings: 0,
-          originalPrice,
-          netPrice: originalPrice,
-        };
-      }
-
       const totalOriginalPrice = selectedServices.reduce(
         (sum, s) => sum + getOriginalPrice(s),
         0,
       );
+      const eligiblePackageTotal = selectedServices.reduce((sum, s) => {
+        if (!isServiceInActivePackage(s)) return sum;
+        return sum + getOriginalPrice(s);
+      }, 0);
 
-      // 1. Candidate Package
-      let pkgSavings = 0;
-      let pkgRateText = "";
-      if (
-        activePackage &&
-        (Number(activePackage.discount) || 0) > 0 &&
-        isServiceInActivePackage(sel)
-      ) {
-        const rawEligibleTotal = selectedServices.reduce((sum, s) => {
-          if (!isServiceInActivePackage(s)) return sum;
-          return sum + getOriginalPrice(s);
-        }, 0);
-        if (activePackage.discount_type === "dollar") {
-          const totalDollarDisc = Math.min(
-            rawEligibleTotal,
-            Number(activePackage.discount) || 0,
-          );
-          pkgSavings =
-            rawEligibleTotal > 0
-              ? (originalPrice / rawEligibleTotal) * totalDollarDisc
-              : 0;
-          pkgRateText = `$${activePackage.discount} OFF`;
-        } else {
-          const pct = Number(activePackage.discount) || 0;
-          pkgSavings = (originalPrice * pct) / 100;
-          pkgRateText = `${pct}% OFF`;
-        }
-      }
-
-      // 2. Candidate Agent
-      let agentSavings = 0;
-      let agentRateText = "";
-      if (agentDiscount && Boolean(agentDiscount.is_active ?? true)) {
-        let isExpired = false;
-        if (agentDiscount.expiry_date) {
-          const now = new Date();
-          const exp = new Date(agentDiscount.expiry_date);
-          exp.setHours(23, 59, 59, 999);
-          if (exp.getTime() < now.getTime()) isExpired = true;
-        }
-        const minSpend = Number(agentDiscount.minimum_spend || 0);
-        const isSpendMet = minSpend <= 0 || totalOriginalPrice >= minSpend;
-
-        if (!isExpired && isSpendMet) {
-          const amt = Number(agentDiscount.amount) || 0;
-          const isPct =
-            agentDiscount.is_percentage === 1 ||
-            (agentDiscount.is_percentage as any) === true;
-          if (isPct) {
-            agentSavings = (originalPrice * amt) / 100;
-            agentRateText = `${amt}% OFF`;
-          } else {
-            agentSavings =
-              totalOriginalPrice > 0
-                ? (originalPrice / totalOriginalPrice) * amt
-                : 0;
-            agentRateText = `$${amt} OFF`;
-          }
-        }
-      }
-
-      // 3. Candidate Code / Coupon
-      let codeSavings = 0;
-      let codeRateText = "";
-      let matchedDiscountName = "";
-      const discountedPrice = calculateServicePriceAfterDiscounts(sel);
-      if (discountedPrice < originalPrice) {
-        codeSavings = originalPrice - discountedPrice;
-        const bestMatched = getBestEligibleCodeOrQuantityDiscount(
-          appliedCodeDiscount,
-          appliedQuantityDiscounts,
-          sel.uuid,
-        );
-        codeRateText = bestMatched?.percentage
-          ? `${bestMatched.percentage}% OFF`
-          : "Coupon";
-        matchedDiscountName =
-          bestMatched?.name ||
-          bestMatched?.code_key ||
-          appliedCodeDiscount?.name ||
-          appliedCodeDiscount?.code_key ||
-          "Coupon Discount";
-      }
-
-      // Line-Item Max Comparison with tie-breaker: Agent >= Package >= Code
-      const maxVal = Math.max(pkgSavings, agentSavings, codeSavings);
-      if (maxVal <= 0.001) {
-        return {
-          type: "none" as const,
-          name: "",
-          rateText: "",
-          savings: 0,
-          originalPrice,
-          netPrice: originalPrice,
-        };
-      }
-
-      if (agentSavings >= maxVal) {
-        return {
-          type: "agent" as const,
-          name: agentDiscount?.name || "Agent Discount",
-          rateText: agentRateText,
-          savings: Math.round(agentSavings * 100) / 100,
-          originalPrice,
-          netPrice: Math.max(
-            0,
-            Math.round((originalPrice - agentSavings) * 100) / 100,
-          ),
-        };
-      }
-      if (pkgSavings >= maxVal) {
-        return {
-          type: "package" as const,
-          name: activePackage?.name || "Package Discount",
-          rateText: pkgRateText,
-          savings: Math.round(pkgSavings * 100) / 100,
-          originalPrice,
-          netPrice: Math.max(
-            0,
-            Math.round((originalPrice - pkgSavings) * 100) / 100,
-          ),
-        };
-      }
-      return {
-        type: "code" as const,
-        name:
-          matchedDiscountName ||
-          appliedCodeDiscount?.name ||
-          appliedCodeDiscount?.code_key ||
-          "Coupon Discount",
-        rateText: codeRateText,
-        savings: Math.round(codeSavings * 100) / 100,
+      return resolveServiceDiscountForItem({
+        service: sel,
         originalPrice,
-        netPrice: Math.max(
-          0,
-          Math.round((originalPrice - codeSavings) * 100) / 100,
-        ),
-      };
+        totalOriginalPrice,
+        activePackage,
+        eligiblePackageTotal,
+        isServiceInPackage: isServiceInActivePackage(sel),
+        agentDiscount,
+        appliedCodeDiscount,
+        appliedQuantityDiscounts,
+      });
     },
     [
       selectedServices,
@@ -472,7 +310,6 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
       activePackage,
       isServiceInActivePackage,
       agentDiscount,
-      calculateServicePriceAfterDiscounts,
       appliedCodeDiscount,
       appliedQuantityDiscounts,
     ],
@@ -592,45 +429,6 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
       })
       .catch((err) => console.log(err.message));
   }, [orgSlug]);
-
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      console.log("Token not found.");
-      return;
-    }
-
-    GetDiscount()
-      .then((data) => setDiscounts(Array.isArray(data.data) ? data.data : []))
-      .catch((err) => console.log(err.message));
-  }, []);
-
-  useEffect(() => {
-    const validQuantityDiscounts = discounts.filter((discount) => {
-      if (discount.type !== "quantity") return false;
-
-      // ✅ check status
-      if (!discount.status) return false;
-
-      // ✅ check expiry date
-      const now = new Date();
-      const expiry = discount.expiry_date
-        ? new Date(discount.expiry_date)
-        : null;
-      if (expiry && expiry.getTime() < now.getTime()) return false;
-
-      // Count total quantity of eligible services (including matching PAID services)
-      const eligibleCount = selectedServices
-        .filter((sel) => isServiceEligibleForDiscount(discount, sel.uuid))
-        .reduce((sum, sel) => sum + (Number(sel.quantity) || 1), 0);
-
-      const requiredQty = Number(discount.quantity) || 0;
-      return eligibleCount >= requiredQty;
-    });
-
-    setAppliedQuantityDiscounts(validQuantityDiscounts);
-  }, [selectedServices, discounts, setAppliedQuantityDiscounts]);
 
   useEffect(() => {
     if (!selectedServices?.length || !services?.length) {

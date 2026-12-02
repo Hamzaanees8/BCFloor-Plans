@@ -75,12 +75,14 @@ import RefundModal from "@/app/dashboard/invoice/components/RefundModal";
 import RefundReceiptModal from "@/app/dashboard/invoice/components/RefundReceiptModal";
 import DeleteInvoiceModal from "@/app/dashboard/invoice/components/DeleteInvoiceModal";
 import InvoiceDocument from "@/app/dashboard/invoice/components/InvoiceDocument";
+import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
 
 interface OrderBillingModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   targetServiceUuid?: string;
   onNavigateToDownload?: () => void;
+  onGoToService?: (serviceUuid: string) => void;
   orderId?: string | number;
   orderUuid?: string;
   orderData?: any;
@@ -93,6 +95,7 @@ interface OrderBillingModalProps {
 export default function OrderBillingModal({
   open,
   onOpenChange,
+  onGoToService,
   orderId,
   orderUuid,
   orderData,
@@ -102,6 +105,10 @@ export default function OrderBillingModal({
 }: OrderBillingModalProps) {
   const { userType } = useAppContext();
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [selectMediaTarget, setSelectMediaTarget] = useState<{
+    serviceUuid?: string;
+    serviceName?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -496,10 +503,52 @@ export default function OrderBillingModal({
               (svc.uuid && f.service?.uuid === svc.uuid) ||
               (svc.order_service_uuid &&
                 f.service?.uuid === svc.order_service_uuid);
-            const hasMedia =
-              filesList.some(matchItem) ||
-              linksList.some((l: any) => hasLinkMedia(l) && matchItem(l));
+            const svcFiles = filesList.filter(
+              (f: any) =>
+                !f.is_hidden &&
+                (f.is_admin_approved === true || f.is_complimentary === true) &&
+                matchItem(f),
+            );
+            const svcLinks = linksList.filter(
+              (l: any) =>
+                !l.is_hidden &&
+                l.is_admin_approved === true &&
+                hasLinkMedia(l) &&
+                matchItem(l),
+            );
+            const hasMedia = svcFiles.length > 0 || svcLinks.length > 0;
             return !hasMedia;
+          })
+        : [];
+    const servicesWithoutSelectedMedia =
+      userType === "agent" && filesData
+        ? billing.services.filter((svc) => {
+            const svcStatus = (svc.status || "").toLowerCase();
+            if (
+              isPaidOrSucceeded(svcStatus) ||
+              isRefunded(svcStatus) ||
+              svcStatus === "cancelled" ||
+              svcStatus === "canceled"
+            ) {
+              return false;
+            }
+            const svcId = svc.service_id;
+            const matchItem = (f: any) =>
+              f.service?.id === svcId ||
+              f.service_id === svcId ||
+              (svc.uuid && f.service?.uuid === svc.uuid) ||
+              (svc.order_service_uuid &&
+                f.service?.uuid === svc.order_service_uuid);
+            const svcFiles = filesList.filter(
+              (f: any) =>
+                !f.is_hidden &&
+                (f.is_admin_approved === true || f.is_complimentary === true) &&
+                matchItem(f),
+            );
+            if (svcFiles.length === 0) return false;
+            return !svcFiles.some((f: any) =>
+              Boolean(f.is_agent_approved || f.is_complimentary),
+            );
           })
         : [];
     const payAllBlockedByMedia =
@@ -569,6 +618,7 @@ export default function OrderBillingModal({
       packageDiscountVal,
       packageName,
       servicesWithoutMedia,
+      servicesWithoutSelectedMedia,
       payAllBlockedByMedia,
       shouldShowPayAll,
       orderInvoiceUrl,
@@ -597,8 +647,39 @@ export default function OrderBillingModal({
   const handlePayInvoice = async (
     invoice: any,
     mode?: "on_behalf" | "self",
+    targetService?: any,
   ) => {
     if (!billing) return;
+    if (userType === "agent" && orderCalculations?.servicesWithoutSelectedMedia?.length) {
+      const blocked = targetService
+        ? orderCalculations.servicesWithoutSelectedMedia.some(
+            (s: any) =>
+              (targetService.uuid && s.uuid === targetService.uuid) ||
+              (targetService.order_service_uuid &&
+                s.order_service_uuid === targetService.order_service_uuid) ||
+              s.service_id === targetService.service_id,
+          )
+        : true;
+      if (blocked) {
+        const missingSvc = targetService
+          ? orderCalculations.servicesWithoutSelectedMedia.find(
+              (s: any) =>
+                (targetService.uuid && s.uuid === targetService.uuid) ||
+                (targetService.order_service_uuid &&
+                  s.order_service_uuid === targetService.order_service_uuid) ||
+                s.service_id === targetService.service_id,
+            ) || targetService
+          : orderCalculations.servicesWithoutSelectedMedia[0];
+        setSelectMediaTarget({
+          serviceUuid:
+            missingSvc?.service?.uuid ||
+            missingSvc?.uuid ||
+            (missingSvc?.service_id ? String(missingSvc.service_id) : undefined),
+          serviceName: missingSvc?.service_name || missingSvc?.service?.name,
+        });
+        return;
+      }
+    }
     setActionLoading({ id: invoice.uuid || billing.order_id, action: "pay" });
     try {
       const isSplit = !!invoice.split_details;
@@ -1730,6 +1811,8 @@ export default function OrderBillingModal({
                                             if (serviceTargetInvoice) {
                                               handlePayInvoice(
                                                 serviceTargetInvoice,
+                                                undefined,
+                                                service,
                                               );
                                             }
                                           }}
@@ -1741,7 +1824,18 @@ export default function OrderBillingModal({
                                           }}
                                         >
                                           {role === "agent"
-                                            ? "Pay to Download"
+                                            ? orderCalculations.servicesWithoutSelectedMedia.some(
+                                                (s: any) =>
+                                                  (service.uuid &&
+                                                    s.uuid === service.uuid) ||
+                                                  (service.order_service_uuid &&
+                                                    s.order_service_uuid ===
+                                                      service.order_service_uuid) ||
+                                                  s.service_id ===
+                                                    service.service_id,
+                                              )
+                                              ? "Pay to Download"
+                                              : "Awaiting Payment"
                                             : "Pay Now"}
                                         </Button>
 
@@ -2769,6 +2863,23 @@ export default function OrderBillingModal({
           invoice={selectedReceiptInvoice}
         />
       )}
+
+      <SelectMediaRequiredModal
+        open={Boolean(selectMediaTarget)}
+        onOpenChange={(open) => !open && setSelectMediaTarget(null)}
+        serviceName={selectMediaTarget?.serviceName}
+        actionLabel={
+          selectMediaTarget?.serviceName
+            ? `Go to ${selectMediaTarget.serviceName}`
+            : "Start Selecting"
+        }
+        onStartSelecting={() => {
+          if (selectMediaTarget?.serviceUuid && onGoToService) {
+            onGoToService(selectMediaTarget.serviceUuid);
+          }
+          setSelectMediaTarget(null);
+        }}
+      />
     </>
   );
 }

@@ -7,6 +7,7 @@ import { Order } from "../../orders/page";
 import { Services } from "../../services/page";
 import { DownloadFile, GetFilesData } from "../file-manager";
 import { canDownloadFile } from "../utils/filePermissions";
+import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,6 +30,7 @@ import {
   Check,
   History,
   ExternalLink,
+  Send,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGlobalFileUpload } from "@/context/GlobalFileUploadContext";
@@ -44,6 +46,8 @@ interface PrintServiceTabProps {
   isScrolled?: boolean;
   stickyOffset?: number;
   onNavigateToTab?: (tab: string) => void;
+  onSendToClient?: () => void;
+  reviewFilesEnabled?: boolean;
 }
 
 const downloadBlob = (blob: Blob, filename: string) => {
@@ -68,6 +72,8 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   isScrolled = false,
   stickyOffset = 0,
   onNavigateToTab,
+  onSendToClient,
+  reviewFilesEnabled = false,
 }) => {
   const { userType } = useAppContext();
   const { filesData, setFilesData, setChangedFileUuids } =
@@ -83,6 +89,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isTogglingApproval, setIsTogglingApproval] = useState(false);
+  const [showSelectMediaModal, setShowSelectMediaModal] = useState(false);
 
   // Clean up blob URL on unmount or file change
   useEffect(() => {
@@ -106,10 +113,17 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
 
   // Filter all non-deleted files for this service and sort newest first
   const allPdfFiles = useMemo(() => {
+    if (userType === "agent" && !currentBookedService?.is_completed) {
+      return [];
+    }
     return (filesData?.files || [])
       .filter(
         (f: any) =>
           !f.is_deleted &&
+          !f.is_hidden &&
+          (userType !== "agent" ||
+            f.is_admin_approved === true ||
+            f.is_complimentary === true) &&
           ((serviceUuid &&
             (f.service?.uuid === serviceUuid || f.service_id === serviceUuid)) ||
             (serviceId &&
@@ -121,7 +135,13 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
           new Date(b.created_at || 0).getTime() -
           new Date(a.created_at || 0).getTime(),
       );
-  }, [filesData?.files, serviceUuid, serviceId]);
+  }, [
+    filesData?.files,
+    serviceUuid,
+    serviceId,
+    userType,
+    currentBookedService?.is_completed,
+  ]);
 
   const currentPdf = allPdfFiles[0]; // Latest / current active version
   const previousPdfFiles = useMemo(() => allPdfFiles.slice(1), [allPdfFiles]);
@@ -209,8 +229,8 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   const handleToggleApproval = async (targetFile?: any) => {
     const fileToApprove = targetFile || currentPdf;
     if (!fileToApprove || isTogglingApproval || userType !== "agent") return;
-    if (!canAgentAccessFile(fileToApprove)) {
-      toast.error("Access to this document is restricted");
+    if (!currentBookedService?.is_completed) {
+      toast.error("Service is not ready yet");
       return;
     }
     setIsTogglingApproval(true);
@@ -280,6 +300,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
         file,
         type: "pdf",
         service_id: serviceUuid ? String(serviceUuid) : String(serviceId || ""),
+        is_admin_approved: userType === "admin" || !reviewFilesEnabled,
       };
 
       const response = await startUpload({
@@ -586,8 +607,26 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
           </p>
         </div>
 
-        {/* Right: Price + Paid/Unpaid Badge Button */}
+        {/* Right: Send To Client + Price + Paid/Unpaid Badge Button */}
         <div className="flex justify-center items-center gap-x-2 md:gap-x-[14px] shrink-0">
+          {(userType === "admin" ||
+            userType === "subaccount" ||
+            userType === "agent_admin" ||
+            userType === "assistant" ||
+            (userType === "vendor" && !reviewFilesEnabled)) &&
+            onSendToClient && (
+              <Button
+                onClick={onSendToClient}
+                className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
+                  isScrolled
+                    ? "h-[24px] min-w-[100px] w-fit px-2 text-[10px]"
+                    : "h-[26px] min-w-[120px] text-[10px] md:h-[32px] md:min-w-[140px] w-fit px-2 md:px-4 md:text-[12px]"
+                }`}
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                Send To Client
+              </Button>
+            )}
           <div className="flex items-center gap-[5px] md:gap-[10px] md:mr-2">
             <div className="flex flex-col justify-center items-end mr-1 md:mr-2 text-right">
               <p
@@ -611,37 +650,74 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
             </div>
 
             {/* Payment Badge Button */}
-            <Button
-              disabled={isOpeningInvoice}
-              onClick={async () => {
-                setIsOpeningInvoice(true);
-                try {
-                  await onOpenInvoice?.(
-                    currentService?.name,
-                    currentBookedService?.uuid,
-                  );
-                } finally {
-                  setIsOpeningInvoice(false);
-                }
-              }}
-              className={`h-[24px] w-[65px] text-[10px] md:h-[32px] md:w-[100px] md:text-[14px] flex justify-center items-center cursor-pointer px-1 md:px-4 text-white ${
-                isRefunded
-                  ? "bg-[#D0021B] hover:bg-[#b00217]"
-                  : isPaid
-                    ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
-                    : "bg-[#DC9600] hover:bg-[#eda304]"
-              }`}
-            >
-              {isOpeningInvoice ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : isRefunded ? (
-                "REFUNDED"
-              ) : isPaid ? (
-                "PAID"
-              ) : (
-                "UNPAID"
-              )}
-            </Button>
+            {(() => {
+              const isAgentInProgress =
+                userType === "agent" &&
+                !isPaid &&
+                !isRefunded &&
+                (!currentBookedService?.is_completed || allPdfFiles.length === 0);
+              const hasApprovedPrintPdf = allPdfFiles.some((f: any) =>
+                Boolean(f.is_agent_approved || f.is_complimentary),
+              );
+              return (
+                <Button
+                  disabled={isOpeningInvoice || isAgentInProgress}
+                  onClick={async () => {
+                    if (
+                      userType === "agent" &&
+                      !isPaid &&
+                      !isRefunded &&
+                      !isAgentInProgress &&
+                      !hasApprovedPrintPdf
+                    ) {
+                      setShowSelectMediaModal(true);
+                      return;
+                    }
+                    setIsOpeningInvoice(true);
+                    try {
+                      await onOpenInvoice?.(
+                        currentService?.name,
+                        currentBookedService?.uuid,
+                      );
+                    } finally {
+                      setIsOpeningInvoice(false);
+                    }
+                  }}
+                  title={
+                    isAgentInProgress
+                      ? "Service is currently in progress. It will be available once media is uploaded and sent to you."
+                      : undefined
+                  }
+                  className={`h-[24px] min-w-[75px] text-[10px] md:h-[32px] md:min-w-[110px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white font-semibold rounded-md ${
+                    isRefunded
+                      ? "bg-[#D0021B] hover:bg-[#b00217]"
+                      : isPaid
+                        ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
+                        : isAgentInProgress
+                          ? "bg-[#9E9E9E] hover:bg-[#9E9E9E] opacity-80 cursor-not-allowed"
+                          : "bg-[#DC9600] hover:bg-[#eda304]"
+                  }`}
+                >
+                  {isOpeningInvoice ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : isRefunded ? (
+                    "Refunded"
+                  ) : isPaid ? (
+                    "Paid"
+                  ) : isAgentInProgress ? (
+                    "In Progress"
+                  ) : userType === "agent" ? (
+                    hasApprovedPrintPdf ? (
+                      "Awaiting Payment"
+                    ) : (
+                      "Pay to Download"
+                    )
+                  ) : (
+                    "Pay Now"
+                  )}
+                </Button>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -703,7 +779,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                           : "Not Approved for Printing"}
                       </span>
                     </div>
-                  ) : canAgentAccessFile(currentPdf) ? (
+                  ) : currentBookedService?.is_completed ? (
                     <button
                       key="current-agent-toggle"
                       type="button"
@@ -983,7 +1059,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                                 : "Not Approved for Printing"}
                             </span>
                           </div>
-                        ) : isPrevAccessible ? (
+                        ) : currentBookedService?.is_completed ? (
                           <button
                             key={`prev-agent-toggle-${fileKey}`}
                             type="button"
@@ -1223,6 +1299,18 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SelectMediaRequiredModal
+        open={showSelectMediaModal}
+        onOpenChange={setShowSelectMediaModal}
+        serviceName={currentService?.name}
+        actionLabel="Approve Print PDF"
+        onStartSelecting={() => {
+          if (currentPdf) {
+            handleToggleApproval(currentPdf);
+          }
+        }}
+      />
     </div>
   );
 };

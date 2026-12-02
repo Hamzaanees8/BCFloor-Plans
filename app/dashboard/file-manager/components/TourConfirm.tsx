@@ -127,7 +127,34 @@ const TourConfirm = ({
     );
   }, [appliedSettings, role]);
 
+  const tourAppearance = React.useMemo(() => {
+    const raw =
+      (orderData as any)?.tours?.[0]?.effective_tour_appearance ||
+      (orderData as any)?.effective_tour_appearance ||
+      null;
+    if (!raw || typeof raw !== "object") return null;
+    return {
+      pageBg: raw.pageBg || undefined,
+      pageText: raw.pageText || undefined,
+      sidebarBg: raw.sidebarBg || undefined,
+      sidebarText: raw.sidebarText || undefined,
+      sidebarHoverBg: raw.sidebarHoverBg || undefined,
+      sidebarHoverText: raw.sidebarHoverText || undefined,
+      activeColor: raw.activeColor || undefined,
+      pageTabColor: raw.pageTabColor || undefined,
+      logo: raw.logo || undefined,
+      logoWidth: raw.logoWidth || undefined,
+    };
+  }, [orderData]);
+
   const activeTabColor = React.useMemo(() => {
+    // 0. Check agent/org/global effective_tour_appearance
+    if (tourAppearance?.activeColor) {
+      return tourAppearance.activeColor;
+    }
+    if (tourAppearance?.pageTabColor) {
+      return tourAppearance.pageTabColor;
+    }
     // 1. Check organization branding primary color
     if (organization?.branding?.primary_color) {
       const pColor = organization.branding.primary_color;
@@ -143,7 +170,7 @@ const TourConfirm = ({
     }
     // 3. Fallback to default tab background color (#4290E9)
     return "#4290E9";
-  }, [organization, roleSettings]);
+  }, [tourAppearance, organization, roleSettings]);
 
   const fileManagerContext = useOptionalFileManagerContext();
   const selectedFiles = fileManagerContext?.selectedFiles || [];
@@ -167,6 +194,7 @@ const TourConfirm = ({
   const uploadedImages = selectedFiles?.filter((f) => f.upload) || [];
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [activeTab, setActiveTab] = useState("Home");
+  const [hoveredTourTab, setHoveredTourTab] = useState<string | null>(null);
   const [mainVideo, setMainVideo] = useState<string | null>(null);
   // const [confirmFloor, setConfirmFloor] = useState(false);
   const [open, setOpen] = useState(false);
@@ -1027,6 +1055,14 @@ const TourConfirm = ({
             >
               <div
                 className={`w-full flex flex-col ${activeTab === "Home" ? "gap-0 !pb-0 !mb-0 overflow-hidden" : "gap-6 pb-6"} px-0 relative ${hideAccordion || isFullscreenPreview ? "pt-0" : ""}`}
+                style={
+                  activeTab !== "Home" && tourAppearance
+                    ? {
+                        backgroundColor: tourAppearance.pageBg,
+                        color: tourAppearance.pageText,
+                      }
+                    : undefined
+                }
               >
               {/* Top Header: Address & Tabs */}
               <div className={`absolute top-3 left-1/2 -translate-x-1/2 ${isPublicView || isFullscreenPreview ? "z-40" : "z-10"} flex flex-col items-center gap-2.5 max-w-[95%] md:max-w-none w-full md:w-auto pointer-events-auto`}>
@@ -1044,7 +1080,9 @@ const TourConfirm = ({
                             textShadow:
                               "0px 3px 10px rgba(0, 0, 0, 0.4), 0px 1px 4px rgba(0, 0, 0, 0.4)",
                           }
-                        : undefined
+                        : tourAppearance?.pageText
+                          ? { color: tourAppearance.pageText }
+                          : undefined
                     }
                   >
                     {orderData?.property_address ||
@@ -1062,7 +1100,9 @@ const TourConfirm = ({
                             textShadow:
                               "0px 2px 6px rgba(0, 0, 0, 0.35), 0px 1px 3px rgba(0, 0, 0, 0.35)",
                           }
-                        : undefined
+                        : tourAppearance?.pageText
+                          ? { color: tourAppearance.pageText, opacity: 0.85 }
+                          : undefined
                     }
                   >
                     {orderData?.property_location ||
@@ -1117,6 +1157,30 @@ const TourConfirm = ({
                       }
                     };
 
+                    const isTabActive = activeTab === tab;
+                    const isTabHovered = hoveredTourTab === tab;
+                    const tabInlineStyle: React.CSSProperties | undefined = tourAppearance
+                      ? isTabActive
+                        ? {
+                            backgroundColor: tourAppearance.activeColor || activeTabColor,
+                            color: "#FFFFFF",
+                          }
+                        : {
+                            backgroundColor: isTabHovered
+                              ? tourAppearance.sidebarHoverBg
+                              : tourAppearance.sidebarBg,
+                            color: isTabHovered
+                              ? tourAppearance.sidebarHoverText
+                              : tourAppearance.sidebarText,
+                          }
+                      : isTabActive
+                        ? {
+                            backgroundColor: userType
+                              ? undefined
+                              : activeTabColor,
+                          }
+                        : undefined;
+
                     return (
                       <button
                         key={tab}
@@ -1131,20 +1195,14 @@ const TourConfirm = ({
                             setActiveTab(tab);
                           }
                         }}
+                        onMouseEnter={() => setHoveredTourTab(tab)}
+                        onMouseLeave={() => setHoveredTourTab(null)}
                         className={`text-xs md:text-[13px] w-auto min-w-[80px] md:w-[160px] font-bold px-3 py-1.5 md:px-4 md:py-2 rounded-md uppercase shrink-0 transition-all flex items-center justify-center ${
-                          activeTab === tab
-                            ? `${userType ? `${userType}-bg` : "bg-[#4290E9]"} text-white shadow-md`
+                          isTabActive
+                            ? `${userType && !tourAppearance ? `${userType}-bg` : "bg-[#4290E9]"} text-white shadow-md`
                             : "bg-gray-200 text-[#666666] hover:bg-gray-300"
                         }`}
-                        style={
-                          activeTab === tab
-                            ? {
-                                backgroundColor: userType
-                                  ? undefined
-                                  : activeTabColor,
-                              }
-                            : undefined
-                        }
+                        style={tabInlineStyle}
                       >
                         {getTabIcon(tab)}
                         <span>{tab}</span>
@@ -1421,6 +1479,11 @@ const TourConfirm = ({
                               <a
                                 href={`mailto:${orderData.agent.email}?subject=${encodeURIComponent(orderData?.property_address || "Inquiry regarding property")}`}
                                 className="mt-3 flex items-center justify-center gap-2 bg-[#1b365d] hover:bg-[#2b6cb0] text-white text-xs font-semibold px-4 py-2.5 rounded-xl w-full transition-colors shadow-sm"
+                                style={
+                                  tourAppearance?.pageTabColor
+                                    ? { backgroundColor: tourAppearance.pageTabColor }
+                                    : undefined
+                                }
                               >
                                 <Mail size={15} />
                                 <span>Email Agent</span>
@@ -1549,7 +1612,8 @@ const TourConfirm = ({
                                 <Button
                                   className="w-max hover:opacity-90 text-white rounded-xl shadow-sm"
                                   style={{
-                                    backgroundColor: roleSettings.pageTabColor,
+                                    backgroundColor:
+                                      tourAppearance?.pageTabColor || roleSettings.pageTabColor,
                                   }}
                                   onClick={() => {
                                     const sheet =
@@ -1580,7 +1644,8 @@ const TourConfirm = ({
                                 <Button
                                   className="w-max hover:opacity-90 text-white rounded-xl shadow-sm"
                                   style={{
-                                    backgroundColor: roleSettings.pageTabColor,
+                                    backgroundColor:
+                                      tourAppearance?.pageTabColor || roleSettings.pageTabColor,
                                   }}
                                   onClick={() => {
                                     const sheet =
@@ -1703,7 +1768,14 @@ const TourConfirm = ({
 
               {activeTab === "Contact" && (
                 <div className="pt-[140px] md:pt-[165px] px-4 md:px-12 flex flex-col items-center gap-8 max-w-5xl mx-auto w-full pb-16">
-                  <h2 className="text-2xl font-semibold text-[#424242]">
+                  <h2
+                    className="text-2xl font-semibold text-[#424242]"
+                    style={
+                      tourAppearance?.pageText
+                        ? { color: tourAppearance.pageText }
+                        : undefined
+                    }
+                  >
                     Contact
                   </h2>
 
@@ -1752,6 +1824,11 @@ const TourConfirm = ({
                             <a
                               href={`mailto:${orderData.agent.email}?subject=Inquiry about ${encodeURIComponent(orderData?.property_address || "Property")}`}
                               className="inline-flex items-center justify-center gap-2 bg-[#1b365d] text-white px-4 py-2 rounded-full text-xs font-medium shadow-sm hover:bg-[#132744] transition-colors whitespace-nowrap"
+                              style={
+                                tourAppearance?.pageTabColor
+                                  ? { backgroundColor: tourAppearance.pageTabColor }
+                                  : undefined
+                              }
                             >
                               <Mail size={14} className="shrink-0" />
                               <span>{orderData.agent.email}</span>
@@ -1761,6 +1838,11 @@ const TourConfirm = ({
                             <a
                               href={`tel:${orderData.agent.primary_phone}`}
                               className="inline-flex items-center justify-center gap-2 bg-[#1b365d] text-white px-4 py-2 rounded-full text-xs font-medium shadow-sm hover:bg-[#132744] transition-colors whitespace-nowrap shrink-0"
+                              style={
+                                tourAppearance?.pageTabColor
+                                  ? { backgroundColor: tourAppearance.pageTabColor }
+                                  : undefined
+                              }
                             >
                               <Phone size={14} className="shrink-0" />
                               <span>{orderData.agent.primary_phone}</span>
@@ -1896,6 +1978,11 @@ const TourConfirm = ({
                               setIsFullscreenSlideshowOpen(true);
                             }}
                             className="inline-flex items-center gap-2 bg-[#1b365d] hover:bg-[#2b6cb0] text-white text-xs md:text-sm font-semibold px-4 py-2 rounded-xl transition-all shadow-sm shrink-0 cursor-pointer font-alexandria"
+                            style={
+                              tourAppearance?.pageTabColor
+                                ? { backgroundColor: tourAppearance.pageTabColor }
+                                : undefined
+                            }
                           >
                             <Maximize size={15} />
                             <span>View Fullscreen</span>
@@ -2521,9 +2608,21 @@ const TourConfirm = ({
                 setIsSideContactOpen(true);
               }}
               className="bg-[#4290E9] hover:bg-[#337ab7] text-white py-4 px-2 rounded-l-xl shadow-xl cursor-pointer flex flex-col items-center gap-2 select-none transition-all"
+              style={
+                tourAppearance?.pageTabColor
+                  ? { backgroundColor: tourAppearance.pageTabColor }
+                  : undefined
+              }
               title="Open Contact Info"
             >
-              <div className="w-5 h-5 rounded-full bg-white text-[#4290E9] flex items-center justify-center shadow-sm shrink-0">
+              <div
+                className="w-5 h-5 rounded-full bg-white text-[#4290E9] flex items-center justify-center shadow-sm shrink-0"
+                style={
+                  tourAppearance?.pageTabColor
+                    ? { color: tourAppearance.pageTabColor }
+                    : undefined
+                }
+              >
                 <ChevronLeft size={14} strokeWidth={3} />
               </div>
               <span className="font-bold text-xs tracking-widest uppercase [writing-mode:vertical-lr] rotate-180 select-none">

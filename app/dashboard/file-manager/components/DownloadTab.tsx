@@ -287,12 +287,25 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
         return;
       }
 
+      if (!isStaff && !file.is_admin_approved && !file.is_complimentary) {
+        return;
+      }
+
+      if (
+        !isStaff &&
+        targetSection.bookingEntry &&
+        targetSection.bookingEntry.is_completed === false &&
+        !file.is_complimentary
+      ) {
+        return;
+      }
+
       const isApproved = isStaff
         ? true
         : targetSection.isMediaReleased
           ? true
           : isFloorPlan
-            ? Boolean(file.is_complimentary || file.is_admin_approved !== false)
+            ? Boolean(file.is_complimentary || file.is_admin_approved === true)
             : Boolean(file.is_agent_approved || file.is_complimentary);
 
       if (!isApproved) {

@@ -253,9 +253,14 @@ function FileTab2({
   };
   useEffect(() => {
     if (currentService?.uuid) {
+      const canShowBranded =
+        userType !== "agent" ||
+        (Boolean(bookingToUse?.is_completed) &&
+          Boolean(brandedApiLinkObj?.is_admin_approved));
       if (
         (brandedApiLink || brandedApiExpiry) &&
-        !brandedApiLinkObj?.is_hidden
+        !brandedApiLinkObj?.is_hidden &&
+        canShowBranded
       ) {
         setLinks((prev) => {
           const existingIndex = prev.findIndex(
@@ -286,9 +291,14 @@ function FileTab2({
         });
       }
 
+      const canShowUnbranded =
+        userType !== "agent" ||
+        (Boolean(bookingToUse?.is_completed) &&
+          Boolean(unbrandedApiLinkObj?.is_admin_approved));
       if (
         (unbrandedApiLink || unbrandedApiExpiry) &&
-        !unbrandedApiLinkObj?.is_hidden
+        !unbrandedApiLinkObj?.is_hidden &&
+        canShowUnbranded
       ) {
         setLinks((prev) => {
           const existingIndex = prev.findIndex(
@@ -331,6 +341,10 @@ function FileTab2({
     setLinks,
     brandedApiLinkObj?.is_hidden,
     unbrandedApiLinkObj?.is_hidden,
+    bookingToUse?.is_completed,
+    brandedApiLinkObj?.is_admin_approved,
+    unbrandedApiLinkObj?.is_admin_approved,
+    userType,
   ]);
 
   const handleLinkChange = (type: "branded" | "unbranded", value: string) => {

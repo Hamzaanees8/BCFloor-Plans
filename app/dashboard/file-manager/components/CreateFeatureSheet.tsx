@@ -402,10 +402,6 @@ const CreateFeatureSheet = forwardRef<
   const isCurrentTabloid =
     isTabloidTemplate(effectiveTemplateKey) ||
     (activeTab === "tabloid" && !effectiveTemplateKey);
-  const currentSheetDisplayName = getSheetDisplayName(
-    effectiveTemplateKey,
-    isCurrentTabloid,
-  );
   const lastSavedPayloadRef = useRef<FeatureSheetResponse | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
   const [saveStageStatus, setSaveStageStatus] = useState<string | null>(null);
@@ -2674,15 +2670,42 @@ const CreateFeatureSheet = forwardRef<
                       <div className="w-full flex flex-col items-center px-[16px]">
                         {bookedFeatureSheetsService && (
                           <div className="flex w-full gap-3 mt-4 justify-end items-center">
-                            <div className="text-center">
-                              <div className="text-[20px] md:text-[24px] font-alexandria font-semibold leading-tight text-[#424242]">
-                                {bookedFeatureSheetsService.option?.title ||
-                                  `${bookedFeatureSheetsService.option?.quantity || 25} Copies`}
-                              </div>
-                              <div className="flex items-center justify-center gap-1.5 mt-0.5">
-                                <span className="text-[11px] md:text-[12px] font-alexandria text-[#7D7D7D]">
-                                  Printed
-                                </span>
+                            {(parseFloat(
+                              String(
+                                bookedFeatureSheetsService.option?.amount ||
+                                  bookedFeatureSheetsService.amount ||
+                                  0,
+                              ),
+                            ) || 0) > 0 && (
+                              <>
+                                <div className="text-right">
+                                  <div
+                                    className={`text-[15px] md:text-[18px] font-alexandria font-semibold leading-none mb-1 ${
+                                      bookedFeatureSheetsService.payment_status ===
+                                      "REFUNDED"
+                                        ? "text-[#D0021B]"
+                                        : bookedFeatureSheetsService.payment_status ===
+                                            "PAID"
+                                          ? "text-[#6BAE41]"
+                                          : "text-[#E06D5E]"
+                                    }`}
+                                  >
+                                    $
+                                    {(
+                                      parseFloat(
+                                        String(
+                                          bookedFeatureSheetsService.option?.amount ||
+                                            bookedFeatureSheetsService.amount ||
+                                            0,
+                                        ),
+                                      ) || 0
+                                    ).toFixed(2)}
+                                  </div>
+                                  <div className="text-[11px] md:text-[12px] font-alexandria text-[#7D7D7D]">
+                                    {bookedFeatureSheetsService.option?.title ||
+                                      `${bookedFeatureSheetsService.option?.quantity || 25} Copies`}
+                                  </div>
+                                </div>
                                 <Button
                                   type="button"
                                   disabled={isOpeningInvoice}
@@ -2704,27 +2727,33 @@ const CreateFeatureSheet = forwardRef<
                                       setIsPaymentModalOpen(true);
                                     }
                                   }}
-                                  className={`h-[24px] w-[65px] text-[10px] md:h-[30px] md:w-[90px] md:text-[12px] flex justify-center items-center cursor-pointer px-1 md:px-3 text-white font-bold rounded-md shadow-xs ${
+                                  className={`h-[28px] min-w-[85px] text-[10px] md:h-[32px] md:min-w-[110px] md:text-[13px] flex justify-center items-center cursor-pointer px-3 text-white font-semibold rounded-md shadow-xs ${
                                     bookedFeatureSheetsService.payment_status ===
-                                    "PAID"
-                                      ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
-                                      : "bg-[#DC9600] hover:bg-[#eda304]"
+                                    "REFUNDED"
+                                      ? "bg-[#D0021B] hover:bg-[#b00217]"
+                                      : bookedFeatureSheetsService.payment_status ===
+                                          "PAID"
+                                        ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
+                                        : "bg-[#DC9600] hover:bg-[#eda304]"
                                   }`}
                                   title="Click to view invoice"
                                 >
                                   {isOpeningInvoice ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                   ) : bookedFeatureSheetsService.payment_status ===
+                                    "REFUNDED" ? (
+                                    "Refunded"
+                                  ) : bookedFeatureSheetsService.payment_status ===
                                     "PAID" ? (
-                                    "PAID"
-                                  ) : userType === "admin" ? (
-                                    "UNPAID"
+                                    "Paid"
+                                  ) : userType === "agent" ? (
+                                    "Awaiting Payment"
                                   ) : (
-                                    "UnPaid"
+                                    "Pay Now"
                                   )}
                                 </Button>
-                              </div>
-                            </div>
+                              </>
+                            )}
                             {userType !== "vendor" &&
                               !(
                                 userType === "agent" &&

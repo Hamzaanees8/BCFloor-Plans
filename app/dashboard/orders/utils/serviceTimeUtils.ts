@@ -389,6 +389,33 @@ export function isServiceRequiringTravel(
 }
 
 /**
+ * Determines whether a service is a DIY print service (flyer / tabloid).
+ * DIY print services are self-service for agents and must never be linked to vendors.
+ */
+export function isDiyPrintService(
+    service: any,
+    catalogServices?: any[]
+): boolean {
+    if (!service) return false;
+
+    const serviceUuid = typeof service === 'string' ? service : (service.uuid || service.service_id);
+    const serviceId = typeof service === 'object' ? service.id : undefined;
+
+    const globalService = catalogServices?.find(s =>
+        (serviceUuid && s.uuid === serviceUuid) ||
+        (serviceId && String(s.id) === String(serviceId)) ||
+        (serviceUuid && String(s.id) === String(serviceUuid)) ||
+        (serviceId && s.uuid && String(s.uuid) === String(serviceId))
+    );
+
+    const directType = typeof service === 'object' ? (service.type || '').toLowerCase() : '';
+    if (directType === 'flyer' || directType === 'tabloid') return true;
+
+    const globalType = (globalService?.type || '').toLowerCase();
+    return globalType === 'flyer' || globalType === 'tabloid';
+}
+
+/**
  * Returns the minimum required duration (in minutes) for scheduling a service.
  * Admins have no minimum duration constraint beyond selecting at least one slot (returns 0).
  * Agents on create must meet the full requiredDuration.

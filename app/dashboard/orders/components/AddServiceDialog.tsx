@@ -246,19 +246,8 @@ export default function AddServiceDialog({
 
       const isTravelReq = isServiceRequiringTravel(service, servicesData);
 
+      // Non-travel services do not require a time slot or mandatory vendor
       if (!isTravelReq) {
-        const hasVendor = Boolean(
-          (service as any).vendor_id &&
-            (service as any).vendor_id !== "all" &&
-            (service as any).vendor_id !== "none"
-        );
-        if (!hasVendor) {
-          newInvalidServices.push(serviceUuid);
-          if (!firstErrorToastShown) {
-            toast.error(`Please select a vendor for "${service.title}".`);
-            firstErrorToastShown = true;
-          }
-        }
         continue;
       }
 

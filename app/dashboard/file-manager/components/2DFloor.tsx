@@ -282,17 +282,21 @@ const Service: React.FC<
       });
 
     if (userType === "agent") {
-      files = files?.filter((file) => file.is_show !== false);
-      if (reviewFilesEnabled) {
-        files = files?.filter((file) => file.is_admin_approved);
+      if (!currentBookedService?.is_completed) {
+        return [];
       }
+      files = files?.filter(
+        (file) =>
+          file.is_show !== false &&
+          (file.is_admin_approved === true || file.is_complimentary === true),
+      );
     }
     return files || [];
   }, [
     filesData?.files,
     currentService?.uuid,
     userType,
-    reviewFilesEnabled,
+    currentBookedService?.is_completed,
     mediaDateBoundary,
   ]);
 

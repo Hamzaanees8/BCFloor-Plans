@@ -503,17 +503,9 @@ const OrderForm = () => {
                 const serviceUuid = typeof service === 'string' ? service : service.uuid;
                 if (!serviceUuid) continue;
 
-                // Non-travel services do not require a time slot, but require an assigned vendor
+                // Non-travel services do not require a time slot or mandatory vendor
                 const isTravelReq = isServiceRequiringTravel(service, servicesData);
                 if (!isTravelReq) {
-                    const hasVendor = Boolean((service as any).vendor_id && (service as any).vendor_id !== 'all' && (service as any).vendor_id !== 'none');
-                    if (!hasVendor) {
-                        newInvalidServices.push(serviceUuid);
-                        if (!firstErrorToastShown) {
-                            toast.error(`Please select a vendor for "${service.title}".`);
-                            firstErrorToastShown = true;
-                        }
-                    }
                     continue;
                 }
 
@@ -592,14 +584,8 @@ const OrderForm = () => {
             const serviceId = typeof service === 'string' ? service : service.uuid;
             if (!serviceId) return;
 
-            // Non-travel services do not require a time slot, but require an assigned vendor
+            // Non-travel services do not require a time slot or mandatory vendor
             if (!isServiceRequiringTravel(service, servicesData)) {
-                const hasVendor = Boolean((service as any).vendor_id && (service as any).vendor_id !== 'all' && (service as any).vendor_id !== 'none');
-                if (!hasVendor) {
-                    if (!invalidServiceIds.includes(serviceId)) {
-                        invalidServiceIds.push(serviceId);
-                    }
-                }
                 return;
             }
 

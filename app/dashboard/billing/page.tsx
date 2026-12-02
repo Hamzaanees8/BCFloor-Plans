@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import BillingDialog from "@/components/BillingDialog";
 import RefundReceiptModal from "../invoice/components/RefundReceiptModal";
+import SelectMediaRequiredModal from "../file-manager/components/SelectMediaRequiredModal";
 import {
   Accordion,
   AccordionContent,
@@ -246,6 +247,18 @@ const Page = () => {
   const [rowServiceMedia, setRowServiceMedia] = useState<{
     [orderUuid: string]: Set<number | string>;
   }>({});
+  // Tracks which service IDs have at least one agent-selected media file, keyed by orderUuid
+  const [rowServiceSelectedMedia, setRowServiceSelectedMedia] = useState<{
+    [orderUuid: string]: Set<number | string>;
+  }>({});
+  const [rowServiceUuidMap, setRowServiceUuidMap] = useState<{
+    [orderUuid: string]: Record<string, string>;
+  }>({});
+  const [selectMediaModalTarget, setSelectMediaModalTarget] = useState<{
+    orderUuid: string;
+    serviceId: string;
+    serviceName?: string;
+  } | null>(null);
   const [rowMediaLoading, setRowMediaLoading] = useState<{
     [orderUuid: string]: boolean;
   }>({});
@@ -1042,17 +1055,48 @@ const Page = () => {
           Array.isArray(t.links) ? t.links : [],
         );
         const serviceIdsWithMedia = new Set<number | string>();
+        const serviceIdsWithSelectedMedia = new Set<number | string>();
+        const serviceUuidLookup: Record<string, string> = {};
+        const recordServiceUuid = (item: any) => {
+          const resolvedUuid = item?.service?.uuid;
+          if (!resolvedUuid) return;
+          if (item.service_id != null) serviceUuidLookup[String(item.service_id)] = resolvedUuid;
+          if (item.service?.id != null) serviceUuidLookup[String(item.service.id)] = resolvedUuid;
+          if (item.order_service_uuid) serviceUuidLookup[String(item.order_service_uuid)] = resolvedUuid;
+        };
+        const addIdsToSet = (set: Set<number | string>, item: any) => {
+          if (item.service_id != null) {
+            set.add(item.service_id);
+            set.add(String(item.service_id));
+          }
+          if (item.service?.id != null) {
+            set.add(item.service.id);
+            set.add(String(item.service.id));
+          }
+          if (item.id != null && item.service_name !== undefined) {
+            set.add(item.id);
+            set.add(String(item.id));
+          }
+          if (item.service?.uuid) {
+            set.add(item.service.uuid);
+          }
+          if (item.order_service_uuid) {
+            set.add(item.order_service_uuid);
+          }
+          if (item.uuid && item.service_name !== undefined) {
+            set.add(item.uuid);
+          }
+        };
+
+        const servicesWithFiles = new Set<number | string>();
         files.forEach((f: any) => {
-          if (f.service_id != null) {
-            serviceIdsWithMedia.add(f.service_id);
-            serviceIdsWithMedia.add(String(f.service_id));
-          }
-          if (f.service?.id != null) {
-            serviceIdsWithMedia.add(f.service.id);
-            serviceIdsWithMedia.add(String(f.service.id));
-          }
-          if (f.service?.uuid) {
-            serviceIdsWithMedia.add(f.service.uuid);
+          recordServiceUuid(f);
+          if (f.is_hidden) return;
+          if (f.is_admin_approved !== true && f.is_complimentary !== true) return;
+          addIdsToSet(serviceIdsWithMedia, f);
+          addIdsToSet(servicesWithFiles, f);
+          if (f.is_agent_approved === true || f.is_complimentary === true) {
+            addIdsToSet(serviceIdsWithSelectedMedia, f);
           }
         });
         const isLinkPresent = (l: any) => {
@@ -1065,17 +1109,13 @@ const Page = () => {
         };
 
         links.forEach((l: any) => {
-          if (isLinkPresent(l)) {
-            if (l.service_id != null) {
-              serviceIdsWithMedia.add(l.service_id);
-              serviceIdsWithMedia.add(String(l.service_id));
-            }
-            if (l.service?.id != null) {
-              serviceIdsWithMedia.add(l.service.id);
-              serviceIdsWithMedia.add(String(l.service.id));
-            }
-            if (l.service?.uuid) {
-              serviceIdsWithMedia.add(l.service.uuid);
+          if (!l.is_hidden && l.is_admin_approved === true && isLinkPresent(l)) {
+            addIdsToSet(serviceIdsWithMedia, l);
+            const hasFileForService =
+              (l.service_id != null && servicesWithFiles.has(l.service_id)) ||
+              (l.service?.uuid && servicesWithFiles.has(l.service.uuid));
+            if (!hasFileForService) {
+              addIdsToSet(serviceIdsWithSelectedMedia, l);
             }
           }
         });
@@ -1134,6 +1174,7 @@ const Page = () => {
               if (s.uuid) {
                 serviceIdsWithMedia.add(s.uuid);
               }
+              addIdsToSet(serviceIdsWithSelectedMedia, s);
             }
           });
         }
@@ -1141,10 +1182,22 @@ const Page = () => {
           ...prev,
           [orderUuid]: serviceIdsWithMedia,
         }));
+        setRowServiceSelectedMedia((prev) => ({
+          ...prev,
+          [orderUuid]: serviceIdsWithSelectedMedia,
+        }));
+        setRowServiceUuidMap((prev) => ({
+          ...prev,
+          [orderUuid]: serviceUuidLookup,
+        }));
       } catch (err) {
         console.error("Failed to load media for billing row:", err);
         // On error, store empty set so we don't retry forever
         setRowServiceMedia((prev) => ({
+          ...prev,
+          [orderUuid]: new Set(),
+        }));
+        setRowServiceSelectedMedia((prev) => ({
           ...prev,
           [orderUuid]: new Set(),
         }));
@@ -3469,6 +3522,32 @@ const Page = () => {
                                           userType === "agent" &&
                                           svcMediaSet !== undefined &&
                                           !serviceHasMedia;
+                                        const svcSelectedMediaSet =
+                                          rowServiceSelectedMedia[
+                                            billing.order_uuid
+                                          ];
+                                        const serviceHasSelectedMedia =
+                                          svcSelectedMediaSet === undefined ||
+                                          svcSelectedMediaSet.has(
+                                            serviceNumericId,
+                                          ) ||
+                                          svcSelectedMediaSet.has(
+                                            String(serviceNumericId),
+                                          ) ||
+                                          (service.order_service_uuid &&
+                                            svcSelectedMediaSet.has(
+                                              service.order_service_uuid,
+                                            )) ||
+                                          (service.uuid &&
+                                            svcSelectedMediaSet.has(
+                                              service.uuid,
+                                            ));
+                                        const serviceNeedsMediaSelection =
+                                          userType === "agent" &&
+                                          svcMediaSet !== undefined &&
+                                          serviceHasMedia &&
+                                          svcSelectedMediaSet !== undefined &&
+                                          !serviceHasSelectedMedia;
 
                                         const shouldHideServicePay =
                                           actualOrderCancelled ||
@@ -3605,7 +3684,23 @@ const Page = () => {
                                                       !isServiceInProgress && (
                                                         <>
                                                           <Button
-                                                            onClick={() =>
+                                                            onClick={() => {
+                                                              if (serviceNeedsMediaSelection) {
+                                                                const resolvedSvcUuid =
+                                                                  rowServiceUuidMap[billing.order_uuid]?.[
+                                                                    String(serviceNumericId)
+                                                                  ] ||
+                                                                  (service as any)?.service?.uuid ||
+                                                                  service.order_service_uuid ||
+                                                                  service.uuid ||
+                                                                  String(service.service_id);
+                                                                setSelectMediaModalTarget({
+                                                                  orderUuid: billing.order_uuid,
+                                                                  serviceId: String(resolvedSvcUuid),
+                                                                  serviceName: service.service_name,
+                                                                });
+                                                                return;
+                                                              }
                                                               handleInvoiceAction(
                                                                 billing,
                                                                 "pay",
@@ -3613,8 +3708,8 @@ const Page = () => {
                                                                 service.amount,
                                                                 service.service_id,
                                                                 sectionRole,
-                                                              )
-                                                            }
+                                                              );
+                                                            }}
                                                             disabled={
                                                               actionLoading !==
                                                               null
@@ -3635,7 +3730,11 @@ const Page = () => {
                                                               </>
                                                             ) : userType ===
                                                               "agent" ? (
-                                                              "Pay to Download"
+                                                              serviceNeedsMediaSelection ? (
+                                                                "Pay to Download"
+                                                              ) : (
+                                                                "Awaiting Payment"
+                                                              )
                                                             ) : (
                                                               "Pay Now"
                                                             )}
@@ -5967,6 +6066,25 @@ const Page = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      <SelectMediaRequiredModal
+        open={Boolean(selectMediaModalTarget)}
+        onOpenChange={(open) => !open && setSelectMediaModalTarget(null)}
+        serviceName={selectMediaModalTarget?.serviceName}
+        actionLabel="Start Selecting"
+        onStartSelecting={() => {
+          if (selectMediaModalTarget) {
+            router.push(
+              `/dashboard/file-manager/${selectMediaModalTarget.orderUuid}${
+                selectMediaModalTarget.serviceId
+                  ? `?serviceId=${encodeURIComponent(selectMediaModalTarget.serviceId)}`
+                  : ""
+              }`,
+            );
+          }
+          setSelectMediaModalTarget(null);
+        }}
+      />
     </div>
   );
 };

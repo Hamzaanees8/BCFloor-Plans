@@ -275,7 +275,7 @@ const VendorForm = () => {
     })),
     break_start: "13:00",
     break_end: "14:00",
-    timezone: "America/Vancouver",
+    timezone: "",
     commuteTime: 30,
     repeat: true,
     googleSync: false,

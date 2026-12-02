@@ -108,6 +108,15 @@ export async function PayInvoiceWithStripe(
 
     const amountToPay = (netPaid > 0 && remainingBalance > 0) ? remainingBalance : (remainingBalance > 0 ? remainingBalance : total);
 
+    const singleItemOrderServiceUuid =
+        !serviceId && Array.isArray(invoice.items) && invoice.items.length === 1
+            ? (invoice.items[0]?.order_service?.uuid ||
+               invoice.items[0]?.orderService?.uuid ||
+               invoice.items[0]?.order_service_uuid ||
+               undefined)
+            : undefined;
+    const resolvedServiceId = serviceId || singleItemOrderServiceUuid;
+
     const body: any = {
         agent_uuid: invoice.agent?.uuid || order.agent?.uuid || order.agent_uuid, // allow fallback
         url: redirectUrl,
@@ -116,8 +125,8 @@ export async function PayInvoiceWithStripe(
         order_id: order.id,
         invoice_uuid: invoice.uuid,
         description: `Payment for Invoice #${invoice.invoice_number || invoice.id}`,
-        payment_type: serviceId ? 'service' : 'full',
-        service_id: serviceId || null,
+        payment_type: resolvedServiceId ? 'service' : 'full',
+        service_id: resolvedServiceId || null,
     };
 
     if (paymentMode) {

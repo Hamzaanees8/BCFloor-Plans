@@ -7,16 +7,20 @@ import { Order } from "../../orders/page";
 import { Services } from "../../services/page";
 import { DownloadFile } from "../fileManager";
 import { Button } from "@/components/ui/button";
-import { FileText, Download, Trash2, UploadCloud, Lock } from "lucide-react";
+import { FileText, Download, Trash2, UploadCloud, Lock, Loader2, Send, Check } from "lucide-react";
 import { toast } from "sonner";
 import { useGlobalFileUpload } from "@/context/GlobalFileUploadContext";
+import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
 
 interface QuoteServiceTabProps {
   orderData: Order | null;
   currentService: Services | undefined;
   currentBookedService: any;
-  onOpenInvoice?: (serviceName?: string, orderServiceUuid?: string) => void;
+  onOpenInvoice?: (serviceName?: string, orderServiceUuid?: string) => void | Promise<any>;
   onSave?: (overrideChangedFiles?: Files[]) => Promise<void>;
+  gstRate?: number;
+  onSendToClient?: () => void;
+  reviewFilesEnabled?: boolean;
 }
 
 const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
@@ -25,6 +29,9 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
   currentBookedService,
   onOpenInvoice,
   onSave,
+  gstRate = 0,
+  onSendToClient,
+  reviewFilesEnabled = false,
 }) => {
   const { userType } = useAppContext();
   const { filesData, setFilesData, setChangedFileUuids } = useFileManagerContext();
@@ -33,27 +40,49 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
 
   const [isUploading, setIsUploading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isOpeningInvoice, setIsOpeningInvoice] = useState(false);
+  const [isTogglingApproval, setIsTogglingApproval] = useState(false);
+  const [showSelectMediaModal, setShowSelectMediaModal] = useState(false);
 
   // Match files for this specific service
   const serviceId = currentService?.id || currentBookedService?.service_id || currentBookedService?.service?.id;
   const serviceUuid = currentService?.uuid || currentBookedService?.service?.uuid || currentBookedService?.service_uuid || currentBookedService?.uuid;
 
+  const isCompleted = Boolean(currentBookedService?.is_completed);
+
   const quoteFile = filesData?.files?.find(
     (f: any) =>
       !f.is_deleted &&
+      !f.is_hidden &&
+      (userType !== "agent" ||
+        (isCompleted && (f.is_admin_approved === true || f.is_complimentary === true))) &&
       ((serviceUuid && (f.service?.uuid === serviceUuid || f.service_id === serviceUuid)) ||
         (serviceId && (Number(f.service_id) === Number(serviceId) || Number(f.service?.id) === Number(serviceId))))
   );
 
   // Price & Payment checks
-  const rawPrice = currentBookedService?.option?.amount || currentBookedService?.amount || 0;
-  const price = parseFloat(rawPrice.toString()) || 0;
+  const rawPrice =
+    currentBookedService?.amount !== undefined &&
+    currentBookedService?.amount !== null &&
+    currentBookedService?.amount !== ""
+      ? currentBookedService.amount
+      : (currentBookedService?.option?.amount ?? 0);
+  const parsedPrice = parseFloat(rawPrice.toString()) || 0;
+  const isFreeQuoteService =
+    (currentService?.name || "").toLowerCase().includes("free") ||
+    (currentBookedService?.option?.title || "").toLowerCase().includes("free quote");
+  const price = isFreeQuoteService ? 0 : parsedPrice;
+  const totalWithTax = price + (gstRate ? price * gstRate : 0);
+  const isRefunded =
+    currentBookedService?.payment_status === "REFUNDED" ||
+    orderData?.payment_status === "REFUNDED";
   const isPaid =
-    orderData?.release_media_before_payment ||
-    orderData?.payment_status === "PAID" ||
-    currentBookedService?.payment_status === "PAID";
+    !isRefunded &&
+    (Boolean(orderData?.release_media_before_payment) ||
+      orderData?.payment_status === "PAID" ||
+      currentBookedService?.payment_status === "PAID");
 
-  const isFree = price === 0;
+  const isFree = price <= 0;
   const hasAccess = userType === "admin" || userType === "vendor" || isFree || isPaid;
 
   // Handle Upload
@@ -74,6 +103,7 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
         file,
         type: "pdf",
         service_id: serviceUuid ? String(serviceUuid) : String(serviceId || ""),
+        is_admin_approved: userType === "admin" || !reviewFilesEnabled,
       };
 
       const response = await startUpload({
@@ -130,6 +160,42 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
     }
   };
 
+  const isAgentApproved = Boolean(quoteFile?.is_agent_approved || quoteFile?.is_complimentary);
+
+  const handleToggleApproval = async () => {
+    if (!quoteFile || isTogglingApproval || userType !== "agent") return;
+    setIsTogglingApproval(true);
+    try {
+      const newApproved = !isAgentApproved;
+      const updatedFile = {
+        ...quoteFile,
+        is_agent_approved: newApproved,
+      };
+
+      setFilesData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          files: prev.files.map((f) =>
+            f.uuid === quoteFile.uuid ? updatedFile : f,
+          ),
+        };
+      });
+
+      setChangedFileUuids((prev) => new Set(prev).add(quoteFile.uuid));
+
+      if (onSave) {
+        await onSave([updatedFile as unknown as Files]);
+      }
+      toast.success(newApproved ? "Media approved" : "Media approval removed");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err?.message || "Failed to update approval");
+    } finally {
+      setIsTogglingApproval(false);
+    }
+  };
+
   // Handle Download
   const handleDownload = async () => {
     if (!quoteFile) return;
@@ -172,38 +238,139 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
   };
 
+  const showSendToClient =
+    (userType === "admin" ||
+      userType === "subaccount" ||
+      userType === "agent_admin" ||
+      userType === "assistant" ||
+      (userType === "vendor" && !reviewFilesEnabled)) &&
+    Boolean(onSendToClient);
+
   return (
-    <div className="w-full font-alexandria py-8 px-4 md:px-8 max-w-4xl mx-auto">
-      <div className="bg-white rounded-[12px] border border-[#E4E4E4] p-6 shadow-sm">
+    <div className="w-full font-alexandria">
+      {(price > 0 || showSendToClient) && (
+        <div className="w-full h-[65px] px-4 md:px-8 border-b border-[#BBBBBB] bg-[#F4F4F4] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className={`text-[14px] md:text-[16px] font-bold truncate ${userType}-text`}>
+              {currentService?.name || "Quote Service"}
+            </p>
+            {currentBookedService?.option?.title && (
+              <p className="text-[11px] text-[#7D7D7D] truncate">
+                {currentBookedService.option.title}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {showSendToClient && onSendToClient && (
+              <Button
+                onClick={onSendToClient}
+                className="bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm h-[26px] min-w-[120px] text-[10px] md:h-[32px] md:min-w-[140px] w-fit px-2 md:px-4 md:text-[12px]"
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                Send To Client
+              </Button>
+            )}
+            {price > 0 && (
+              <>
+                <div className="flex flex-col items-end text-right">
+                  <p
+                    className={`text-[15px] md:text-[18px] font-[600] leading-none mb-1 ${
+                      isRefunded
+                        ? "text-[#D0021B]"
+                        : isPaid
+                          ? "text-[#6BAE41]"
+                          : "text-[#E06D5E]"
+                    }`}
+                  >
+                    ${totalWithTax.toFixed(2)}
+                  </p>
+                  <p className="text-[#7D7D7D] text-[10px] leading-none">
+                    {gstRate
+                      ? `incl. $${(price * gstRate).toFixed(2)} GST`
+                      : currentBookedService?.option?.title || "Total"}
+                  </p>
+                </div>
+                <Button
+                  disabled={
+                    isOpeningInvoice ||
+                    (userType === "agent" && !isCompleted && !isPaid && !isRefunded)
+                  }
+                  onClick={async () => {
+                    if (
+                      userType === "agent" &&
+                      !isPaid &&
+                      !isRefunded &&
+                      isCompleted &&
+                      quoteFile &&
+                      !isAgentApproved
+                    ) {
+                      setShowSelectMediaModal(true);
+                      return;
+                    }
+                    setIsOpeningInvoice(true);
+                    try {
+                      await onOpenInvoice?.(
+                        currentService?.name || currentBookedService?.service?.name,
+                        currentBookedService?.uuid,
+                      );
+                    } finally {
+                      setIsOpeningInvoice(false);
+                    }
+                  }}
+                  className={`h-[28px] min-w-[85px] text-[11px] md:h-[32px] md:min-w-[110px] md:text-[13px] flex justify-center items-center cursor-pointer px-3 text-white rounded-md font-semibold ${
+                    isRefunded
+                      ? "bg-[#D0021B] hover:bg-[#b00217]"
+                      : isPaid
+                        ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
+                        : userType === "agent" && !isCompleted
+                          ? "bg-[#9E9E9E] hover:bg-[#9E9E9E] opacity-80 cursor-not-allowed"
+                          : "bg-[#DC9600] hover:bg-[#eda304]"
+                  }`}
+                >
+                  {isOpeningInvoice ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : isRefunded ? (
+                    "Refunded"
+                  ) : isPaid ? (
+                    "Paid"
+                  ) : userType === "agent" ? (
+                    !isCompleted ? (
+                      "In Progress"
+                    ) : isAgentApproved || !quoteFile ? (
+                      "Awaiting Payment"
+                    ) : (
+                      "Pay to Download"
+                    )
+                  ) : (
+                    "Pay Now"
+                  )}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="py-6 px-4 md:px-8 max-w-4xl mx-auto">
+      <div className="bg-white rounded-[12px] border border-[#BBBBBB] p-6 shadow-sm">
         <h3 className="text-[18px] font-[600] text-[#1C1C1C] mb-2 flex items-center gap-2">
           <FileText className="w-5 h-5 text-blue-600" />
-          Quote / Report Document
+          {currentService?.name || "Quote / Report Document"}
         </h3>
         <p className="text-[13px] text-[#666666] mb-6">
-          View and download the quote document for this service.
+          View and download the document for this service.
         </p>
 
-        {!hasAccess ? (
-          /* Locked State for Agent/Customer when unpaid and price > 0 */
+        {userType === "agent" && !isCompleted && !isFree && !isPaid ? (
           <div className="flex flex-col items-center justify-center p-8 bg-amber-50 border border-amber-200 rounded-[8px] text-center">
             <Lock className="w-10 h-10 text-amber-600 mb-3" />
             <h4 className="text-[16px] font-[600] text-amber-900 mb-1">
-              Payment Required
+              Service In Progress
             </h4>
-            <p className="text-[13px] text-amber-700 max-w-md mb-4">
-              This quote document is locked. Payment of ${price.toFixed(2)} is required to view and download the file.
+            <p className="text-[13px] text-amber-700 max-w-md">
+              This service is currently in progress. It will be available once sent to you.
             </p>
-            {onOpenInvoice && (
-              <Button
-                onClick={() => onOpenInvoice(currentBookedService?.service?.name, currentBookedService?.uuid)}
-                className="bg-amber-600 hover:bg-amber-700 text-white font-[500] h-[38px] px-6 rounded-[6px]"
-              >
-                Pay Now
-              </Button>
-            )}
           </div>
         ) : (
-          /* Unlocked State */
           <div className="space-y-6">
             {/* Upload Area for Admin */}
             {userType === "admin" && (
@@ -228,7 +395,7 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
               </div>
             )}
 
-            {/* File Display & Download Area */}
+            {/* File Display & Approval / Download Area */}
             {quoteFile ? (
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 bg-[#F9F9F9] border border-[#E4E4E4] rounded-[8px] gap-4">
                 <div className="flex items-center gap-3">
@@ -252,15 +419,46 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                  <Button
-                    onClick={handleDownload}
-                    disabled={isDownloading}
-                    className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-[500] h-[36px] px-4 rounded-[6px] text-[13px]"
-                  >
-                    <Download className="w-4 h-4" />
-                    {isDownloading ? "Downloading..." : "Download"}
-                  </Button>
+                <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+                  {userType === "agent" && price > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleApproval}
+                      disabled={isTogglingApproval}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[6px] text-xs font-semibold border transition-all cursor-pointer ${
+                        isAgentApproved
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
+                          : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                          isAgentApproved
+                            ? "bg-emerald-600 border-emerald-600 text-white"
+                            : "border-gray-400 bg-white"
+                        }`}
+                      >
+                        {isAgentApproved && <Check size={12} strokeWidth={3} />}
+                      </div>
+                      <span>{isAgentApproved ? "Approved" : "Approve"}</span>
+                    </button>
+                  )}
+
+                  {hasAccess ? (
+                    <Button
+                      onClick={handleDownload}
+                      disabled={isDownloading}
+                      className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-[500] h-[36px] px-4 rounded-[6px] text-[13px]"
+                    >
+                      <Download className="w-4 h-4" />
+                      {isDownloading ? "Downloading..." : "Download"}
+                    </Button>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                      <Lock className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Payment required to download ($ {totalWithTax.toFixed(2)})</span>
+                    </div>
+                  )}
 
                   {userType === "admin" && (
                     <Button
@@ -283,6 +481,19 @@ const QuoteServiceTab: React.FC<QuoteServiceTabProps> = ({
           </div>
         )}
       </div>
+      </div>
+
+      <SelectMediaRequiredModal
+        open={showSelectMediaModal}
+        onOpenChange={setShowSelectMediaModal}
+        serviceName={currentService?.name}
+        actionLabel="Approve Document"
+        onStartSelecting={() => {
+          if (quoteFile && !isAgentApproved) {
+            handleToggleApproval();
+          }
+        }}
+      />
     </div>
   );
 };

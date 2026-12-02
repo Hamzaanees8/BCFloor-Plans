@@ -541,6 +541,7 @@ export function getVendorValidStartSlots(
   isTwilightService: boolean = false,
   isTravelRequired: boolean = true,
   currentPropertyAddress?: string,
+  propertyTimezone?: string,
 ): ValidStartSlotResult {
   if (!workHours)
     return {
@@ -551,7 +552,7 @@ export function getVendorValidStartSlots(
     };
 
   const targetTimezone =
-    workHours.timezone || vendor?.work_hours?.timezone || "America/Vancouver";
+    propertyTimezone || workHours.timezone || vendor?.work_hours?.timezone || "America/Vancouver";
 
   const currentDateObj = dayjs(date);
   const dayOfWeek = currentDateObj.format("ddd").toLowerCase();
