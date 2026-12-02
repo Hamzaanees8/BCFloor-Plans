@@ -212,6 +212,11 @@ export async function middleware(request: NextRequest) {
 
   const domainWithoutPort = cleanDomain(hostname);
 
+  if (domainWithoutPort === 'teams.tojuco.com') {
+    const target = new URL(`https://team.tojuco.com${url.pathname}${url.search}`);
+    return NextResponse.redirect(target, 308);
+  }
+
   // Default/local tour hosts are configured explicitly. Custom hosts become
   // tour portals only when the resolver returns portal_type: "tours".
   const isDefaultTourDomain = getConfiguredDefaultPortalType(domainWithoutPort) === 'tours';

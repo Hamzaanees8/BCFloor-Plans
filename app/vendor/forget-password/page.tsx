@@ -36,7 +36,11 @@ function ForgotPassword() {
 
         try {
             setIsLoading(true)
-            const response = await forgetPassword({ email });
+            const response = await forgetPassword({
+                email: email.trim().toLowerCase(),
+                role: 'vendor',
+                organization_id: organization?.org_id,
+            });
             console.log('Email send successfully:', response);
             toast.success('A reset link has been sent to your email.')
             setIsLoading(false)

@@ -56,11 +56,13 @@ function AgentNewPasswordForm() {
         if (Object.values(newErrors).some(Boolean)) return;
         try {
             setIsLoading(true)
-            const response = await newPassword({ email, password, password_confirmation: password, token, role });
+            await newPassword({ email, password, password_confirmation: password, token, role });
+            localStorage.removeItem('token');
+            localStorage.removeItem('userType');
+            localStorage.removeItem('userInfo');
             toast.success('Password reset successfully');
             const redirectPath = role ? `/${role}/password-success` : '/password-success';
             router.push(redirectPath);
-            localStorage.setItem('token', response.token);
             setIsLoading(false)
         } catch (error: unknown) {
             if (error instanceof Error) {

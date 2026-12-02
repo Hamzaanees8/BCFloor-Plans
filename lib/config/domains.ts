@@ -20,9 +20,9 @@ export function getDefaultDomains(): string[] {
   if (domains.length === 0) {
     console.log('No default domains found, using local defaults pointing to tojuco.com');
     return [
-      'teams.tojuco.com',
-      'bookings.tojuco.com',
-      'vendors.tojuco.com'
+      'admin.tojuco.com',
+      'my.tojuco.com',
+      'team.tojuco.com'
     ];
   }
 
@@ -104,7 +104,9 @@ export function getConfiguredDefaultPortalType(domain: string): string | null {
   const normalizedDomain = cleanDomain(domain);
   if (!normalizedDomain) return null;
 
-  const [teams, bookings, vendors] = getDefaultDomains().map((item) => cleanDomain(item));
+  const teams = cleanDomain(process.env.NEXT_PUBLIC_DEFAULT_TEAMS_DOMAIN || 'admin.tojuco.com');
+  const bookings = cleanDomain(process.env.NEXT_PUBLIC_DEFAULT_BOOKINGS_DOMAIN || 'my.tojuco.com');
+  const vendors = cleanDomain(process.env.NEXT_PUBLIC_DEFAULT_VENDORS_DOMAIN || 'team.tojuco.com');
   if (normalizedDomain === teams) return 'admin';
   if (normalizedDomain === bookings) return 'agent';
   if (normalizedDomain === vendors) return 'vendor';

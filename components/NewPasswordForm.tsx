@@ -19,6 +19,7 @@ function NewPasswordForm() {
     const searchParams = useSearchParams();
     const email = searchParams.get('email') || '';
     const token = searchParams.get('token') || '';
+    const role = searchParams.get('role') || 'admin';
 
     const checkStrength = (pass: string) => {
         const requirements = [
@@ -51,10 +52,12 @@ function NewPasswordForm() {
         if (Object.values(newErrors).some(Boolean)) return;
         try {
             setIsLoading(true)
-            const response = await newPassword({ email, password, password_confirmation: password, token });
+            await newPassword({ email, password, password_confirmation: password, token, role });
+            localStorage.removeItem('token');
+            localStorage.removeItem('userType');
+            localStorage.removeItem('userInfo');
             toast.success('Password reset successfully');
             router.push('/password-success');
-            localStorage.setItem('token', response.token);
             setIsLoading(false)
         } catch (error: unknown) {
             if (error instanceof Error) {

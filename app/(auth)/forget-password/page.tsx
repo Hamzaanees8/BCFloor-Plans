@@ -6,6 +6,7 @@ import Link from 'next/link'
 import React, { useState } from 'react'
 import { forgetPassword } from './forget-password'
 import { toast } from 'sonner'
+import { useOrganization } from '@/app/context/OrganizationContext'
 
 function ForgotPassword() {
     const [email, setEmail] = React.useState('')
@@ -13,6 +14,7 @@ function ForgotPassword() {
         email: false,
     })
     const [isLoading, setIsLoading] = useState(false);
+    const { organization } = useOrganization();
 
     const handleSubmit = async (e: React.FormEvent) => {
 
@@ -31,7 +33,11 @@ function ForgotPassword() {
 
         try {
             setIsLoading(true)
-            const response = await forgetPassword({ email });
+            const response = await forgetPassword({
+                email: email.trim().toLowerCase(),
+                role: 'admin',
+                organization_id: organization?.org_id,
+            });
             console.log('Email send successfully:', response);
             toast.success('A reset link has been sent to your email.')
             setIsLoading(false)

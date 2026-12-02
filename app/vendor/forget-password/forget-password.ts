@@ -1,6 +1,8 @@
 
 type LoginPayload = {
     email: string;
+    role?: string;
+    organization_id?: number;
 };
 
 type LoginResponse = {
