@@ -504,13 +504,19 @@ export default function AddBreakPopup({
 
         try {
             setIsLoading(true);
-            if (!selectedVendor?.company?.vendor_id) {
+            const numericVendorId =
+                selectedVendor?.company?.vendor_id ??
+                (selectedVendor as any)?.id ??
+                selectedVendor?.work_hours?.vendor_id ??
+                selectedVendor?.vendor_services?.[0]?.vendor_id ??
+                selectedVendor?.additional_breaks?.[0]?.vendor_id;
+            if (!numericVendorId) {
                 toast.error('Vendor ID is required');
                 return;
             }
 
             const payload = {
-                vendor_id: Number(selectedVendor!.company!.vendor_id),
+                vendor_id: Number(numericVendorId),
                 title,
                 date: format(fromDate, 'yyyy-MM-dd'),
                 start_date: format(fromDate, 'yyyy-MM-dd'),

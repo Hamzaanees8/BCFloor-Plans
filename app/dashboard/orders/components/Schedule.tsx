@@ -13,7 +13,7 @@ import FloorplanAreasModal from './FloorplanAreasModal'
 import { format } from "date-fns"
 import { cn } from "@/lib/utils"
 import React, { useEffect, useState } from 'react'
-import OneDayCalendar, { getDistanceColor } from './OneDayCalendar'
+import OneDayCalendar, { getDistanceColor, parseToPropertyTimezone } from './OneDayCalendar'
 import { getPropertyTimezone, PropertyLocation, getCachedGeocode, fetchTwilightTime, fetchBackendTwilightWindow, TwilightResponse, GetVendors } from '../orders'
 import { VendorData } from '../[id]/page'
 import { useOrderContext, Slot } from '../context/OrderContext'
@@ -301,37 +301,49 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
     }, [servicesToSchedule]);
 
     const minDate = React.useMemo(() => {
+        const nowInPropTz = parseToPropertyTimezone(
+            new Date().toISOString(),
+            propertyLocation?.timeZoneId || 'America/Vancouver'
+        );
+
         if (selectedSlots.length > 0) {
             const slotDates = selectedSlots.map(s => s.date).filter(Boolean);
             if (slotDates.length > 0) {
                 const earliestSlotDate = [...slotDates].sort()[0];
                 const [y, m, d] = earliestSlotDate.split('-').map(Number);
                 const slotDateObj = new Date(y, m - 1, d);
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
+                const today = new Date(
+                    nowInPropTz.year(),
+                    nowInPropTz.month(),
+                    nowInPropTz.date(),
+                    0, 0, 0, 0
+                );
                 if (slotDateObj < today) {
                     return slotDateObj;
                 }
             }
         }
 
-        const date = new Date();
-        date.setHours(0, 0, 0, 0);
+        const date = new Date(
+            nowInPropTz.year(),
+            nowInPropTz.month(),
+            nowInPropTz.date(),
+            0, 0, 0, 0
+        );
 
         if (portalSettings?.disable_next_day_booking && portalSettings.booking_cutoff_time) {
-            const now = new Date();
             const [cutoffHour, cutoffMinute] = portalSettings.booking_cutoff_time.split(':').map(Number);
-            const cutoffTime = new Date();
-            cutoffTime.setHours(cutoffHour, cutoffMinute, 0, 0);
+            const nowMinutes = nowInPropTz.hour() * 60 + nowInPropTz.minute();
+            const cutoffMinutes = cutoffHour * 60 + cutoffMinute;
 
-            if (now >= cutoffTime) {
+            if (nowMinutes >= cutoffMinutes) {
                 date.setDate(date.getDate() + 2);
             } else {
                 date.setDate(date.getDate() + 1);
             }
         }
         return date;
-    }, [portalSettings, selectedSlots]);
+    }, [portalSettings, propertyLocation?.timeZoneId, selectedSlots]);
 
     const [twilightData, setTwilightData] = useState<TwilightResponse | null>(null);
     const lastAddressRef = React.useRef<string>('');

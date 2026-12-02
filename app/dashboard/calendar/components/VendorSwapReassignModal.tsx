@@ -66,9 +66,9 @@ function slotsOverlap(a: Slot, b: Slot): boolean {
 
 /** Return true if the slot's date+end_time is already in the past */
 function isSlotPast(slot: Slot): boolean {
+  const [y, mo, d] = slot.date.split("T")[0].split("-").map(Number);
   const [h, m, s] = slot.end_time.split(":").map(Number);
-  const slotEnd = new Date(slot.date);
-  slotEnd.setHours(h, m, s ?? 0, 0);
+  const slotEnd = new Date(y, mo - 1, d, h, m, s ?? 0, 0);
   return slotEnd < new Date();
 }
 

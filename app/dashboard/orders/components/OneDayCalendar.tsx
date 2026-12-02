@@ -261,6 +261,9 @@ export function parseToPropertyTimezone(
   targetTz?: string,
 ): dayjs.Dayjs {
   if (!isoString) return dayjs(isoString);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(isoString.trim())) {
+    return dayjs(`${isoString.trim()}T00:00:00`);
+  }
   const tz = targetTz || "America/Vancouver";
   try {
     const d = new Date(isoString);
@@ -274,14 +277,16 @@ export function parseToPropertyTimezone(
       minute: "2-digit",
       second: "2-digit",
       hour12: false,
+      hourCycle: "h23",
     });
     const parts = formatter.formatToParts(d);
     const map: Record<string, string> = {};
     parts.forEach((p) => {
       map[p.type] = p.value;
     });
+    const normalizedHour = map.hour === "24" ? "00" : map.hour;
     return dayjs(
-      `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}:${map.second}`,
+      `${map.year}-${map.month}-${map.day}T${normalizedHour}:${map.minute}:${map.second}`,
     );
   } catch {
     return dayjs(isoString);
@@ -524,6 +529,27 @@ export function getRequiredTravelBufferInfo(
   };
 }
 
+function isBreakActiveOnDate(
+  brk: { date?: string; start_date?: string; end_date?: string },
+  targetDate: string,
+): boolean {
+  const cleanTarget = String(targetDate || "").slice(0, 10);
+  const startDate = brk.start_date ? String(brk.start_date).slice(0, 10) : "";
+  const endDate = brk.end_date ? String(brk.end_date).slice(0, 10) : "";
+  const singleDate = brk.date ? String(brk.date).slice(0, 10) : "";
+
+  if (startDate && endDate) {
+    return cleanTarget >= startDate && cleanTarget <= endDate;
+  }
+  if (startDate) {
+    return cleanTarget === startDate;
+  }
+  if (singleDate) {
+    return cleanTarget === singleDate;
+  }
+  return true;
+}
+
 export function getVendorValidStartSlots(
   vendor: VendorData,
   date: string,
@@ -727,7 +753,7 @@ export function getVendorValidStartSlots(
       end: parseToPropertyTimezone(e.end, targetTimezone),
     }));
 
-  const now = dayjs();
+  const now = parseToPropertyTimezone(new Date().toISOString(), targetTimezone);
   const isToday = currentDateObj.isSame(now, "day");
 
   interface IntervalStatus {
@@ -743,8 +769,9 @@ export function getVendorValidStartSlots(
 
     const breaksToCheck = (vendorTimeOffs && vendorTimeOffs.length > 0) ? vendorTimeOffs : (vendor.additional_breaks || []);
     const inAdditionalBreak = breaksToCheck.some(
-      (brk: { start_time?: string; end_time?: string }) => {
+      (brk: { date?: string; start_date?: string; end_date?: string; start_time?: string; end_time?: string }) => {
         if (!brk.start_time || !brk.end_time) return false;
+        if (!isBreakActiveOnDate(brk, date)) return false;
         const bStart = dayjs(`${date}T${brk.start_time}`);
         const bEnd = dayjs(`${date}T${brk.end_time}`);
         return (
@@ -755,14 +782,13 @@ export function getVendorValidStartSlots(
       },
     );
 
-    const inLunchBreak =
-      (hasLunchBreak &&
-        ((cur.isSameOrAfter(breakStart) && cur.isBefore(breakEnd)) ||
-          (nxt.isAfter(breakStart) && nxt.isSameOrBefore(breakEnd)) ||
-          (cur.isBefore(breakStart) && nxt.isAfter(breakEnd)))) ||
-      inAdditionalBreak;
+    const inRecurringLunch =
+      hasLunchBreak &&
+      ((cur.isSameOrAfter(breakStart) && cur.isBefore(breakEnd)) ||
+        (nxt.isAfter(breakStart) && nxt.isSameOrBefore(breakEnd)) ||
+        (cur.isBefore(breakStart) && nxt.isAfter(breakEnd)));
 
-    const inBreak = inLunchBreak;
+    const inBreak = inRecurringLunch || inAdditionalBreak;
 
     const isBooked = relevantBookedSlots.some(
       (s) =>
@@ -808,7 +834,7 @@ export function getVendorValidStartSlots(
       start: cur,
       end: nxt,
       isFreeWorking,
-      isLunch: !!inBreak,
+      isLunch: !!inRecurringLunch,
     });
 
     cur = nxt;
@@ -988,7 +1014,7 @@ export function getVendorBreakOverlapInfo(
   }
 
   (vendor.additional_breaks || []).forEach((brk) => {
-    if (brk.start_time && brk.end_time) {
+    if (brk.start_time && brk.end_time && isBreakActiveOnDate(brk, date)) {
       const bStart = dayjs(`${date}T${brk.start_time}`);
       const bEnd = dayjs(`${date}T${brk.end_time}`);
       if (bEnd.isAfter(bStart)) {
@@ -1105,7 +1131,7 @@ export function getAdminBreakSpannedSlots(
   );
 
   (convertedBreaks || []).forEach((brk) => {
-    if (brk.start_time && brk.end_time) {
+    if (brk.start_time && brk.end_time && isBreakActiveOnDate(brk, date)) {
       const bStart = dayjs(`${date}T${brk.start_time}`);
       const bEnd = dayjs(`${date}T${brk.end_time}`);
       if (bEnd.isAfter(bStart)) {
@@ -1547,6 +1573,11 @@ export default function OneDayCalendar({
   );
 
   const minDate = React.useMemo(() => {
+    const nowInPropTz = parseToPropertyTimezone(
+      new Date().toISOString(),
+      propertyTimezone || "America/Vancouver",
+    );
+
     const serviceSlotDates =
       selectedSlots
         ?.filter(
@@ -1561,35 +1592,48 @@ export default function OneDayCalendar({
       const earliest = [...serviceSlotDates].sort()[0];
       const [y, m, d] = earliest.split("-").map(Number);
       const earliestObj = new Date(y, m - 1, d);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+      const today = new Date(
+        nowInPropTz.year(),
+        nowInPropTz.month(),
+        nowInPropTz.date(),
+        0,
+        0,
+        0,
+        0,
+      );
       if (earliestObj < today) {
         return earliestObj;
       }
     }
 
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
+    const date = new Date(
+      nowInPropTz.year(),
+      nowInPropTz.month(),
+      nowInPropTz.date(),
+      0,
+      0,
+      0,
+      0,
+    );
 
     if (
       portalSettings?.disable_next_day_booking &&
       portalSettings.booking_cutoff_time
     ) {
-      const now = new Date();
       const [cutoffHour, cutoffMinute] = portalSettings.booking_cutoff_time
         .split(":")
         .map(Number);
-      const cutoffTime = new Date();
-      cutoffTime.setHours(cutoffHour, cutoffMinute, 0, 0);
+      const nowMinutes = nowInPropTz.hour() * 60 + nowInPropTz.minute();
+      const cutoffMinutes = cutoffHour * 60 + cutoffMinute;
 
-      if (now >= cutoffTime) {
+      if (nowMinutes >= cutoffMinutes) {
         date.setDate(date.getDate() + 2);
       } else {
         date.setDate(date.getDate() + 1);
       }
     }
     return date;
-  }, [portalSettings, selectedSlots, service.uuid, service.id]);
+  }, [portalSettings, propertyTimezone, selectedSlots, service.uuid, service.id]);
 
   const isServiceSlotForBorder = (s: Slot) => {
     const svcAny = service as any;
@@ -2329,6 +2373,7 @@ export default function OneDayCalendar({
         if (!inBreak) {
           inBreak = (convertedBreaks || []).some((brk) => {
             if (!brk.start_time || !brk.end_time) return false;
+            if (!isBreakActiveOnDate(brk, date)) return false;
             const brkStart = dayjs(`${date}T${brk.start_time}`);
             const brkEnd = dayjs(`${date}T${brk.end_time}`);
             return (
@@ -3803,10 +3848,10 @@ export default function OneDayCalendar({
       return;
     }
 
-    // For Admin: external event click when schedule override is OFF informs the admin
-    if (isAdmin && isExternalEvent && scheduleOverride !== 1) {
+    // External Google Calendar private events are never overridable, even when Schedule Override is ON
+    if (isAdmin && isExternalEvent) {
       toast.info(
-        "This slot is blocked by an external Google Calendar appointment. Turn on Schedule Override to book over it.",
+        "This slot is blocked by an external Google Calendar appointment and cannot be overridden.",
       );
       return;
     }
