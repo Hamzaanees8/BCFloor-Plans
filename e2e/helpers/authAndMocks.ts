@@ -49,49 +49,80 @@ export const E2E_CONFIG = {
 
 export type E2ERole = 'admin' | 'agent' | 'vendor';
 
+// Cache API login tokens per role across tests so we never hit Laravel's throttle:10,1 on /api/login
+const authCache = new Map<E2ERole, { token: string; user: Record<string, unknown> }>();
+
 /**
- * Authenticates via POST /api/login and injects localStorage tokens matching bcf-admin's login flow.
- * Much faster and more stable than driving the login form on every test.
+ * Authenticates via POST /api/login (cached per role) and injects localStorage tokens matching bcf-admin's login flow.
  */
 export async function loginAs(
   page: Page,
   request: APIRequestContext,
   role: E2ERole
 ): Promise<{ token: string; user: Record<string, unknown> }> {
-  const creds = E2E_CONFIG[role];
-  const res = await request.post(`${E2E_CONFIG.apiUrl}/api/login`, {
-    data: {
+  let cached = authCache.get(role);
+
+  if (!cached) {
+    const creds = E2E_CONFIG[role];
+    const loginPayload = {
       email: creds.email,
       password: creds.password,
       role,
-    },
-  });
+    };
 
-  if (!res.ok()) {
-    throw new Error(`E2E API login failed for ${role} (${res.status()}): ${await res.text()}`);
-  }
-
-  const body = await res.json();
-  const token: string = body?.data?.token || body?.token;
-  let user: Record<string, unknown> = body?.data?.user || body?.user || {};
-
-  if (!token) {
-    throw new Error(`No token returned from /api/login for ${role}`);
-  }
-
-  // Hydrate admin permissions & roles so ProtectedAdminRoute doesn't redirect /dashboard/orders/create
-  if (role === 'admin' && typeof user.uuid === 'string') {
-    const profileRes = await request.get(`${E2E_CONFIG.apiUrl}/api/users/${user.uuid}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (profileRes.ok()) {
-      const profileJson = await profileRes.json();
-      user = profileJson?.data || profileJson || user;
+    let res;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        res = await request.post(`${E2E_CONFIG.apiUrl}/api/login`, { data: loginPayload });
+        break;
+      } catch (err) {
+        if (attempt === 1) throw err;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
     }
+
+    if (!res) {
+      throw new Error(`E2E API login failed for ${role}: no response`);
+    }
+
+    if (res.status() === 429) {
+      const retryHeader = Number(res.headers()['retry-after'] || '15');
+      const waitMs = Math.min(Math.max(Number.isFinite(retryHeader) ? retryHeader : 15, 5), 65) * 1000;
+      await new Promise((r) => setTimeout(r, waitMs));
+      res = await request.post(`${E2E_CONFIG.apiUrl}/api/login`, { data: loginPayload });
+    }
+
+    if (!res.ok()) {
+      throw new Error(`E2E API login failed for ${role} (${res.status()}): ${await res.text()}`);
+    }
+
+    const body = await res.json();
+    const token: string = body?.data?.token || body?.token;
+    let user: Record<string, unknown> = body?.data?.user || body?.user || {};
+
+    if (!token) {
+      throw new Error(`No token returned from /api/login for ${role}`);
+    }
+
+    // Hydrate admin permissions & roles so ProtectedAdminRoute doesn't redirect /dashboard/orders/create
+    if (role === 'admin' && typeof user.uuid === 'string') {
+      const profileRes = await request.get(`${E2E_CONFIG.apiUrl}/api/users/${user.uuid}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (profileRes.ok()) {
+        const profileJson = await profileRes.json();
+        user = profileJson?.data || profileJson || user;
+      }
+    }
+
+    cached = { token, user };
+    authCache.set(role, cached);
   }
 
-  // Navigate to origin first so localStorage is writable
-  await page.goto(E2E_CONFIG.baseUrl, { waitUntil: 'domcontentloaded' });
+  const { token, user } = cached;
+
+  // Hit a lightweight static asset on the origin to unlock localStorage immediately without a blank Next.js SSR compile
+  await page.goto(`${E2E_CONFIG.baseUrl}/default-favicon.png`, { waitUntil: 'domcontentloaded' });
 
   await page.evaluate(
     ({ authToken, authRole, authUser }) => {
@@ -167,4 +198,20 @@ export function getVancouverDateOffset(daysFromToday: number): string {
   const m = parts.find((p) => p.type === 'month')?.value;
   const d = parts.find((p) => p.type === 'day')?.value;
   return `${y}-${m}-${d}`;
+}
+
+const VANCOUVER_STREETS = ['Homer St', 'Cambie St', 'Richards St', 'Seymour St', 'Thurlow St', 'Bute St'];
+let addressSeq = 0;
+
+/**
+ * Generates a unique Downtown Vancouver address inside Victor Alpha's service-area polygon
+ * so new-order tests never collide with existing properties or merge into prior orders.
+ */
+export function uniqueVancouverAddress(tag: string): string {
+  addressSeq += 1;
+  const street = VANCOUVER_STREETS[addressSeq % VANCOUVER_STREETS.length];
+  const suffix = String(Date.now()).slice(-4);
+  const num = 300 + ((addressSeq * 37 + Number(suffix)) % 650);
+  const cleanTag = tag.replace(/[^a-z0-9]/gi, '').slice(0, 4);
+  return `${num}${cleanTag ? '' : ''} ${street}`;
 }

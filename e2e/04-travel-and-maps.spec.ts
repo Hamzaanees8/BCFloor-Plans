@@ -4,6 +4,7 @@ import {
   annotateBusinessCase,
   attachProofScreenshot,
   loginAs,
+  uniqueVancouverAddress,
 } from './helpers/authAndMocks';
 import { attachQaDiagnostics } from './helpers/qaSession';
 import {
@@ -144,7 +145,7 @@ test.describe('Travel Time, Distance & Map Safety', () => {
         await completePropertyStep(page, {
           role: 'agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui20'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -184,7 +185,7 @@ test.describe('Travel Time, Distance & Map Safety', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui21'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -230,7 +231,7 @@ test.describe('Travel Time, Distance & Map Safety', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui21'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -281,7 +282,7 @@ test.describe('Travel Time, Distance & Map Safety', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui23'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -318,6 +319,52 @@ test.describe('Travel Time, Distance & Map Safety', () => {
         await page.goto('/dashboard/vendor-billing', { waitUntil: 'networkidle' });
         await expect(page.locator('body')).toBeVisible();
         await attachProofScreenshot(page, testInfo, 'Vendor Billing Mileage Dashboard');
+      });
+    } finally {
+      await diag.flush(testInfo);
+    }
+  });
+
+  test('Twilight service calculates sunset window and completes a twilight booking cleanly', async ({
+    page,
+    request,
+  }, testInfo) => {
+    annotateBusinessCase(testInfo, {
+      caseId: 'UI-36',
+      area: 'Travel Time, Distance & Map Safety',
+      role: 'Agent',
+      summary:
+        'Selects E2E Twilight Shoot for a Vancouver property on T+7, picks an available twilight slot for Victor Alpha, submits the order, and confirms HTTP 200/201.',
+    });
+
+    const diag = attachQaDiagnostics(page);
+
+    try {
+      await test.step('Sign in as Agent, fill Property, and select E2E Twilight Shoot', async () => {
+        await loginAs(page, request, 'agent');
+        await page.goto('/dashboard/orders/create', { waitUntil: 'networkidle' });
+
+        await completePropertyStep(page, {
+          role: 'agent',
+          sqFt: '2000',
+          address: uniqueVancouverAddress('ui36'),
+          city: 'Vancouver',
+          postalCode: 'V6B 2A7',
+        });
+        await completeServicesStep(page, ['E2E Twilight Shoot']);
+      });
+
+      await test.step('Open T+7 Schedule for Victor Alpha, select twilight slot, and submit', async () => {
+        await navigateCalendarToDateOffset(page, 7);
+        await selectVendorDropdown(page, 'Victor Alpha');
+        const { selectedCount } = await selectAvailableTimeSlot(page, {
+          preferredVendorName: 'Victor Alpha',
+        });
+        expect(selectedCount).toBeGreaterThan(0);
+        await attachProofScreenshot(page, testInfo, 'Twilight Slot Selected (T+7)');
+
+        const result = await completeBookingAndSubmit(page, testInfo);
+        expect.soft([200, 201]).toContain(result.status);
       });
     } finally {
       await diag.flush(testInfo);

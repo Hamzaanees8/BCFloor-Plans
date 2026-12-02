@@ -6,6 +6,7 @@ import {
   getVancouverDateOffset,
   loginAs,
   mockVendorGoogleEvents,
+  uniqueVancouverAddress,
 } from './helpers/authAndMocks';
 import { attachQaDiagnostics } from './helpers/qaSession';
 import {
@@ -25,7 +26,7 @@ import {
  */
 
 const TARGET_DATE_T5 = getVancouverDateOffset(5);
-const BOOK_NOW_URL = process.env.E2E_BOOK_NOW_URL || 'http://localhost:3000/agent/book-now/bcf-e2e-test-org';
+const BOOK_NOW_URL = process.env.E2E_BOOK_NOW_URL || 'http://agent.localhost:3000/agent/book-now/bcf-e2e-test-org';
 
 test.describe('Agent Booking & Privacy', () => {
   test('Guest-to-Agent book-now flow logs in, sees booked slots blocked, selects a slot, and submits a real order', async ({
@@ -50,7 +51,7 @@ test.describe('Agent Booking & Privacy', () => {
         await completePropertyStep(page, {
           role: 'book-now',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui01'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -108,7 +109,7 @@ test.describe('Agent Booking & Privacy', () => {
         await completePropertyStep(page, {
           role: 'agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui02'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -168,7 +169,7 @@ test.describe('Agent Booking & Privacy', () => {
         await completePropertyStep(page, {
           role: 'agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui02'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -213,7 +214,7 @@ test.describe('Agent Booking & Privacy', () => {
         await completePropertyStep(page, {
           role: 'agent',
           sqFt: '3500',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui04'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -226,7 +227,12 @@ test.describe('Agent Booking & Privacy', () => {
       await test.step('Select an available slot on T+6 and verify 105-min duration', async () => {
         await navigateCalendarToDateOffset(page, 6);
         await selectVendorDropdown(page, 'Victor Alpha');
-        await selectAvailableTimeSlot(page, { preferredVendorName: 'Victor Alpha' });
+        expect.soft(await page.getByText(/105 Minutes/i).count()).toBeGreaterThan(0);
+
+        await selectAvailableTimeSlot(page, {
+          preferredVendorName: 'Victor Alpha',
+          slotEventIndex: 6,
+        });
 
         const selectedText = await page.locator('.fc-event.slot-selected').first().innerText();
         expect.soft(selectedText).toContain('105 min');
@@ -260,7 +266,7 @@ test.describe('Agent Booking & Privacy', () => {
         await completePropertyStep(page, {
           role: 'agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui02'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -306,7 +312,7 @@ test.describe('Agent Booking & Privacy', () => {
         await completePropertyStep(page, {
           role: 'agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui02'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -318,6 +324,88 @@ test.describe('Agent Booking & Privacy', () => {
         expect.soft(foundOutOfAreaVendor, 'Out-of-area vendor Vanessa Beta should not be selectable by Agent').toBe(false);
         expect.soft(await page.getByText(/Schedule Override/i).count()).toBe(0);
         await attachProofScreenshot(page, testInfo, 'Agent Vendor Dropdown (Out-of-Area Excluded)');
+      });
+    } finally {
+      await diag.flush(testInfo);
+    }
+  });
+
+  test('Insufficient pre-lunch gap (105 min needed before 12:00 PM lunch) is grey Unavailable and non-clickable for Agents', async ({
+    page,
+    request,
+  }, testInfo) => {
+    annotateBusinessCase(testInfo, {
+      caseId: 'UI-34',
+      area: 'Agent Booking & Privacy',
+      role: 'Agent',
+      summary:
+        'Forces allow_booking_through_lunch = false, selects a 105-min Floor Plan on a 3,500 sqft home, and verifies pre-lunch gaps smaller than 105 mins are grey "Unavailable" and non-clickable.',
+    });
+
+    const diag = attachQaDiagnostics(page);
+
+    try {
+      await test.step('Sign in as Agent with allow_booking_through_lunch disabled and fill 3,500 sqft Property & Services', async () => {
+        await loginAs(page, request, 'agent');
+        await page.route('**/api/global-settings*', async (route) => {
+          const response = await route.fetch();
+          let json: any = null;
+          try {
+            json = await response.json();
+          } catch {
+            await route.fulfill({ response });
+            return;
+          }
+          if (json?.portal_settings) {
+            json.portal_settings.allow_booking_through_lunch = false;
+          }
+          if (json?.data?.portal_settings) {
+            json.data.portal_settings.allow_booking_through_lunch = false;
+          }
+          await route.fulfill({ response, json });
+        });
+
+        await page.goto('/dashboard/orders/create', { waitUntil: 'networkidle' });
+        await completePropertyStep(page, {
+          role: 'agent',
+          sqFt: '3500',
+          address: uniqueVancouverAddress('ui34'),
+          city: 'Vancouver',
+          postalCode: 'V6B 2A7',
+        });
+        await completeServicesStep(page, ['E2E Floor Plan']);
+      });
+
+      await test.step('Open T+6 for Victor Alpha and verify insufficient pre-lunch slots are unbookable for Agents', async () => {
+        await navigateCalendarToDateOffset(page, 6);
+        await selectVendorDropdown(page, 'Victor Alpha');
+        expect.soft(await page.getByText(/105 Minutes/i).count()).toBeGreaterThan(0);
+
+        const availableSlots = page.locator('.fc-event.slot-available');
+        await availableSlots.first().waitFor({ state: 'visible', timeout: 10000 });
+
+        const unavailableSlots = page.locator('.fc-event.slot-unavailable');
+        if ((await unavailableSlots.count()) > 0) {
+          await unavailableSlots.first().click({ force: true });
+          await page.waitForTimeout(300);
+          expect.soft(await page.locator('.fc-event.slot-selected').count()).toBe(0);
+        }
+
+        const preLunchAvail = await page
+          .locator('.fc-timegrid-slot-lane[data-time="10:30:00"], .fc-timegrid-slot-lane[data-time="11:00:00"]')
+          .count();
+        const preLunchStartAvail = await page
+          .locator('.fc-timegrid-col-events .fc-event.slot-available')
+          .filter({ hasText: /10:30|10:45|11:00|11:15|11:30|11:45/i })
+          .count();
+        expect.soft(
+          preLunchAvail === 0 || preLunchStartAvail === 0,
+          'Insufficient pre-lunch gap must be hidden or marked Unavailable, never slot-available'
+        ).toBe(true);
+
+        expect.soft(await availableSlots.count()).toBeGreaterThan(0);
+
+        await attachProofScreenshot(page, testInfo, 'Insufficient Pre-Lunch Gap Unavailable');
       });
     } finally {
       await diag.flush(testInfo);

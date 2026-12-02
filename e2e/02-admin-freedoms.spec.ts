@@ -6,6 +6,7 @@ import {
   getVancouverDateOffset,
   loginAs,
   mockVendorGoogleEvents,
+  uniqueVancouverAddress,
 } from './helpers/authAndMocks';
 import { attachQaDiagnostics } from './helpers/qaSession';
 import {
@@ -53,7 +54,7 @@ test.describe('Admin Booking Freedoms & Overrides', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui07'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -123,7 +124,7 @@ test.describe('Admin Booking Freedoms & Overrides', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui07'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -162,7 +163,7 @@ test.describe('Admin Booking Freedoms & Overrides', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui07'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -261,7 +262,7 @@ test.describe('Admin Booking Freedoms & Overrides', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui07'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -410,7 +411,7 @@ test.describe('Admin Booking Freedoms & Overrides', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui07'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });

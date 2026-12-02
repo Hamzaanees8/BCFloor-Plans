@@ -5,6 +5,7 @@ import {
   getVancouverDateOffset,
   loginAs,
   mockVendorGoogleEvents,
+  uniqueVancouverAddress,
 } from './helpers/authAndMocks';
 import { attachQaDiagnostics } from './helpers/qaSession';
 import {
@@ -13,6 +14,8 @@ import {
   navigateCalendarToDateOffset,
   openAndCreateBreak,
   selectVendorDropdown,
+  toggleScheduleOverride,
+  waitForSlotsCalculated,
 } from './helpers/bookingFlow';
 
 /**
@@ -23,6 +26,8 @@ import {
  */
 
 const TARGET_DATE_T5 = getVancouverDateOffset(5);
+const TARGET_DATE_T8 = getVancouverDateOffset(8);
+const TARGET_DATE_T9 = getVancouverDateOffset(9);
 
 test.describe('Calendar Display, Breaks & Google Sync', () => {
   test('A one-time vendor break on T+5 (15:30–16:30) does NOT block T+6 on the booking calendar', async ({
@@ -47,7 +52,7 @@ test.describe('Calendar Display, Breaks & Google Sync', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui25'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -57,7 +62,7 @@ test.describe('Calendar Display, Breaks & Google Sync', () => {
       });
 
       await test.step('Verify 15:30–16:30 on T+6 is NOT blocked by T+5 one-time break', async () => {
-        const breakAt1530 = page.locator('.fc-timegrid-slot[data-time="15:30:00"]');
+        const breakAt1530 = page.locator('.fc-timegrid-slot-lane[data-time="15:30:00"]');
         await expect(breakAt1530).toBeVisible();
 
         const breakEventsCount = await page
@@ -218,6 +223,125 @@ test.describe('Calendar Display, Breaks & Google Sync', () => {
           .count();
         expect.soft(dentistAsTimeOff, 'Google Calendar event must NOT be mislabeled as Time Off').toBe(0);
         await attachProofScreenshot(page, testInfo, 'Calendar With Show Breaks OFF');
+      });
+    } finally {
+      await diag.flush(testInfo);
+    }
+  });
+
+  test('External private Google Calendar events remain blocked even when Admin enables Schedule Override', async ({
+    page,
+    request,
+  }, testInfo) => {
+    annotateBusinessCase(testInfo, {
+      caseId: 'UI-33',
+      area: 'Calendar Display, Breaks & Google Sync',
+      role: 'Admin',
+      summary:
+        'Business Policy (Admin Override Protection): Even when an Admin turns ON Schedule Override on T+5, external private Google Calendar appointments (e.g., Personal Dentist Visit) cannot be overridden or double-booked, while private event details stay hidden from Agents.',
+    });
+
+    const diag = attachQaDiagnostics(page);
+
+    try {
+      await test.step('Sign in as Admin with a mocked external Google event and open T+8 Schedule', async () => {
+        await loginAs(page, request, 'admin');
+        await mockVendorGoogleEvents(page, TARGET_DATE_T8);
+        await page.goto('/dashboard/orders/create', { waitUntil: 'networkidle' });
+
+        await completePropertyStep(page, {
+          role: 'admin',
+          agentSearch: 'E2E Agent',
+          sqFt: '2000',
+          address: uniqueVancouverAddress('ui33'),
+          city: 'Vancouver',
+          postalCode: 'V6B 2A7',
+        });
+        await completeServicesStep(page, ['E2E HDR Photos']);
+        await navigateCalendarToDateOffset(page, 8);
+        await selectVendorDropdown(page, 'Victor Alpha');
+      });
+
+      await test.step('Enable Schedule Override and verify external Google Calendar slot stays unbookable', async () => {
+        await toggleScheduleOverride(page, true);
+
+        const extEvent = page.locator('.fc-event.slot-external-event').first();
+        await extEvent.waitFor({ state: 'visible', timeout: 10000 });
+        await extEvent.scrollIntoViewIfNeeded();
+        await extEvent.click({ force: true });
+
+        await page
+          .getByText(/cannot be overridden/i)
+          .first()
+          .waitFor({ state: 'visible', timeout: 5000 })
+          .catch(() => {});
+
+        expect.soft(
+          await page.locator('.fc-event.slot-selected').count(),
+          'External Google Calendar slot must NOT become selected even with Schedule Override ON'
+        ).toBe(0);
+
+        await attachProofScreenshot(page, testInfo, 'Admin Override Blocked On External GCal Event');
+      });
+    } finally {
+      await diag.flush(testInfo);
+    }
+  });
+
+  test('All-day external Google Calendar event blocks only its own day and does not bleed into the next day', async ({
+    page,
+    request,
+  }, testInfo) => {
+    annotateBusinessCase(testInfo, {
+      caseId: 'UI-40',
+      area: 'Calendar Display, Breaks & Google Sync',
+      role: 'Admin',
+      summary:
+        'Mocks an all-day Google Calendar event on T+8 (end = T+9) and verifies T+8 is blocked while T+9 retains normal available slots without boundary bleed.',
+    });
+
+    const diag = attachQaDiagnostics(page);
+
+    try {
+      await test.step('Open Schedule T+8 with a mocked all-day Google Calendar event for Victor Alpha', async () => {
+        await loginAs(page, request, 'admin');
+        await mockVendorGoogleEvents(page, TARGET_DATE_T8, [
+          {
+            id: 'mock-gcal-allday-ui40',
+            summary: 'All-Day Personal Offsite',
+            start: TARGET_DATE_T8,
+            end: TARGET_DATE_T9,
+            all_day: true,
+          },
+        ]);
+        await page.goto('/dashboard/orders/create', { waitUntil: 'networkidle' });
+
+        await completePropertyStep(page, {
+          role: 'admin',
+          agentSearch: 'E2E Agent',
+          sqFt: '2000',
+          address: uniqueVancouverAddress('ui40'),
+          city: 'Vancouver',
+          postalCode: 'V6B 2A7',
+        });
+        await completeServicesStep(page, ['E2E HDR Photos']);
+        await navigateCalendarToDateOffset(page, 8);
+        await selectVendorDropdown(page, 'Victor Alpha');
+
+        const t8ExternalCount = await page.locator('.fc-event.slot-external-event').count();
+        expect.soft(t8ExternalCount, 'All-day event should render on T+8').toBeGreaterThan(0);
+        await attachProofScreenshot(page, testInfo, 'T+8 All-Day External Event Blocked');
+      });
+
+      await test.step('Advance to T+9 and verify all-day event does NOT bleed into the next day', async () => {
+        await page.locator('.fc').first().locator('.fc-customNext-button').click();
+        await waitForSlotsCalculated(page);
+
+        const t9ExternalCount = await page.locator('.fc-event.slot-external-event').count();
+        const t9AvailCount = await page.locator('.fc-event.slot-available').count();
+        expect.soft(t9ExternalCount, 'T+8 all-day event must NOT bleed into T+9').toBe(0);
+        expect.soft(t9AvailCount, 'T+9 should retain available booking slots').toBeGreaterThan(0);
+        await attachProofScreenshot(page, testInfo, 'T+9 Next Day Clean (No All-Day Bleed)');
       });
     } finally {
       await diag.flush(testInfo);

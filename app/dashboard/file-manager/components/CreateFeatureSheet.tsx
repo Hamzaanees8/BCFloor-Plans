@@ -1010,34 +1010,10 @@ const CreateFeatureSheet = forwardRef<
     }
   };
 
-  const handleTogglePublish = async (newStatus: boolean) => {
-    setIsPublished(newStatus);
-    if (selectedSheetUuid && activeStandardRef.current) {
-      try {
-        const payload = await activeStandardRef.current.exportToPayload();
-        payload.is_published = newStatus;
-        const result = await featureSheetService.updateFeatureSheet(
-          selectedSheetUuid,
-          payload,
-        );
-        setFeatureSheets((prev) =>
-          prev.map((s) => (s.uuid === selectedSheetUuid ? result : s)),
-        );
-        toast.success(
-          newStatus
-            ? `${currentSheetDisplayName} published to public tour!`
-            : `${currentSheetDisplayName} unpublished from public tour.`,
-        );
-      } catch (err) {
-        console.error("Error toggling publish status:", err);
-        toast.error("Failed to update publish status.");
-      }
-    }
-  };
-
-  const handleSaveFeatureSheet = async (): Promise<
-    FeatureSheetResponse | undefined
-  > => {
+  const saveFeatureSheetInternal = async (
+    publishStatus: boolean,
+    options?: { isPublishToggle?: boolean },
+  ): Promise<FeatureSheetResponse | undefined> => {
     // Blur any active element (StyledInput) so any in-progress text edits commit immediately
     if (
       typeof document !== "undefined" &&
@@ -1046,14 +1022,21 @@ const CreateFeatureSheet = forwardRef<
       document.activeElement.blur();
     }
 
+    const wasUnsaved = !selectedSheetUuid;
     setIsSaving(true);
     setSaveStageStatus(
-      `Saving ${isCurrentTabloid ? "tabloid" : "flyer"} & media...`,
+      options?.isPublishToggle
+        ? publishStatus
+          ? wasUnsaved
+            ? `Saving & publishing ${isCurrentTabloid ? "tabloid" : "flyer"}...`
+            : `Publishing ${isCurrentTabloid ? "tabloid" : "flyer"}...`
+          : `Unpublishing ${isCurrentTabloid ? "tabloid" : "flyer"}...`
+        : `Saving ${isCurrentTabloid ? "tabloid" : "flyer"} & media...`,
     );
     try {
       if (activeStandardRef.current) {
         const payload = await activeStandardRef.current.exportToPayload();
-        payload.is_published = isPublished;
+        payload.is_published = publishStatus;
 
         let result: FeatureSheetResponse;
         if (selectedSheetUuid) {
@@ -1074,6 +1057,7 @@ const CreateFeatureSheet = forwardRef<
           setSelectedSheetUuid(result.uuid);
         }
 
+        setIsPublished(Boolean(result.is_published ?? publishStatus));
         lastLoadedSheetKeyRef.current = `${selectedTemplate}_${result.uuid}`;
         lastSavedPayloadRef.current = result;
         setHasUnsavedChanges(false);
@@ -1105,24 +1089,49 @@ const CreateFeatureSheet = forwardRef<
           savedTemplateKey,
           isCurrentTabloid,
         );
-        toast.success(`${savedLabel} saved successfully!`);
+        if (options?.isPublishToggle) {
+          toast.success(
+            publishStatus
+              ? wasUnsaved
+                ? `${savedLabel} saved and published to public tour!`
+                : `${savedLabel} published to public tour!`
+              : `${savedLabel} unpublished from public tour.`,
+          );
+        } else {
+          toast.success(`${savedLabel} saved successfully!`);
+        }
         return result;
       } else {
+        setSaveStageStatus(null);
         toast.error(
           "Save functionality is not available for this template yet.",
         );
       }
     } catch (error) {
       console.error(
-        `Error saving ${isCurrentTabloid ? "tabloid" : "flyer"}:`,
+        `Error ${options?.isPublishToggle ? "updating publish status for" : "saving"} ${isCurrentTabloid ? "tabloid" : "flyer"}:`,
         error,
       );
+      setSaveStageStatus(null);
       toast.error(
-        `Failed to save ${isCurrentTabloid ? "tabloid" : "flyer"}. Please try again.`,
+        options?.isPublishToggle
+          ? "Failed to update publish status."
+          : `Failed to save ${isCurrentTabloid ? "tabloid" : "flyer"}. Please try again.`,
       );
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleTogglePublish = async (newStatus: boolean) => {
+    if (isSaving) return;
+    await saveFeatureSheetInternal(newStatus, { isPublishToggle: true });
+  };
+
+  const handleSaveFeatureSheet = async (): Promise<
+    FeatureSheetResponse | undefined
+  > => {
+    return saveFeatureSheetInternal(isPublished);
   };
 
   /** Revert to the last saved payload or clean initial state */
@@ -1141,7 +1150,6 @@ const CreateFeatureSheet = forwardRef<
   /**
    * Test Helper: Fill whole sheet's fields with appropriate text according to that property
    */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const handleAutoFillTestData = () => {
     try {
       const prop = orderData?.property;
@@ -2181,13 +2189,18 @@ const CreateFeatureSheet = forwardRef<
                 {selectedTemplate && (
                   <button
                     type="button"
+                    disabled={isSaving}
                     onClick={() => handleTogglePublish(!isPublished)}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-[13px] h-[32px] font-semibold rounded-[6px] border transition-all ${
+                    className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-[13px] h-[32px] font-semibold rounded-[6px] border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                       isPublished
                         ? "bg-cyan-50 text-cyan-700 border-cyan-300 hover:bg-cyan-100 shadow-2xs"
                         : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
                     }`}
-                    title="Toggle publish status for public tour"
+                    title={
+                      selectedSheetUuid
+                        ? "Toggle publish status for public tour"
+                        : "Save and publish sheet to public tour"
+                    }
                   >
                     <span
                       className={`w-2 h-2 rounded-full ${
@@ -3290,6 +3303,17 @@ const CreateFeatureSheet = forwardRef<
                           </button>
                         )}
 
+                        {/* Auto-Fill Test Data button */}
+                        <button
+                          type="button"
+                          onClick={handleAutoFillTestData}
+                          className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] h-[32px] text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-[6px] font-semibold transition-colors shadow-2xs cursor-pointer"
+                          title="Fill all sheet fields with appropriate test data for this property"
+                        >
+                          <span>⚡</span>
+                          <span>Auto-Fill Test Data</span>
+                        </button>
+
                         {/* Save Feature Sheet button */}
                         <button
                           type="button"
@@ -3347,16 +3371,21 @@ const CreateFeatureSheet = forwardRef<
                         {/* Publish Check Toggle */}
                         <button
                           type="button"
+                          disabled={isSaving}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleTogglePublish(!isPublished);
                           }}
-                          className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-[13px] h-[32px] font-semibold rounded-[6px] border transition-all ${
+                          className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-[13px] h-[32px] font-semibold rounded-[6px] border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                             isPublished
                               ? "bg-cyan-50 text-cyan-700 border-cyan-300 hover:bg-cyan-100 shadow-2xs"
                               : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
                           }`}
-                          title="Toggle publish status for public tour"
+                          title={
+                            selectedSheetUuid
+                              ? "Toggle publish status for public tour"
+                              : "Save and publish sheet to public tour"
+                          }
                         >
                           <span
                             className={`w-2 h-2 rounded-full ${

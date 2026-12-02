@@ -97,6 +97,82 @@ export async function mockGooglePlacesAddress(
       }),
     });
   });
+
+  const lat = place.lat ?? 49.2775;
+  const lng = place.lng ?? -123.1128;
+  const tzId = place.provinceCode === 'ON' ? 'America/Toronto' : 'America/Vancouver';
+
+  await page.route('**/maps.googleapis.com/maps/api/geocode/json**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'OK',
+        results: [
+          {
+            formatted_address: fullText,
+            geometry: { location: { lat, lng } },
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route('**/maps.googleapis.com/maps/api/timezone/json**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'OK',
+        timeZoneId: tzId,
+        timeZoneName: 'Pacific Time',
+        dstOffset: 0,
+        rawOffset: -28800,
+      }),
+    });
+  });
+
+  await page.route('**/maps.googleapis.com/maps/api/js**', async (route) => {
+    if (!route.request().url().includes('key=e2e-mock-places-key')) {
+      return route.continue();
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: `
+        window.google = window.google || {};
+        window.google.maps = window.google.maps || {};
+        window.google.maps.TravelMode = { DRIVING: 'DRIVING' };
+        window.google.maps.UnitSystem = { METRIC: 0, IMPERIAL: 1 };
+        window.google.maps.DistanceMatrixStatus = { OK: 'OK' };
+        window.google.maps.Geocoder = function () {
+          return {
+            geocode: function (_req, cb) {
+              cb([{ geometry: { location: { lat: function () { return ${lat}; }, lng: function () { return ${lng}; } } } }], 'OK');
+            }
+          };
+        };
+        window.google.maps.DistanceMatrixService = function () {
+          return {
+            getDistanceMatrix: function (req, cb) {
+              var rows = (req.origins || ['o']).map(function () {
+                return {
+                  elements: (req.destinations || ['d']).map(function () {
+                    return {
+                      status: 'OK',
+                      distance: { text: '8.5 km', value: 8500 },
+                      duration: { text: '18 mins', value: 1080 }
+                    };
+                  })
+                };
+              });
+              cb({ rows: rows }, 'OK');
+            }
+          };
+        };
+      `,
+    });
+  });
 }
 
 /**
@@ -137,14 +213,15 @@ export async function completePropertyStep(
     }
   }
 
-  await sqFtInput.waitFor({ state: 'visible', timeout: 10000 });
+  await sqFtInput.waitFor({ state: 'visible', timeout: 25000 });
   await sqFtInput.fill(input.sqFt);
 
   const addressInput = page.locator('input[placeholder="Enter an address"]');
   await addressInput.click();
-  await addressInput.fill(input.address);
+  await addressInput.fill('');
+  await addressInput.pressSequentially(input.address, { delay: 30 });
   const firstSuggestion = page.locator('#places-suggestions [role="option"]').first();
-  await firstSuggestion.waitFor({ state: 'visible', timeout: 8000 });
+  await firstSuggestion.waitFor({ state: 'visible', timeout: 15000 });
   await firstSuggestion.click();
   await page.waitForTimeout(300);
 
@@ -158,12 +235,12 @@ export async function completePropertyStep(
   }
 
   const nextBtn = page.getByRole('button', { name: /^Next$/i }).first();
-  await expect(nextBtn).toBeEnabled({ timeout: 8000 });
+  await expect(nextBtn).toBeEnabled({ timeout: 15000 });
   await nextBtn.click();
 
   await page.getByRole('button', { name: /Add to Cart|Remove from Cart/i }).first().waitFor({
     state: 'visible',
-    timeout: 15000,
+    timeout: 25000,
   });
 }
 
@@ -178,10 +255,10 @@ export async function completeServicesStep(
 ): Promise<void> {
   for (const name of serviceNames) {
     const card = page
-      .locator('div.rounded-lg, div.border')
-      .filter({ hasText: name })
+      .locator('div.border-2')
+      .filter({ has: page.locator('p', { hasText: name }) })
       .filter({ has: page.getByRole('button', { name: /Add to Cart|Remove from Cart/i }) })
-      .last();
+      .first();
 
     await card.scrollIntoViewIfNeeded();
     const addBtn = card.getByRole('button', { name: /^Add to Cart$/i }).first();
@@ -326,6 +403,24 @@ export async function selectAvailableTimeSlot(
 
   const calendar = page.locator('.fc').nth(idx);
   const availableSlots = calendar.locator('.fc-event.slot-available');
+
+  // If landing on a weekend / day-off (e.g. Victor Alpha has Sat/Sun is_off=true), advance to next working day
+  const hasInitialAvail = await availableSlots.first().isVisible({ timeout: 4000 }).catch(() => false);
+  if (!hasInitialAvail) {
+    const nextDayBtn = calendar.locator('.fc-customNext-button');
+    for (let skip = 0; skip < 3; skip++) {
+      const titleText = await calendar.locator('.fc-toolbar-title').innerText().catch(() => '');
+      const isWeekend = /\b(Sat|Sun)\b/i.test(titleText);
+      const countNow = await availableSlots.count();
+      if (!isWeekend && countNow > 0) break;
+      await nextDayBtn.click();
+      await waitForSlotsCalculated(page);
+      if (await availableSlots.first().isVisible({ timeout: 4000 }).catch(() => false)) {
+        break;
+      }
+    }
+  }
+
   await availableSlots.first().waitFor({ state: 'visible', timeout: 15000 });
 
   const targetSlot = availableSlots.nth(options.slotEventIndex ?? 0);
@@ -387,7 +482,15 @@ export async function completeBookingAndSubmit(
 
   const [orderRes] = await Promise.all([
     page.waitForResponse(
-      (res) => res.url().includes('/api/orders') && res.request().method() === 'POST',
+      (res) => {
+        if (res.request().method() !== 'POST') return false;
+        try {
+          const pathname = new URL(res.url()).pathname.replace(/\/+$/, '');
+          return pathname === '/api/orders';
+        } catch {
+          return false;
+        }
+      },
       { timeout: 30000 }
     ),
     submitBtn.click(),

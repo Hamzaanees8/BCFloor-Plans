@@ -70,11 +70,60 @@ const cleanPdfPlaceholders = (cloneRoot) => {
       }
     }
   });
+
+  // 4. Hide borders and box shadows for image placeholders that have no image added
+  const imageSlots = cloneRoot.querySelectorAll(
+    '[data-image-slot="true"], [data-logo-slot="true"], [data-slot-type="logo"]'
+  );
+  imageSlots.forEach((slot) => {
+    const imgs = Array.from(slot.querySelectorAll("img"));
+    const hasValidImg = imgs.some((img) => {
+      const src = (img.getAttribute("src") || img.src || "").trim();
+      return (
+        src &&
+        src !== "about:blank" &&
+        !src.startsWith("data:image/svg+xml")
+      );
+    });
+
+    const hasBgImg = Array.from(
+      slot.querySelectorAll("[style*='background-image'], [style*='backgroundImage']")
+    ).some((el) => {
+      const bg = el.style.backgroundImage || "";
+      return bg && bg !== "none" && !bg.includes("data:image/svg+xml");
+    });
+
+    if (!hasValidImg && !hasBgImg) {
+      slot.setAttribute("data-empty-image-slot", "true");
+      slot.style.setProperty("visibility", "hidden", "important");
+      slot.style.setProperty("border", "none", "important");
+      slot.style.setProperty("box-shadow", "none", "important");
+      slot.style.setProperty("outline", "none", "important");
+      slot.style.setProperty("background", "transparent", "important");
+      slot.style.setProperty("background-color", "transparent", "important");
+
+      const children = slot.querySelectorAll("*");
+      children.forEach((child) => {
+        child.style.setProperty("visibility", "hidden", "important");
+        child.style.setProperty("border", "none", "important");
+        child.style.setProperty("box-shadow", "none", "important");
+        child.style.setProperty("outline", "none", "important");
+        child.style.setProperty("background", "transparent", "important");
+        child.style.setProperty("background-color", "transparent", "important");
+      });
+    }
+  });
+
+  // 5. Disable contentEditable state on cloned inputs so browser selection/caret UI never interferes
+  const editables = cloneRoot.querySelectorAll("[contenteditable]");
+  editables.forEach((el) => {
+    el.setAttribute("contenteditable", "false");
+  });
 };
 
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
-
+import { applySafeZoneToClone } from "../utils/safeZoneUtils";
 
 const TabloidPdfGenerator = async (
   elementId,
@@ -89,22 +138,12 @@ const TabloidPdfGenerator = async (
     return;
   }
 
-  // Detect background color
-  const getBackgroundColor = (el) => {
-    const child = el.firstElementChild;
-    let bgColor = window.getComputedStyle(child || el).backgroundColor;
-    if (bgColor === "rgba(0, 0, 0, 0)" || bgColor === "transparent") {
-      if (child && child.firstElementChild) {
-        bgColor = window.getComputedStyle(child.firstElementChild).backgroundColor;
-      }
-    }
-    return bgColor === "rgba(0, 0, 0, 0)" || bgColor === "transparent" ? "#ffffff" : bgColor;
-  };
-
-  const bgColor = getBackgroundColor(section);
+  // Ensure fonts are ready before layout measurement and cloning
+  if (typeof document !== "undefined" && document.fonts && document.fonts.ready) {
+    await document.fonts.ready;
+  }
 
   // The DOM is ALWAYS rendered at full bleed size (17.25" × 11.25").
-  // This is the layout canvas the component is designed for.
   // For no-bleed output we crop the captured canvas by 0.125" on each edge
   // to remove the bleed zone before writing to the PDF.
   const BLEED_IN    = 0.125;  // 3mm per edge
@@ -115,16 +154,13 @@ const TabloidPdfGenerator = async (
   const renderWidth  = bleedWidth  * 96; // 1656px
   const renderHeight = bleedHeight * 96; // 1080px
 
-  // ─── Capture inline transforms from live DOM BEFORE cloning ─────────────
-  // ImageEditor sets img.style.transform = "translate(tx,ty) scale(s) rotate(deg)"
-  // We capture this BEFORE cloning because cloneNode copies it faithfully.
-  // We do NOT need to read container sizes here; we'll read them from the
-  // clone (after zoom:1 is forced) for accurate unzoomed dimensions.
-
+  // Capture inline transforms from live DOM BEFORE cloning
   const liveImages = Array.from(section.querySelectorAll('img[alt="uploaded"]'));
   const capturedTransforms = liveImages.map((img) => ({
     inlineTransform: img.style.transform || '',
   }));
+
+  const livePages = Array.from(section.querySelectorAll('.pdf-page'));
 
   const clone = section.cloneNode(true);
   clone.style.position = "absolute";
@@ -134,10 +170,17 @@ const TabloidPdfGenerator = async (
   clone.style.height = "auto";
   clone.style.overflow = "visible";
   clone.style.maxHeight = "none";
+  clone.style.margin = "0";
+  clone.style.padding = "0";
+  clone.style.boxShadow = "none";
+  clone.style.borderRadius = "0";
+  clone.style.border = "none";
+  clone.style.backgroundColor = "transparent";
 
-  // Remove UI zoom and fix each pdf-page to exact render dimensions
-  const pdfPages = clone.querySelectorAll('.pdf-page');
-  pdfPages.forEach(page => {
+  // Remove UI zoom and preserve exact background properties from live .pdf-page elements
+  const pdfPages = Array.from(clone.querySelectorAll('.pdf-page'));
+  pdfPages.forEach((page, index) => {
+    const livePage = livePages[index];
     page.style.zoom = '1';
     page.style.width = `${renderWidth}px`;
     page.style.height = `${renderHeight}px`;
@@ -147,19 +190,37 @@ const TabloidPdfGenerator = async (
     page.style.borderRadius = '0';
     page.style.border = 'none';
     page.style.outline = 'none';
+
+    if (livePage) {
+      const comp = window.getComputedStyle(livePage);
+      if (comp.backgroundColor && comp.backgroundColor !== "rgba(0, 0, 0, 0)" && comp.backgroundColor !== "transparent") {
+        page.style.backgroundColor = comp.backgroundColor;
+      }
+      if (comp.backgroundImage && comp.backgroundImage !== "none") {
+        page.style.backgroundImage = comp.backgroundImage;
+      }
+    }
   });
 
   document.body.appendChild(clone);
 
+  // Temporarily set live pages zoom to 1 to guarantee accurate unzoomed computed styles during sync
+  const originalZooms = livePages.map((p) => p.style.zoom);
+  livePages.forEach((p) => {
+    p.style.zoom = "1";
+  });
+
+  // Preserve live DOM computed layout, flex alignment, line heights, padding, backgrounds & transforms
+  syncLiveLayout(section, clone);
+
+  // Restore original zoom immediately on live pages
+  livePages.forEach((p, index) => {
+    p.style.zoom = originalZooms[index] || "0.55";
+  });
+
   await preloadImages(clone);
 
-  // ─── Fix uploaded img sizing so html2canvas captures without stretching ───
-  // html2canvas ignores object-fit on <img> and stretches the image to its
-  // box. Fix: read naturalWidth/Height from the preloaded clone img, compute
-  // the object-contain pixel size, set the img to exactly those dimensions
-  // with objectFit:'none', then center it with position+translate.
-  // The user's pan/scale/rotate from ImageEditor is prepended to the centering
-  // transform so the final visual matches the live screen exactly.
+  // Fix uploaded img sizing so html2canvas captures without stretching
   const cloneImages = Array.from(clone.querySelectorAll('img[alt="uploaded"]'));
   capturedTransforms.forEach(({ inlineTransform }, i) => {
     const cloneImg = cloneImages[i];
@@ -169,7 +230,7 @@ const TabloidPdfGenerator = async (
     const natH = cloneImg.naturalHeight;
     if (!natW || !natH) return;
 
-    const cloneContainer = cloneImg.closest('.relative.flex.items-center.justify-center');
+    const cloneContainer = cloneImg.closest('.relative.flex.items-center.justify-center') || cloneImg.parentElement;
     if (!cloneContainer) return;
 
     const cloneW = cloneContainer.clientWidth;
@@ -188,7 +249,6 @@ const TabloidPdfGenerator = async (
       imgW = cloneH * imageAR;
     }
 
-    // Set img to exact px dimensions — html2canvas renders this with zero stretch
     cloneImg.style.position      = 'absolute';
     cloneImg.style.inset         = 'auto';
     cloneImg.style.left          = '50%';
@@ -197,14 +257,15 @@ const TabloidPdfGenerator = async (
     cloneImg.style.height        = `${imgH}px`;
     cloneImg.style.maxWidth      = 'none';
     cloneImg.style.maxHeight     = 'none';
-    cloneImg.style.objectFit     = 'none'; // explicit size → no objectFit stretch needed
-    // translate(-50%,-50%) centers the img at container midpoint;
-    // then the user's translate/scale/rotate (from ImageEditor) is applied on top.
+    cloneImg.style.objectFit     = 'none';
     cloneImg.style.transform     = `translate(-50%, -50%) ${inlineTransform}`;
     cloneImg.style.transformOrigin = 'center center';
     cloneImg.style.transition    = 'none';
   });
 
+  if (withSafeZone) {
+    applySafeZoneToClone(clone, false);
+  }
 
   // Sync inputs, excluding file inputs entirely to avoid InvalidStateError
   const originalInputs = section.querySelectorAll("input:not([type='file']), textarea");
@@ -214,13 +275,13 @@ const TabloidPdfGenerator = async (
     if (!cloneInputs[index]) return;
     const cloneInput = cloneInputs[index];
     const inputType = input.type.toLowerCase();
-    
+
     if (inputType === 'file') {
       return;
     } else if (inputType === 'checkbox' || inputType === 'radio') {
       try { cloneInput.checked = input.checked; } catch {}
     } else if (inputType === 'textarea' || input.tagName.toLowerCase() === 'textarea') {
-      try { 
+      try {
         cloneInput.value = input.value;
         cloneInput.textContent = input.value;
       } catch {}
@@ -237,7 +298,7 @@ const TabloidPdfGenerator = async (
     const compStyle = window.getComputedStyle(img);
     const isCover = img.classList.contains('object-cover') || compStyle.objectFit === 'cover' || img.style.objectFit === 'cover';
     const isContain = img.classList.contains('object-contain') || compStyle.objectFit === 'contain' || img.style.objectFit === 'contain';
-    
+
     if (isCover || isContain) {
       const objectFit = isCover ? 'cover' : 'contain';
       const div = document.createElement("div");
@@ -251,13 +312,29 @@ const TabloidPdfGenerator = async (
     }
   });
 
-  // Remove placeholders and empty Unit # from PDF output
-  cleanPdfPlaceholders(clone);
-
-  // Explicitly render shadows as faux shadow layers for 100% accurate html2canvas capture
+  // Remove placeholders, empty Unit # and empty image slots from PDF output
+  cleanPdfPlaceholders(clone);
+
+  // Explicitly render shadows as faux shadow layers for 100% accurate html2canvas capture
   applyFauxShadows(clone);
 
   await new Promise((resolve) => setTimeout(resolve, 500));
+
+  // Inject temporary style on host document to fix html2canvas FontMetrics baseline bug:
+  // Tailwind's `@tailwind base` sets `img { display: block }`, which pushes html2canvas's
+  // 1x1 spacer <img> onto a new line below <span> inside FontMetrics.parseMetrics(document),
+  // inflating baseline by the full line height and shifting ALL text down by 4-15px.
+  const fontMetricsFixStyle = document.createElement("style");
+  fontMetricsFixStyle.setAttribute("data-html2canvas-fontmetrics-fix", "true");
+  fontMetricsFixStyle.textContent = `
+    img[src^="data:image/gif;base64,R0lGOD"] {
+      display: inline !important;
+      vertical-align: baseline !important;
+      max-width: none !important;
+      height: 1px !important;
+    }
+  `;
+  document.head.appendChild(fontMetricsFixStyle);
 
   try {
     const pWidth = renderWidth;
@@ -268,7 +345,7 @@ const TabloidPdfGenerator = async (
       useCORS: true,
       logging: false,
       allowTaint: true,
-      backgroundColor: bgColor,
+      backgroundColor: null,
       width: pWidth,
       height: pHeight,
       windowWidth: pWidth,
@@ -291,27 +368,46 @@ const TabloidPdfGenerator = async (
 
     for (let i = 0; i < elementsToCapture.length; i++) {
       const el = elementsToCapture[i];
-      
+      const livePage = livePages[i];
+
       const isExplicitPage = pages.length > 0;
       const totalHeight = isExplicitPage ? pHeight : Math.max(pHeight, el.scrollHeight);
 
-      // Ensure the page element is properly sized for capture
       el.style.width = `${pWidth}px`;
       el.style.height = `${totalHeight}px`;
       el.style.overflow = "hidden";
       el.style.display = "flex";
 
+      let pageBg = null;
+      if (livePage) {
+        const comp = window.getComputedStyle(livePage);
+        if (comp.backgroundColor && comp.backgroundColor !== "rgba(0, 0, 0, 0)" && comp.backgroundColor !== "transparent") {
+          pageBg = comp.backgroundColor;
+        }
+      }
+
       const elOptions = {
         ...options,
+        backgroundColor: pageBg || "#ffffff",
         height: totalHeight,
         windowHeight: totalHeight,
+        onclone: (clonedDoc) => {
+          const clonedFixStyle = clonedDoc.createElement("style");
+          clonedFixStyle.textContent = `
+            img[src^="data:image/gif;base64,R0lGOD"] {
+              display: inline !important;
+              vertical-align: baseline !important;
+              max-width: none !important;
+              height: 1px !important;
+            }
+          `;
+          clonedDoc.head.appendChild(clonedFixStyle);
+        },
       };
 
       const canvas = await html2canvas(el, elOptions);
 
-      // For no-bleed: crop the 0.125" bleed zone from all 4 edges of the
-      // captured canvas, leaving only the 17"×11" safe-zone content.
-      // For with-bleed: use the full canvas as-is (17.25"×11.25").
+      // Always initialize output canvas with pure white fill so JPEG never turns transparent pixels dark/gray
       let finalImgData;
       if (!withBleed) {
         const scale    = options.scale || 6.25;
@@ -321,14 +417,24 @@ const TabloidPdfGenerator = async (
         const cropped  = document.createElement('canvas');
         cropped.width  = cropW;
         cropped.height = cropH;
-        cropped.getContext('2d').drawImage(
+        const ctx = cropped.getContext('2d');
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, cropW, cropH);
+        ctx.drawImage(
           canvas,
           cropPx, cropPx, cropW, cropH,
           0,      0,      cropW, cropH
         );
         finalImgData = cropped.toDataURL('image/jpeg', 0.95);
       } else {
-        finalImgData = canvas.toDataURL('image/jpeg', 0.95);
+        const filled = document.createElement('canvas');
+        filled.width = canvas.width;
+        filled.height = canvas.height;
+        const ctx = filled.getContext('2d');
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(canvas, 0, 0);
+        finalImgData = filled.toDataURL('image/jpeg', 0.95);
       }
 
       if (i > 0) {
@@ -370,6 +476,86 @@ const TabloidPdfGenerator = async (
     if (document.body.contains(clone)) {
       document.body.removeChild(clone);
     }
+  } finally {
+    if (fontMetricsFixStyle && fontMetricsFixStyle.parentNode) {
+      fontMetricsFixStyle.parentNode.removeChild(fontMetricsFixStyle);
+    }
+  }
+};
+
+/**
+ * Synchronizes computed layout, flex alignment, line heights, padding, positioning,
+ * and transforms directly from live DOM elements to cloned DOM elements.
+ */
+const syncLiveLayout = (liveRoot, cloneRoot) => {
+  const liveElements = Array.from(liveRoot.querySelectorAll("*"));
+  const cloneElements = Array.from(cloneRoot.querySelectorAll("*"));
+
+  const count = Math.min(liveElements.length, cloneElements.length);
+
+  for (let i = 0; i < count; i++) {
+    const liveEl = liveElements[i];
+    const cloneEl = cloneElements[i];
+
+    if (!liveEl || !cloneEl) continue;
+    if (cloneEl.getAttribute("data-html2canvas-ignore") === "true") continue;
+
+    const comp = window.getComputedStyle(liveEl);
+
+    if (comp.display.includes("flex")) {
+      cloneEl.style.display = comp.display;
+      cloneEl.style.flexDirection = comp.flexDirection;
+      cloneEl.style.alignItems = comp.alignItems;
+      cloneEl.style.justifyContent = comp.justifyContent;
+      cloneEl.style.flexWrap = comp.flexWrap;
+      cloneEl.style.alignContent = comp.alignContent;
+    } else if (comp.display.includes("grid")) {
+      cloneEl.style.display = comp.display;
+      cloneEl.style.alignItems = comp.alignItems;
+      cloneEl.style.justifyContent = comp.justifyContent;
+      cloneEl.style.alignContent = comp.alignContent;
+      cloneEl.style.justifyItems = comp.justifyItems;
+    }
+
+    if (comp.lineHeight && comp.lineHeight !== "normal") {
+      cloneEl.style.lineHeight = comp.lineHeight;
+    }
+    if (comp.padding && comp.padding !== "0px") {
+      cloneEl.style.padding = comp.padding;
+    }
+    if (comp.textAlign) {
+      cloneEl.style.textAlign = comp.textAlign;
+    }
+    if (comp.verticalAlign && comp.verticalAlign !== "baseline") {
+      cloneEl.style.verticalAlign = comp.verticalAlign;
+    }
+
+    if (liveEl.style.position || comp.position === "absolute" || comp.position === "relative") {
+      cloneEl.style.position = comp.position;
+      if (liveEl.style.top) cloneEl.style.top = liveEl.style.top.includes("calc(") ? comp.top : liveEl.style.top;
+      if (liveEl.style.left) cloneEl.style.left = liveEl.style.left.includes("calc(") ? comp.left : liveEl.style.left;
+      if (liveEl.style.right) cloneEl.style.right = liveEl.style.right.includes("calc(") ? comp.right : liveEl.style.right;
+      if (liveEl.style.bottom) cloneEl.style.bottom = liveEl.style.bottom.includes("calc(") ? comp.bottom : liveEl.style.bottom;
+    }
+
+    if (liveEl.style.width) {
+      cloneEl.style.width = liveEl.style.width.includes("calc(") ? comp.width : liveEl.style.width;
+    }
+    if (liveEl.style.height) {
+      cloneEl.style.height = liveEl.style.height.includes("calc(") ? comp.height : liveEl.style.height;
+    }
+
+    if (
+      comp.backgroundColor &&
+      comp.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+      comp.backgroundColor !== "transparent"
+    ) {
+      cloneEl.style.backgroundColor = comp.backgroundColor;
+    }
+
+    if (liveEl.style.transform) {
+      cloneEl.style.transform = liveEl.style.transform;
+    }
   }
 };
 
@@ -379,9 +565,7 @@ const preloadImages = (element) => {
 
   for (let img of images) {
     let changed = false;
-    // Check if the image has a source and isn't a data URI or blob URI
     if (img.src && !img.src.startsWith('data:') && !img.src.startsWith('blob:')) {
-      // Add a cache-busting query parameter to force a fresh request with CORS headers
       try {
         const url = new URL(img.src, window.location.href);
         url.searchParams.set('_t', Date.now().toString() + Math.random().toString().substring(2, 8));
@@ -393,16 +577,13 @@ const preloadImages = (element) => {
       }
     }
 
-    // Wait for the image to load (either freshly from network or already complete)
     if (changed || !img.complete || img.naturalHeight === 0) {
       const promise = new Promise((resolve) => {
         img.onload = resolve;
         img.onerror = resolve;
-        setTimeout(resolve, 5000); // Increased timeout to 5s for network requests
+        setTimeout(resolve, 5000);
       });
-      if (img.complete && img.naturalHeight !== 0) {
-        // Just in case it was somehow instantly satisfied (e.g. data URI or highly aggressive cache)
-      } else {
+      if (!(img.complete && img.naturalHeight !== 0)) {
         promises.push(promise);
       }
     }
@@ -471,15 +652,23 @@ const applyFauxShadows = (cloneRoot) => {
   const allElements = Array.from(cloneRoot.querySelectorAll("*"));
 
   allElements.forEach((el) => {
-    // Skip pdf-page and ignored elements
-    if (el.classList.contains("pdf-page") || el.getAttribute("data-html2canvas-ignore") === "true") {
+    if (
+      el.classList.contains("pdf-page") ||
+      el.getAttribute("data-html2canvas-ignore") === "true" ||
+      el.getAttribute("data-empty-image-slot") === "true" ||
+      el.getAttribute("data-no-shadow") === "true" ||
+      el.closest('[data-empty-image-slot="true"]')
+    ) {
       return;
     }
 
     const computed = window.getComputedStyle(el);
+    if (computed.visibility === "hidden" || el.style.visibility === "hidden") {
+      return;
+    }
+
     let rawShadow = computed.boxShadow;
 
-    // Check standard Tailwind shadow classes
     for (const [cls, val] of Object.entries(tailwindShadowMap)) {
       if (el.classList.contains(cls)) {
         if (!rawShadow || rawShadow === "none" || rawShadow.includes("var(")) {
@@ -489,7 +678,6 @@ const applyFauxShadows = (cloneRoot) => {
       }
     }
 
-    // Check arbitrary Tailwind shadow classes like shadow-[4px_4px_6px_rgba(0,0,0,0.85)]
     if (!rawShadow || rawShadow === "none" || rawShadow.includes("var(")) {
       const arbitraryShadow = Array.from(el.classList).find(
         (c) => c.startsWith("shadow-[") && c.endsWith("]")
@@ -509,16 +697,13 @@ const applyFauxShadows = (cloneRoot) => {
     const outerShadows = shadows.filter((s) => !s.isInset);
     if (outerShadows.length === 0) return;
 
-    // Remove the CSS box-shadow so html2canvas doesn't execute its broken -10000px mask logic
     el.style.boxShadow = "none";
 
-    // Ensure element position context
     const currentPosition = computed.position;
     if (currentPosition === "static") {
       el.style.position = "relative";
     }
 
-    // Ensure overflow allows shadow to be seen if inner element handles clipping
     const hasInnerClipping = el.querySelector(
       ".overflow-hidden, [style*='overflow: hidden'], [style*='overflow:hidden'], img, [data-image-slot]"
     );
@@ -530,7 +715,6 @@ const applyFauxShadows = (cloneRoot) => {
 
     const borderRadius = computed.borderRadius;
 
-    // Create wrapper for the faux shadows
     const shadowHost = document.createElement("div");
     shadowHost.className = "pdf-faux-shadow-host";
     shadowHost.style.position = "absolute";
@@ -604,6 +788,53 @@ const applyFauxShadows = (cloneRoot) => {
         child.style.zIndex = "1";
       }
     });
+
+    // Cover element's own non-transparent background (e.g. bg-white on logo boxes) so faux shadow layers never tint it gray
+    const bgColor = computed.backgroundColor;
+    if (bgColor && bgColor !== "rgba(0, 0, 0, 0)" && bgColor !== "transparent") {
+      const bgCover = document.createElement("div");
+      bgCover.className = "pdf-faux-bg-cover";
+      bgCover.style.position = "absolute";
+      bgCover.style.inset = "0";
+      bgCover.style.backgroundColor = bgColor;
+      if (borderRadius && borderRadius !== "0px") {
+        bgCover.style.borderRadius = borderRadius;
+      }
+      bgCover.style.pointerEvents = "none";
+      bgCover.style.zIndex = "0";
+      el.insertBefore(bgCover, el.firstChild);
+    }
+
+    // If element has a border, ensure a border layer sits on top of shadowHost
+    const bTop = parseFloat(computed.borderTopWidth) || 0;
+    const bRight = parseFloat(computed.borderRightWidth) || 0;
+    const bBottom = parseFloat(computed.borderBottomWidth) || 0;
+    const bLeft = parseFloat(computed.borderLeftWidth) || 0;
+    if (
+      (bTop > 0 || bRight > 0 || bBottom > 0 || bLeft > 0) &&
+      computed.borderStyle !== "none"
+    ) {
+      const borderCover = document.createElement("div");
+      borderCover.className = "pdf-faux-border-cover";
+      borderCover.style.position = "absolute";
+      borderCover.style.top = `-${bTop}px`;
+      borderCover.style.left = `-${bLeft}px`;
+      borderCover.style.right = `-${bRight}px`;
+      borderCover.style.bottom = `-${bBottom}px`;
+      borderCover.style.borderTop = `${computed.borderTopWidth} ${computed.borderTopStyle} ${computed.borderTopColor}`;
+      borderCover.style.borderRight = `${computed.borderRightWidth} ${computed.borderRightStyle} ${computed.borderRightColor}`;
+      borderCover.style.borderBottom = `${computed.borderBottomWidth} ${computed.borderBottomStyle} ${computed.borderBottomColor}`;
+      borderCover.style.borderLeft = `${computed.borderLeftWidth} ${computed.borderLeftStyle} ${computed.borderLeftColor}`;
+      if (borderRadius && borderRadius !== "0px") {
+        borderCover.style.borderRadius = borderRadius;
+      }
+      borderCover.style.pointerEvents = "none";
+      borderCover.style.zIndex = "5";
+      borderCover.style.boxSizing = "border-box";
+
+      el.style.borderColor = "transparent";
+      el.appendChild(borderCover);
+    }
 
     el.insertBefore(shadowHost, el.firstChild);
   });

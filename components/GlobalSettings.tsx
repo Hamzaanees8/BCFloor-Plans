@@ -57,7 +57,6 @@ import GlobalTourSetting from "./GlobalTourSetting";
 import AgentDiscount from "./AgentDiscount";
 import WhiteLabelSettings from "./WhiteLabelSettings";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
-import EmailTemplatesSettings from "./EmailTemplatesSettings";
 import OrganizationsSettings from "./OrganizationsSettings";
 import MediaJobsTable from "./MediaJobsTable";
 import EmailLogsSettings from "./EmailLogsSettings";
@@ -1069,7 +1068,6 @@ const GlobalSettings = () => {
             { name: "Tour Settings", permission: PERMISSIONS.CREATE_TOUR_SETTINGS },
             { name: "Area & Scheduling", permission: PERMISSIONS.VIEW_ADMIN },
             { name: "Appearances", permission: PERMISSIONS.VIEW_ADMIN },
-            { name: "Templates", permission: PERMISSIONS.VIEW_ADMIN },
             { name: "Email Settings", permission: PERMISSIONS.VIEW_ADMIN },
             { name: "Organizations", permission: PERMISSIONS.VIEW_ADMIN },
             { name: "Media Processing", permission: PERMISSIONS.VIEW_ADMIN },
@@ -1432,7 +1430,7 @@ const GlobalSettings = () => {
                     >
                         Save Changes
                     </Button>
-                ) : activeTab === "Templates" || activeTab === "Email Logs" || activeTab === "QB Sync Logs" ? null : (
+                ) : activeTab === "Email Logs" || activeTab === "QB Sync Logs" ? null : (
                     <Button
                         type="button"
                         onClick={(e) => {
@@ -1480,9 +1478,6 @@ const GlobalSettings = () => {
                 </div>
             )}
             <form onSubmit={(e) => e.preventDefault()}>
-                {activeTab === "Templates" && userType === "admin" && (
-                    <EmailTemplatesSettings />
-                )}
                 {activeTab === "Email Settings" && userType === "admin" && (
                     <EmailNotificationsSettings ref={emailSettingsRef} />
                 )}

@@ -5,6 +5,7 @@ import {
   attachProofScreenshot,
   getVancouverDateOffset,
   loginAs,
+  uniqueVancouverAddress,
 } from './helpers/authAndMocks';
 import { attachQaDiagnostics } from './helpers/qaSession';
 import {
@@ -48,7 +49,7 @@ test.describe('Overlap Prevention & Cancelled Slot Release', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui15'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -124,7 +125,7 @@ test.describe('Overlap Prevention & Cancelled Slot Release', () => {
           role: 'admin',
           agentSearch: 'E2E Agent',
           sqFt: '2000',
-          address: '100 Robson St',
+          address: uniqueVancouverAddress('ui15'),
           city: 'Vancouver',
           postalCode: 'V6B 2A7',
         });
@@ -169,14 +170,14 @@ test.describe('Overlap Prevention & Cancelled Slot Release', () => {
           completePropertyStep(pageA, {
             role: 'agent',
             sqFt: '2000',
-            address: '100 Robson St',
+            address: uniqueVancouverAddress('ui17a'),
             city: 'Vancouver',
             postalCode: 'V6B 2A7',
           }),
           completePropertyStep(pageB, {
             role: 'agent',
             sqFt: '2000',
-            address: '100 Robson St',
+            address: uniqueVancouverAddress('ui17b'),
             city: 'Vancouver',
             postalCode: 'V6B 2A7',
           }),
@@ -210,6 +211,145 @@ test.describe('Overlap Prevention & Cancelled Slot Release', () => {
       await diagB.flush(testInfo);
       await ctxA.close();
       await ctxB.close();
+    }
+  });
+
+  test('Editing an existing order does not falsely self-conflict with its own booked slot', async ({
+    page,
+    request,
+  }, testInfo) => {
+    annotateBusinessCase(testInfo, {
+      caseId: 'UI-37',
+      area: 'Overlap Prevention & Cancelled Slot Release',
+      role: 'Admin',
+      summary:
+        'Opens an active future order in edit mode (?isEdit=true), inspects Schedule, and submits an update to confirm the server does not falsely 409/422 self-conflict.',
+    });
+
+    const diag = attachQaDiagnostics(page);
+
+    try {
+      let orderUuid = '';
+      await test.step('Find an active future order via API as Admin', async () => {
+        const { token } = await loginAs(page, request, 'admin');
+        const res = await request.get(`${E2E_CONFIG.apiUrl}/api/orders`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        expect(res.ok()).toBeTruthy();
+        const body = await res.json();
+        const orders = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+        const today = new Date().toISOString().slice(0, 10);
+        const target = orders.find(
+          (o: any) =>
+            String(o.order_status || '').toLowerCase() !== 'cancelled' &&
+            (o.slots || []).some((s: any) => s.date && s.date >= today)
+        );
+        orderUuid = target?.uuid || '';
+        expect(orderUuid, 'Expected at least one active future order in seeded org').toBeTruthy();
+      });
+
+      await test.step('Open edit mode, advance to Order Confirmation, and save without self-conflict', async () => {
+        await page.goto(`/dashboard/orders/create/${orderUuid}?isEdit=true`, {
+          waitUntil: 'networkidle',
+        });
+
+        const scheduleTab = page.locator('span.uppercase', { hasText: /^SCHEDULE$/i }).first();
+        await scheduleTab.waitFor({ state: 'visible', timeout: 15000 });
+        await scheduleTab.click();
+        await page.waitForTimeout(1000);
+        await attachProofScreenshot(page, testInfo, 'Edit Order Schedule Tab');
+
+        const confirmTab = page.locator('span.uppercase', { hasText: /^ORDER CONFIRMATION$/i }).first();
+        await confirmTab.click();
+        await page.waitForTimeout(500);
+
+        const submitBtn = page.getByRole('button', { name: /^Submit$/i }).first();
+        await submitBtn.waitFor({ state: 'visible', timeout: 15000 });
+        await submitBtn.click();
+
+        const okBtn = page.getByRole('button', { name: /^OK$/i }).last();
+        const [updateRes] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.url().includes(`/api/orders/${orderUuid}`) && r.request().method() === 'POST',
+            { timeout: 30000 }
+          ),
+          okBtn.click(),
+        ]);
+
+        expect.soft([200, 201]).toContain(updateRes.status());
+        await attachProofScreenshot(page, testInfo, `Edit Order Saved (HTTP ${updateRes.status()})`);
+      });
+    } finally {
+      await diag.flush(testInfo);
+    }
+  });
+
+  test('Cancelling an order immediately releases its slot back to available on Schedule', async ({
+    page,
+    request,
+  }, testInfo) => {
+    annotateBusinessCase(testInfo, {
+      caseId: 'UI-38',
+      area: 'Overlap Prevention & Cancelled Slot Release',
+      role: 'Agent & Admin',
+      summary:
+        'Books a fresh slot on T+9, cancels that order, then re-opens T+9 on Schedule to verify the cancelled slot is immediately bookable again.',
+    });
+
+    const diag = attachQaDiagnostics(page);
+
+    try {
+      let createdOrderUuid = '';
+      await test.step('Book a fresh order on T+9 as Agent', async () => {
+        await loginAs(page, request, 'agent');
+        await page.goto('/dashboard/orders/create', { waitUntil: 'networkidle' });
+
+        await completePropertyStep(page, {
+          role: 'agent',
+          sqFt: '2000',
+          address: uniqueVancouverAddress('ui38'),
+          city: 'Vancouver',
+          postalCode: 'V6B 2A7',
+        });
+        await completeServicesStep(page, ['E2E HDR Photos']);
+        await navigateCalendarToDateOffset(page, 9);
+        await selectVendorDropdown(page, 'Victor Alpha');
+        await selectAvailableTimeSlot(page, { preferredVendorName: 'Victor Alpha' });
+
+        const result = await completeBookingAndSubmit(page, testInfo);
+        expect([200, 201]).toContain(result.status);
+        createdOrderUuid =
+          result.responseBody?.data?.uuid || result.responseBody?.order?.uuid || result.responseBody?.uuid || '';
+        expect(createdOrderUuid).toBeTruthy();
+      });
+
+      await test.step('Cancel the newly booked order and verify T+9 slots are available again', async () => {
+        const adminAuth = await loginAs(page, request, 'admin');
+        const cancelRes = await request.post(`${E2E_CONFIG.apiUrl}/api/orders/${createdOrderUuid}/cancel`, {
+          headers: { Authorization: `Bearer ${adminAuth.token}` },
+          data: { reason: 'E2E UI-38 slot release verification' },
+        });
+        expect([200, 201]).toContain(cancelRes.status());
+
+        await loginAs(page, request, 'agent');
+        await page.goto('/dashboard/orders/create', { waitUntil: 'networkidle' });
+        await completePropertyStep(page, {
+          role: 'agent',
+          sqFt: '2000',
+          address: uniqueVancouverAddress('ui38b'),
+          city: 'Vancouver',
+          postalCode: 'V6B 2A7',
+        });
+        await completeServicesStep(page, ['E2E HDR Photos']);
+        await navigateCalendarToDateOffset(page, 9);
+        await selectVendorDropdown(page, 'Victor Alpha');
+
+        const availCount = await page.locator('.fc-event.slot-available').count();
+        expect.soft(availCount, 'Expected released T+9 slots to appear available after cancellation').toBeGreaterThan(0);
+        await attachProofScreenshot(page, testInfo, 'T+9 Available After Order Cancellation');
+      });
+    } finally {
+      await diag.flush(testInfo);
     }
   });
 });

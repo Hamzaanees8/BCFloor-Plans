@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import QuickViewCard, { AgentData } from "@/components/QuickViewCard";
 import Link from "next/link";
 import { DeleteListing, GetListing, UpdateListingStatus } from "./listing";
@@ -10,6 +10,8 @@ import { List, Clock } from "lucide-react";
 import KanbanViewCard from "./components/KanbanViewCard";
 import { checkMediaApprovalStatus, getMediaApprovalBadge } from "./utils/approvalHelper";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Pagination } from "@/components/TablePagination";
 import {
   Select,
   SelectContent,
@@ -27,7 +29,6 @@ import { Get as GetAgents } from "@/app/dashboard/agents/agents";
 import { useIsMobile } from "@/hooks/use-mobile";
 import MobileListingsList from "@/components/mobile/listings/MobileListingsList";
 import { getCoListingStatus } from "./utils/coListingHelper";
-import { isUserCoAgent } from "@/lib/permissions";
 const getLatestOrder = (orders?: any[]) => {
   if (!orders || orders.length === 0) return null;
   return [...orders].sort(
@@ -164,6 +165,36 @@ const Page = () => {
   const [filterStatus, setFilterStatus] = useState("");
   const [filterTour, setFilterTour] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
+
+  // Server-side pagination state
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+
+  // Search and filter params
+  const searchParams = useSearchParams();
+  const agentFilter = searchParams.get("agent") || "";
+
+  // Debounced search query
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // When filters or search change, reset to first page
+  const isFirstFilterMount = useRef(true);
+  useEffect(() => {
+    if (isFirstFilterMount.current) {
+      isFirstFilterMount.current = false;
+      return;
+    }
+    setPageIndex(0);
+  }, [debouncedSearch, filterStatus, filterTour, agentFilter, sortBy]);
+
   // Maps orderUuid -> first unapproved serviceUuid (computed in memory from listingsData)
   const pendingApprovalMap = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -182,23 +213,7 @@ const Page = () => {
     () => new Set(pendingApprovalMap.keys()),
     [pendingApprovalMap]
   );
-  const [currentUser, setCurrentUser] = useState<any>(null);
 
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem("userInfo");
-      if (stored) {
-        setCurrentUser(JSON.parse(stored));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
-
-  const isCoAgent = isUserCoAgent(currentUser, userType);
-
-  const searchParams = useSearchParams();
-  const agentFilter = searchParams.get("agent") || "";
   const headerRef = useRef<HTMLDivElement>(null);
 
   const handleAgentChange = (value: string) => {
@@ -238,7 +253,8 @@ const Page = () => {
   const handleViewChange = (view: string) => {
     setActiveView(view);
   };
-  useEffect(() => {
+
+  const fetchListings = useCallback(() => {
     const token = localStorage.getItem("token");
 
     if (!token) {
@@ -249,18 +265,40 @@ const Page = () => {
     }
     setLoading(true);
     setError(false);
-    GetListing(token)
+
+    GetListing(token, {
+      page: pageIndex + 1,
+      per_page: pageSize,
+      search: debouncedSearch.trim() || undefined,
+      status: filterStatus && filterStatus !== "all" ? filterStatus : undefined,
+      tour_activated: filterTour !== "all" ? filterTour : undefined,
+      agent: agentFilter && agentFilter !== "all" ? agentFilter : undefined,
+      sort_by: sortBy,
+      paginate: true,
+    })
       .then((data) => {
-        setListingsData(Array.isArray(data.data) ? data.data : []);
+        const items = Array.isArray(data.data) ? data.data : [];
+        setListingsData(items);
+        if (data.pagination) {
+          setTotalCount(data.pagination.total);
+          setTotalPages(data.pagination.last_page);
+        } else {
+          setTotalCount(items.length);
+          setTotalPages(Math.ceil(items.length / pageSize));
+        }
       })
       .catch((err) => {
-        console.log(err.message);
+        console.error("Failed to fetch listings:", err);
         setError(true);
       })
       .finally(() => {
         setLoading(false);
       });
-  }, []);
+  }, [pageIndex, pageSize, debouncedSearch, filterStatus, filterTour, agentFilter, sortBy]);
+
+  useEffect(() => {
+    fetchListings();
+  }, [fetchListings]);
 
   useEffect(() => {
     const token = localStorage.getItem("token");
@@ -281,9 +319,7 @@ const Page = () => {
     try {
       await DeleteListing(userId);
       toast.success("Listing deleted successfully");
-      setListingsData((prev) =>
-        prev.filter((listingsData) => listingsData.uuid !== userId),
-      );
+      fetchListings();
     } catch (error) {
       if (error instanceof Error) {
         console.error("Delete failed:", error.message);
@@ -304,7 +340,7 @@ const Page = () => {
 
       const result = await UpdateListingStatus(listingId, payload);
       toast.success("Listing status updated successfully");
-
+      fetchListings();
       return result;
     } catch (error: unknown) {
       if (error instanceof Error) {
@@ -314,141 +350,8 @@ const Page = () => {
     }
   };
 
-  const filteredListings = listingsData
-    .filter((listing) => {
-      const search = searchQuery.toLowerCase().trim();
-
-      const matchesOrderId =
-        (listing.id != null && String(listing.id).includes(search)) ||
-        listing.orders?.some(
-          (o) =>
-            (o.id != null && String(o.id).includes(search)) ||
-            (o.uuid != null && String(o.uuid).toLowerCase().includes(search)),
-        );
-
-      const matchesSearch =
-        listing.address?.toLowerCase().includes(search) ||
-        listing.city?.toLowerCase().includes(search) ||
-        listing.agent?.first_name?.toLowerCase().includes(search) ||
-        listing.agent?.last_name?.toLowerCase().includes(search) ||
-        (listing.tour_activated ? "active" : "inactive").includes(search) ||
-        matchesOrderId;
-
-      const matchesStatus =
-        filterStatus === "all" ||
-        filterStatus === "" ||
-        (filterStatus === "Approval Pending" &&
-          checkMediaApprovalStatus(listing, pendingOrderUuids).requiresApproval) ||
-        (filterStatus === "Cancelled" &&
-          getProjectStatus(listing.orders).label === "Cancelled") ||
-        (filterStatus !== "Cancelled" &&
-          filterStatus !== "Approval Pending" &&
-          listing.property_status === filterStatus);
-
-      const matchesTour =
-        filterTour === "all" ||
-        (filterTour === "true" && listing.tour_activated === true) ||
-        (filterTour === "false" && listing.tour_activated === false);
-
-      const matchesAgent =
-        agentFilter === "" || listing.agent?.uuid === agentFilter;
-
-      // Co-Agent restriction: only see own properties + shared properties
-      if (isCoAgent && currentUser) {
-        const userEmail = (
-          currentUser.primary_email ||
-          currentUser.email ||
-          currentUser.data?.primary_email ||
-          currentUser.data?.email ||
-          ""
-        ).toLowerCase().trim();
-        const userUuid = currentUser.uuid || currentUser.data?.uuid;
-        const userId = currentUser.id || currentUser.data?.id;
-        const userName = `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.toLowerCase().trim();
-
-        // 1. Is user the primary agent?
-        const isPrimary =
-          (userUuid && listing.agent?.uuid === userUuid) ||
-          (userId && String(listing.agent_id) === String(userId)) ||
-          (userEmail && listing.agent?.email?.toLowerCase() === userEmail);
-
-        // 2. Is user listed in co_agents?
-        const rawCoAgents =
-          (listing as any).co_agents ||
-          (listing as any).property?.co_agents ||
-          (listing as any).coagents ||
-          [];
-        let coAgentsList: any[] = [];
-        if (Array.isArray(rawCoAgents)) {
-          coAgentsList = rawCoAgents;
-        } else if (typeof rawCoAgents === "string") {
-          try {
-            const parsed = JSON.parse(rawCoAgents);
-            if (Array.isArray(parsed)) coAgentsList = parsed;
-          } catch {}
-        }
-        if (coAgentsList.length === 0 && Array.isArray(listing.orders)) {
-          for (const ord of listing.orders) {
-            const ordCo = (ord as any).co_agents || (ord as any).coagents;
-            if (Array.isArray(ordCo) && ordCo.length > 0) {
-              coAgentsList = ordCo;
-              break;
-            } else if (typeof ordCo === "string") {
-              try {
-                const parsed = JSON.parse(ordCo);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                  coAgentsList = parsed;
-                  break;
-                }
-              } catch {}
-            }
-          }
-        }
-
-        const isShared = coAgentsList.some((ca: any) => {
-          if (!ca) return false;
-          const caEmail = (ca.email || (typeof ca === "string" ? ca : "")).toLowerCase().trim();
-          const caName = (ca.name || `${ca.first_name || ""} ${ca.last_name || ""}`).toLowerCase().trim();
-          const caId = ca.agent_id || ca.id || ca.uuid;
-          return (
-            (userEmail && caEmail && caEmail === userEmail) ||
-            (userName && caName && (caName === userName || userName.includes(caName) || caName.includes(userName))) ||
-            (userUuid && caId && String(caId) === String(userUuid)) ||
-            (userId && caId && String(caId) === String(userId))
-          );
-        });
-
-        if (!isPrimary && !isShared) {
-          return false;
-        }
-      }
-
-      return matchesSearch && matchesStatus && matchesTour && matchesAgent;
-    })
-    .sort((a, b) => {
-      switch (sortBy) {
-        case "newest":
-          return (
-            new Date(b.created_at || 0).getTime() -
-            new Date(a.created_at || 0).getTime()
-          );
-        case "oldest":
-          return (
-            new Date(a.created_at || 0).getTime() -
-            new Date(b.created_at || 0).getTime()
-          );
-        case "price_high":
-          return (b.listing_price || 0) - (a.listing_price || 0);
-        case "price_low":
-          return (a.listing_price || 0) - (b.listing_price || 0);
-        case "address_asc":
-          return (a.address || "").localeCompare(b.address || "");
-        case "address_desc":
-          return (b.address || "").localeCompare(a.address || "");
-        default:
-          return 0;
-      }
-    });
+  // Listings data is searched, filtered, and sorted directly on the backend server
+  const filteredListings = listingsData;
 
   if (isMobile) {
     return (
@@ -462,7 +365,7 @@ const Page = () => {
             className="text-base font-medium"
             style={{ color: roleSettings.pageTabColor }}
           >
-            Listings ({filteredListings?.length})
+            Listings ({totalCount})
           </p>
           {userType !== "vendor" && (
             <Link
@@ -564,6 +467,20 @@ const Page = () => {
           pendingApprovalMap={pendingApprovalMap}
         />
 
+        {totalCount > pageSize && (
+          <div className="p-3 bg-white border-t">
+            <Pagination
+              data={filteredListings}
+              totalCount={totalCount}
+              itemsPerPage={pageSize}
+              currentPage={pageIndex + 1}
+              onPageChange={(page) => setPageIndex(page - 1)}
+              dataName="Listings"
+              userType={userType}
+            />
+          </div>
+        )}
+
         {showCard && type === "listing" && selectedData && (
           <QuickViewCard
             type="listing"
@@ -625,22 +542,54 @@ const Page = () => {
       accessorKey: "bookings",
       header: "Order #",
       cell: ({ row }: { row: Row<Listings> }) => {
-        const orders = row.original.orders;
+        const orders = row.original.orders || [];
+        if (!orders.length) {
+          return <span className="text-[15px] font-[400] text-[#7D7D7D]">N/A</span>;
+        }
+
+        const visibleOrders = orders.slice(0, 2);
+        const remainingOrders = orders.slice(2);
+
         return (
-          <div className="text-[15px] font-[400] text-[#7D7D7D] flex items-center gap-1">
-            {orders?.length
-              ? orders.map((order, index) => (
-                  <div key={order.id}>
-                    <Link
-                      href={`/dashboard/orders/${order.uuid}`}
-                      className={`font-[500] hover:underline ${userType}-text`}
-                    >
-                      {order.id}
-                    </Link>
-                    {orders.length && index < orders.length - 1 && ", "}
+          <div className="text-[15px] font-[400] text-[#7D7D7D] flex items-center gap-1.5 flex-wrap">
+            {visibleOrders.map((order, index) => (
+              <span key={order.id} className="flex items-center">
+                <Link
+                  href={`/dashboard/orders/${order.uuid}`}
+                  className={`font-[500] hover:underline ${userType}-text`}
+                >
+                  #{order.id}
+                </Link>
+                {index < visibleOrders.length - 1 && <span className="text-gray-400 mr-1">,</span>}
+              </span>
+            ))}
+            {remainingOrders.length > 0 && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors"
+                  >
+                    +{remainingOrders.length} more
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-56 p-2 text-xs z-[100]" align="start">
+                  <p className="font-semibold text-gray-700 mb-1.5 px-1">All Bookings ({orders.length})</p>
+                  <div className="max-h-48 overflow-y-auto space-y-1">
+                    {orders.map((order) => (
+                      <Link
+                        key={order.id}
+                        href={`/dashboard/orders/${order.uuid}`}
+                        className="flex items-center justify-between p-1.5 rounded hover:bg-gray-50 text-gray-700 transition-colors"
+                      >
+                        <span className={`font-medium ${userType}-text`}>#{order.id}</span>
+                        <span className="text-[10px] text-gray-400 capitalize">{order.order_status || order.payment_status}</span>
+                      </Link>
+                    ))}
                   </div>
-                ))
-              : "N/A"}
+                </PopoverContent>
+              </Popover>
+            )}
           </div>
         );
       },
@@ -900,7 +849,7 @@ const Page = () => {
           className="text-[16px] md:text-[24px] font-[400]"
           style={{ color: roleSettings.pageTabColor }}
         >
-          Listings ({filteredListings?.length})
+          Listings ({totalCount})
         </p>
         <div className="flex justify-end items-center gap-4">
           <div className="flex items-center gap-4">
@@ -1053,6 +1002,14 @@ const Page = () => {
               userType={userType}
               headerBgOverride={`var(--${userType}-page-bg, #E4E4E4)`}
               dataName="Listings"
+              manualPagination={true}
+              pageCount={totalPages}
+              totalCount={totalCount}
+              pagination={{ pageIndex, pageSize }}
+              onPaginationChange={(newPagination) => {
+                setPageIndex(newPagination.pageIndex);
+                setPageSize(newPagination.pageSize);
+              }}
             />
 
             {type === "agent" && showCard && selectedData1 && (
@@ -1110,6 +1067,21 @@ const Page = () => {
                     }}
                   />
                 ))}
+              </div>
+            )}
+            {totalCount > pageSize && (
+              <div className="w-full px-4 pb-4">
+                <div className="bg-white rounded-lg border shadow-sm">
+                  <Pagination
+                    data={filteredListings}
+                    totalCount={totalCount}
+                    itemsPerPage={pageSize}
+                    currentPage={pageIndex + 1}
+                    onPageChange={(page) => setPageIndex(page - 1)}
+                    dataName="Listings"
+                    userType={userType}
+                  />
+                </div>
               </div>
             )}
             {type === "agent" && showCard && selectedData1 && (

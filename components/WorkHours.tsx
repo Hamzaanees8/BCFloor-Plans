@@ -117,6 +117,7 @@ export type CurrentUser = {
   stripe_account_id?: string;
   google_access_token?: string;
   google_refresh_token?: string;
+  calendar_connected?: boolean;
 
   company?: {
     name: string;
@@ -375,13 +376,17 @@ const VendorWorkHours = ({
   const [timeZoneOptions, setTimeZoneOptions] = useState<TimeZoneOption[]>([]);
   const [isCalendarLoading, setIsCalendarLoading] = useState(false);
   const [isCalendarConnected, setIsCalendarConnected] = useState(
-    !!currentUser?.google_access_token || !!currentUser?.google_refresh_token,
+    !!currentUser?.google_access_token ||
+      !!currentUser?.google_refresh_token ||
+      !!currentUser?.calendar_connected,
   );
 
   useEffect(() => {
     if (currentUser) {
       setIsCalendarConnected(
-        !!currentUser.google_access_token || !!currentUser.google_refresh_token,
+        !!currentUser.google_access_token ||
+          !!currentUser.google_refresh_token ||
+          !!currentUser.calendar_connected,
       );
     }
   }, [currentUser]);
@@ -572,6 +577,7 @@ const VendorWorkHours = ({
         if (currentUser) {
           currentUser.google_access_token = undefined;
           currentUser.google_refresh_token = undefined;
+          currentUser.calendar_connected = false;
         }
         handleChange("googleSyncEnabled", false);
         toast.success("Calendar disconnected successfully");

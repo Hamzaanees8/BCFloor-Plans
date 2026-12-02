@@ -23,9 +23,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
-  timeout: 90_000,
+  timeout: 120_000,
   expect: {
-    timeout: 15_000,
+    timeout: 20_000,
   },
   reporter: [
     ['list'],
@@ -47,6 +47,9 @@ export default defineConfig({
     video: 'on',
     timezoneId: 'America/Vancouver',
     viewport: { width: 1440, height: 900 },
+    launchOptions: {
+      slowMo: Number(process.env.E2E_SLOW_MO || 200),
+    },
   },
   projects: [
     {

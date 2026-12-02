@@ -22,6 +22,7 @@ import { Plus, ArrowUp, ArrowDown } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { SaveModal } from "@/components/SaveModal";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   Table,
   TableBody,
@@ -257,6 +258,15 @@ const ServicesFrom = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [open, setOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    type: "option" | "addon";
+    isSaved: boolean;
+    uuid?: string;
+    index?: number;
+    label?: string;
+  } | null>(null);
 
   const { isDirty, setIsDirty } = useUnsaved();
   useUnsavedChangesWarning(isDirty);
@@ -617,38 +627,257 @@ const ServicesFrom = () => {
     };
   }, []);
 
-  const handleDeleteOption = (uuid?: string) => {
-    if (!currentService) return;
-
-    const updatedOptions = (currentService.product_options || []).filter(
-      (option) => {
-        return !(uuid && option.uuid === uuid);
-      },
+  const isOptionEmpty = (opt: any) => {
+    const hasTitle = !!opt.title?.trim();
+    const hasAmount =
+      opt.amount !== undefined &&
+      opt.amount !== null &&
+      opt.amount !== "" &&
+      Number(opt.amount) > 0;
+    const hasMinPrice =
+      opt.min_price !== undefined &&
+      opt.min_price !== null &&
+      opt.min_price !== "" &&
+      Number(opt.min_price) > 0;
+    const hasQuantity =
+      opt.quantity !== undefined &&
+      opt.quantity !== null &&
+      opt.quantity !== "" &&
+      Number(opt.quantity) > 0;
+    const hasDuration =
+      opt.service_duration !== undefined &&
+      opt.service_duration !== null &&
+      opt.service_duration !== "" &&
+      Number(opt.service_duration) > 0;
+    const hasSqFtRange = !!(
+      opt.sq_ft_range && String(opt.sq_ft_range).trim() !== ""
     );
+    const hasSqFtRate =
+      opt.sq_ft_rate !== undefined &&
+      opt.sq_ft_rate !== null &&
+      String(opt.sq_ft_rate).trim() !== "" &&
+      Number(opt.sq_ft_rate) > 0;
+    const hasVendorPrice =
+      opt.vendor_price !== undefined &&
+      opt.vendor_price !== null &&
+      opt.vendor_price !== "" &&
+      Number(opt.vendor_price) > 0;
+    const hasVendorPayType =
+      opt.vendor_pay_type !== undefined &&
+      opt.vendor_pay_type !== null &&
+      opt.vendor_pay_type !== "" &&
+      opt.vendor_pay_type !== "inherit";
 
-    setCurrentService((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        product_options: updatedOptions,
-      };
-    });
+    return (
+      !hasTitle &&
+      !hasAmount &&
+      !hasMinPrice &&
+      !hasQuantity &&
+      !hasDuration &&
+      !hasSqFtRange &&
+      !hasSqFtRate &&
+      !hasVendorPrice &&
+      !hasVendorPayType
+    );
   };
-  const handleDeleteAddOn = (uuid?: string, idx?: number) => {
-    setCurrentService((prev) => {
-      if (!prev) return prev;
-      const updatedAddOns = (prev.service_add_ons || []).filter((addon, i) => {
-        if (uuid && addon.uuid) {
-          return addon.uuid !== uuid;
+
+  const cleanProductOptions = (list: any[]): CleanedProductOption[] => {
+    return list
+      .filter((opt) => !isOptionEmpty(opt))
+      .map((option, index) => {
+        const baseOption: CleanedProductOption = {
+          title: option.title,
+          amount: option.amount,
+          min_price: option.min_price,
+          uuid: option.uuid,
+          sort_order: index + 1,
+          vendor_pay_type:
+            option.vendor_pay_type && option.vendor_pay_type !== "inherit"
+              ? option.vendor_pay_type
+              : undefined,
+          vendor_price:
+            option.vendor_price !== undefined && option.vendor_price !== ""
+              ? Number(option.vendor_price)
+              : undefined,
+          vendor_sq_ft_rate:
+            option.vendor_sq_ft_rate !== undefined &&
+            option.vendor_sq_ft_rate !== ""
+              ? Number(option.vendor_sq_ft_rate)
+              : undefined,
+          vendor_min_price:
+            option.vendor_min_price !== undefined &&
+            option.vendor_min_price !== ""
+              ? Number(option.vendor_min_price)
+              : undefined,
+          vendor_unit_rate:
+            option.vendor_unit_rate !== undefined &&
+            option.vendor_unit_rate !== ""
+              ? Number(option.vendor_unit_rate)
+              : undefined,
+          vendor_hourly_rate:
+            option.vendor_hourly_rate !== undefined &&
+            option.vendor_hourly_rate !== ""
+              ? Number(option.vendor_hourly_rate)
+              : undefined,
+        };
+
+        if (
+          option.min_price !== undefined &&
+          option.min_price !== null &&
+          Number(option.min_price) !== 0
+        ) {
+          baseOption.min_price = option.min_price;
         }
-        return i !== idx;
+        if (categoryObject?.type.includes("area")) {
+          baseOption.sq_ft_rate = option.sq_ft_rate?.toString();
+          baseOption.sq_ft_range = option.sq_ft_range?.toString();
+        }
+        if (categoryObject?.type.includes("quantity")) {
+          baseOption.quantity = option.quantity;
+        }
+        if (Number(categoryObject?.duration) == 1) {
+          baseOption.service_duration = option.service_duration;
+        }
+
+        return baseOption;
       });
-      return {
-        ...prev,
-        service_add_ons: updatedAddOns,
-      };
-    });
-    setIsDirty(true);
+  };
+
+  const openDeleteConfirm = (target: {
+    type: "option" | "addon";
+    isSaved: boolean;
+    uuid?: string;
+    index?: number;
+    label?: string;
+  }) => {
+    setDeleteTarget(target);
+    setDeleteConfirmOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isDeletingItem) return;
+
+    const { type, isSaved, uuid, index } = deleteTarget;
+    const isPersisted = Boolean(ServiceId && (isSaved || uuid));
+
+    if (!isPersisted) {
+      if (type === "option") {
+        if (isSaved) {
+          setCurrentService((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  product_options: (prev.product_options || []).filter(
+                    (option, i) =>
+                      uuid && option.uuid ? option.uuid !== uuid : i !== index,
+                  ),
+                }
+              : prev,
+          );
+        } else {
+          setOptions((prev) => prev.filter((_, i) => i !== index));
+        }
+      } else {
+        if (isSaved) {
+          setCurrentService((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  service_add_ons: (prev.service_add_ons || []).filter(
+                    (addon, i) =>
+                      uuid && addon.uuid ? addon.uuid !== uuid : i !== index,
+                  ),
+                }
+              : prev,
+          );
+        } else {
+          setAddOns((prev) => prev.filter((_, i) => i !== index));
+        }
+      }
+      setDeleteTarget(null);
+      return;
+    }
+
+    try {
+      setIsDeletingItem(true);
+      const token = localStorage.getItem("token") || "";
+
+      if (type === "option") {
+        const remainingSavedOptions = (
+          currentService?.product_options || []
+        ).filter((option, i) =>
+          uuid && option.uuid ? option.uuid !== uuid : i !== index,
+        );
+        const remainingEditingOptions = options.filter((option, i) =>
+          isSaved
+            ? Boolean(option.uuid)
+            : uuid && option.uuid
+              ? option.uuid !== uuid
+              : i !== index && Boolean(option.uuid),
+        );
+
+        const cleanedOptions = cleanProductOptions([
+          ...remainingSavedOptions,
+          ...remainingEditingOptions,
+        ]);
+
+        await UpdateService(
+          { product_options: cleanedOptions },
+          token,
+          ServiceId!,
+        );
+
+        if (isSaved) {
+          setCurrentService((prev) =>
+            prev ? { ...prev, product_options: remainingSavedOptions } : prev,
+          );
+        } else {
+          setOptions((prev) => prev.filter((_, i) => i !== index));
+        }
+        toast.success("Product option deleted permanently");
+      } else {
+        const remainingSavedAddOns = (
+          currentService?.service_add_ons || []
+        ).filter((addon, i) =>
+          uuid && addon.uuid ? addon.uuid !== uuid : i !== index,
+        );
+        const remainingEditingAddOns = addOns.filter((addon, i) =>
+          isSaved
+            ? Boolean(addon.uuid)
+            : uuid && addon.uuid
+              ? addon.uuid !== uuid
+              : i !== index && Boolean(addon.uuid),
+        );
+
+        const cleanedAddOns = [...remainingSavedAddOns, ...remainingEditingAddOns]
+          .filter((addon) => !!addon.title && addon.title.trim() !== "")
+          .map((addon) => ({
+            ...addon,
+            amount: parseFloat(String(addon.amount ?? 0)) || 0,
+          }));
+
+        await UpdateService({ add_ons: cleanedAddOns }, token, ServiceId!);
+
+        if (isSaved) {
+          setCurrentService((prev) =>
+            prev ? { ...prev, service_add_ons: remainingSavedAddOns } : prev,
+          );
+        } else {
+          setAddOns((prev) => prev.filter((_, i) => i !== index));
+        }
+        toast.success("Add-on deleted permanently");
+      }
+    } catch (error) {
+      console.error("Failed to delete item:", error);
+      toast.error(
+        type === "option"
+          ? "Failed to delete product option"
+          : "Failed to delete add-on",
+      );
+    } finally {
+      setIsDeletingItem(false);
+      setDeleteTarget(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -680,106 +909,13 @@ const ServicesFrom = () => {
       }
       // For Regular Service Category
       else {
-        const isOptionEmpty = (opt: any) => {
-          const hasTitle = !!opt.title?.trim();
-          const hasAmount =
-            opt.amount !== undefined &&
-            opt.amount !== null &&
-            opt.amount !== "" &&
-            Number(opt.amount) > 0;
-          const hasMinPrice =
-            opt.min_price !== undefined &&
-            opt.min_price !== null &&
-            opt.min_price !== "" &&
-            Number(opt.min_price) > 0;
-          const hasQuantity =
-            opt.quantity !== undefined &&
-            opt.quantity !== null &&
-            opt.quantity !== "" &&
-            Number(opt.quantity) > 0;
-          const hasDuration =
-            opt.service_duration !== undefined &&
-            opt.service_duration !== null &&
-            opt.service_duration !== "" &&
-            Number(opt.service_duration) > 0;
-          const hasSqFtRange = !!(
-            opt.sq_ft_range && String(opt.sq_ft_range).trim() !== ""
-          );
-          const hasSqFtRate =
-            opt.sq_ft_rate !== undefined &&
-            opt.sq_ft_rate !== null &&
-            String(opt.sq_ft_rate).trim() !== "" &&
-            Number(opt.sq_ft_rate) > 0;
-          const hasVendorPrice =
-            opt.vendor_price !== undefined &&
-            opt.vendor_price !== null &&
-            opt.vendor_price !== "" &&
-            Number(opt.vendor_price) > 0;
-          const hasVendorPayType =
-            opt.vendor_pay_type !== undefined &&
-            opt.vendor_pay_type !== null &&
-            opt.vendor_pay_type !== "" &&
-            opt.vendor_pay_type !== "inherit";
-
-          return (
-            !hasTitle &&
-            !hasAmount &&
-            !hasMinPrice &&
-            !hasQuantity &&
-            !hasDuration &&
-            !hasSqFtRange &&
-            !hasSqFtRate &&
-            !hasVendorPrice &&
-            !hasVendorPayType
-          );
-        };
-
-        const isOptionValid = (opt: any) => !isOptionEmpty(opt);
-
         const combinedOptions = [
           ...(currentService?.product_options || []),
           ...options,
         ];
 
-        const cleanedProductOptions: CleanedProductOption[] = combinedOptions
-          .filter(isOptionValid)
-          .map((option, index) => {
-            const baseOption: CleanedProductOption = {
-              title: option.title,
-              amount: option.amount,
-              min_price: option.min_price,
-              uuid: option.uuid,
-              sort_order: index + 1,
-              vendor_pay_type: option.vendor_pay_type && option.vendor_pay_type !== 'inherit' ? option.vendor_pay_type : undefined,
-              vendor_price: option.vendor_price !== undefined && option.vendor_price !== "" ? Number(option.vendor_price) : undefined,
-              vendor_sq_ft_rate: option.vendor_sq_ft_rate !== undefined && option.vendor_sq_ft_rate !== "" ? Number(option.vendor_sq_ft_rate) : undefined,
-              vendor_min_price: option.vendor_min_price !== undefined && option.vendor_min_price !== "" ? Number(option.vendor_min_price) : undefined,
-              vendor_unit_rate: option.vendor_unit_rate !== undefined && option.vendor_unit_rate !== "" ? Number(option.vendor_unit_rate) : undefined,
-              vendor_hourly_rate: option.vendor_hourly_rate !== undefined && option.vendor_hourly_rate !== "" ? Number(option.vendor_hourly_rate) : undefined,
-            };
-
-            if (
-              option.min_price !== undefined &&
-              option.min_price !== null &&
-              Number(option.min_price) !== 0
-            ) {
-              baseOption.min_price = option.min_price;
-            }
-            if (categoryObject?.type.includes("area")) {
-              baseOption.sq_ft_rate = option.sq_ft_rate?.toString();
-              baseOption.sq_ft_range = option.sq_ft_range?.toString();
-            }
-
-            if (categoryObject?.type.includes("quantity")) {
-              baseOption.quantity = option.quantity;
-            }
-
-            if (Number(categoryObject?.duration) == 1) {
-              baseOption.service_duration = option.service_duration;
-            }
-
-            return baseOption;
-          });
+        const cleanedProductOptions: CleanedProductOption[] =
+          cleanProductOptions(combinedOptions);
 
         const combinedAddOns = [
           ...(currentService?.service_add_ons || []),
@@ -1954,7 +2090,13 @@ Product Options{" "}
                                       {
                                         label: "Delete",
                                         onClick: () =>
-                                          handleDeleteOption(opt.uuid),
+                                          openDeleteConfirm({
+                                            type: "option",
+                                            isSaved: true,
+                                            uuid: opt.uuid,
+                                            index: idx,
+                                            label: opt.title,
+                                          }),
                                       },
                                     ]}
                                   />
@@ -2302,12 +2444,14 @@ Product Options{" "}
                                     options={[
                                       {
                                         label: "Delete",
-                                        onClick: () => {
-                                          const updatedOptions = options.filter(
-                                            (_, i) => i !== idx,
-                                          );
-                                          setOptions(updatedOptions);
-                                        },
+                                        onClick: () =>
+                                          openDeleteConfirm({
+                                            type: "option",
+                                            isSaved: false,
+                                            uuid: opt.uuid,
+                                            index: idx,
+                                            label: opt.title,
+                                          }),
                                       },
                                     ]}
                                   />
@@ -2554,7 +2698,13 @@ Product Options{" "}
                                         {
                                           label: "Delete",
                                           onClick: () =>
-                                            handleDeleteAddOn(opt.uuid, idx),
+                                            openDeleteConfirm({
+                                              type: "addon",
+                                              isSaved: true,
+                                              uuid: opt.uuid,
+                                              index: idx,
+                                              label: opt.title,
+                                            }),
                                         },
                                       ]}
                                     />
@@ -2621,12 +2771,14 @@ Product Options{" "}
                                         options={[
                                           {
                                             label: "Delete",
-                                            onClick: () => {
-                                              setAddOns((prev) =>
-                                                prev.filter((_, i) => i !== index),
-                                              );
-                                              setIsDirty(true);
-                                            },
+                                            onClick: () =>
+                                              openDeleteConfirm({
+                                                type: "addon",
+                                                isSaved: false,
+                                                uuid: addOn.uuid,
+                                                index,
+                                                label: addOn.title,
+                                              }),
                                           },
                                         ]}
                                       />
@@ -2752,6 +2904,41 @@ Product Options{" "}
           isSuccess={true}
           backLink="/dashboard/services"
           title="Services"
+        />
+        <ConfirmationDialog
+          open={deleteConfirmOpen}
+          setOpen={(value) => {
+            setDeleteConfirmOpen(value);
+            if (!value && !isDeletingItem) {
+              setDeleteTarget(null);
+            }
+          }}
+          onConfirm={handleConfirmDelete}
+          hideShowAgain={true}
+          confirmText={isDeletingItem ? "Deleting..." : "Delete"}
+          cancelText="Cancel"
+          title={
+            deleteTarget?.type === "addon"
+              ? "Delete Add-on"
+              : "Delete Product Option"
+          }
+          description={
+            ServiceId && (deleteTarget?.isSaved || deleteTarget?.uuid)
+              ? `Are you sure you want to permanently delete ${
+                  deleteTarget?.label
+                    ? `"${deleteTarget.label}"`
+                    : deleteTarget?.type === "addon"
+                      ? "this add-on"
+                      : "this product option"
+                }? This will be saved immediately and cannot be undone.`
+              : `Are you sure you want to remove ${
+                  deleteTarget?.label
+                    ? `"${deleteTarget.label}"`
+                    : deleteTarget?.type === "addon"
+                      ? "this add-on"
+                      : "this product option"
+                }?`
+          }
         />
       </div>
     </div>
