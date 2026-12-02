@@ -100,12 +100,9 @@ export default function ConfirmationCard({ title, service, selectedService, slot
                                     ))}
                                 </div>
                             ))
-                        ) : !isServiceRequiringTravel(service) ? (
+                        ) : !isServiceRequiringTravel(service) && assignedVendorName ? (
                             <div className="flex flex-col mb-2">
-                                {assignedVendorName && (
-                                    <p className="text-[#666666] text-[12px] font-semibold">Vendor: {assignedVendorName}</p>
-                                )}
-                                <p className="text-gray-500 text-[12px] italic">No appointment required (Direct / non-travel service)</p>
+                                <p className="text-[#666666] text-[12px] font-semibold">Vendor: {assignedVendorName}</p>
                             </div>
                         ) : null}
                     </div>

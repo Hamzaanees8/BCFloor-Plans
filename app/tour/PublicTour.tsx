@@ -74,6 +74,11 @@ const PublicTour = () => {
   const getAgentLogo = () => {
     if (!isBranded || !orderData?.agent) return undefined;
 
+    const customTourLogo =
+      (orderData as any)?.tours?.[0]?.effective_tour_appearance?.logo ||
+      (orderData as any)?.effective_tour_appearance?.logo;
+    if (customTourLogo) return customTourLogo;
+
     const agent: any = orderData.agent;
     const primaryLogo =
       agent.company_logos_urls?.find((l: any) => l.type === "primary_logo") ||

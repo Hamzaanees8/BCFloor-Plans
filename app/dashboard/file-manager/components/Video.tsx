@@ -27,6 +27,7 @@ import ManualPayment from "./ManualPayment";
 import { useAppContext } from "@/app/context/AppContext";
 import { Order, OrderService } from "../../orders/page";
 import UpgradeServicePopup from "./UpgradeServicePopup";
+import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
 import PayInvoiceModal from "./PayInvoiceModal";
 import AgentNotificationModal from "./AgentNotificationModal";
 import DownloadModal from "./DownloadModal";
@@ -136,6 +137,8 @@ function Video({
   const [, setSuccess] = useState(false);
   const [openUpgrade, setOpenUpgrade] = useState(false);
   const [openPaymentModal, setOpenPaymentModal] = useState(false);
+  const [showSelectMediaModal, setShowSelectMediaModal] = useState(false);
+  const galleryContainerRef = useRef<HTMLDivElement | null>(null);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [isOpeningInvoice, setIsOpeningInvoice] = useState(false);
   const {
@@ -318,21 +321,23 @@ function Video({
         );
       });
 
-    // If Agent, only show files marked to show
+    // If Agent, only show admin-approved files once service is sent to client (is_completed)
     if (userType === "agent") {
-      files = files?.filter((file) => file.is_show !== false);
-    }
-
-    // If Agent and review is enabled, only show approved files
-    if (userType === "agent" && reviewFilesEnabled) {
-      files = files?.filter((file) => file.is_admin_approved);
+      if (!currentBookedService?.is_completed) {
+        return [];
+      }
+      files = files?.filter(
+        (file) =>
+          file.is_show !== false &&
+          (file.is_admin_approved === true || file.is_complimentary === true),
+      );
     }
     return files || [];
   }, [
     filesData?.files,
     currentService?.uuid,
     userType,
-    reviewFilesEnabled,
+    currentBookedService?.is_completed,
     mediaDateBoundary,
   ]);
 
@@ -1669,6 +1674,25 @@ function Video({
               </div>
               <Button
                 onClick={async () => {
+                  const isUnpaid =
+                    bookingToUse?.payment_status !== "PAID" &&
+                    orderData?.payment_status !== "PAID" &&
+                    bookingToUse?.payment_status !== "REFUNDED" &&
+                    orderData?.payment_status !== "REFUNDED" &&
+                    !paymentSuccess;
+                  const hasSelectedMedia = currentServiceFiles.some((f) =>
+                    Boolean(f.is_agent_approved || f.is_complimentary),
+                  );
+                  if (
+                    userType === "agent" &&
+                    isUnpaid &&
+                    bookingToUse?.is_completed &&
+                    currentServiceFiles.length > 0 &&
+                    !hasSelectedMedia
+                  ) {
+                    setShowSelectMediaModal(true);
+                    return;
+                  }
                   setIsOpeningInvoice(true);
                   try {
                     await onOpenInvoice?.(
@@ -1713,7 +1737,11 @@ function Video({
                     ? "Paid"
                     : !bookingToUse?.is_completed
                       ? "In Progress"
-                      : "Pay to Download"}
+                      : currentServiceFiles.some((f) =>
+                            Boolean(f.is_agent_approved || f.is_complimentary),
+                          )
+                        ? "Awaiting Payment"
+                        : "Pay to Download"}
               </Button>
             </div>
           ) : userType === "admin" ? (
@@ -1790,6 +1818,17 @@ function Video({
             orderData={orderData}
             currentBookedService={currentBookedService}
             onSuccess={onRefreshAll}
+          />
+          <SelectMediaRequiredModal
+            open={showSelectMediaModal}
+            onOpenChange={setShowSelectMediaModal}
+            serviceName={currentService?.name}
+            onStartSelecting={() => {
+              galleryContainerRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+            }}
           />
         </div>
       </div>

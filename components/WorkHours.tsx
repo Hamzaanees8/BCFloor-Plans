@@ -8,6 +8,7 @@ import {
   disconnectVendorCalendar,
   //   connectStripe,
 } from "@/app/dashboard/vendors/vendors";
+import { isDiyPrintService } from "@/app/dashboard/orders/utils/serviceTimeUtils";
 import {
   Accordion,
   AccordionContent,
@@ -1563,12 +1564,14 @@ const VendorWorkHours = ({
                           align="start"
                         >
                           <div className="max-h-[260px] overflow-y-auto space-y-1">
-                            {servicesData.length === 0 ? (
+                            {servicesData.filter((service) => !isDiyPrintService(service)).length === 0 ? (
                               <div className="p-3 text-center text-xs text-gray-500">
                                 No services available
                               </div>
                             ) : (
-                              servicesData.map((service) => {
+                              servicesData
+                                .filter((service) => !isDiyPrintService(service))
+                                .map((service) => {
                                 const isSelected =
                                   selectedServices.some(
                                     (s) => s.service_id === service.uuid,
@@ -1640,7 +1643,7 @@ const VendorWorkHours = ({
                           <div className="space-y-2 flex flex-col items-center">
                             {selectedServices.map((selectedService, index) => (
                               <ServiceItem
-                                key={selectedService.service_id || index}
+                                key={`${selectedService.service_id || "svc"}-${index}`}
                                 index={index}
                                 selectedService={selectedService}
                                 servicesData={servicesData}
@@ -1663,7 +1666,7 @@ const VendorWorkHours = ({
                           <div className="space-y-2 flex flex-col items-center">
                             {vendorServices.map((selectedService, index) => (
                               <ServiceItem
-                                key={selectedService.service_id || selectedService.vendor_service_id || index}
+                                key={selectedService.vendor_service_id || `${selectedService.service_id || "vs"}-${index}`}
                                 index={index}
                                 selectedService={selectedService}
                                 servicesData={servicesData}
@@ -1752,7 +1755,7 @@ const VendorWorkHours = ({
                     </p>
                   ) : isMobile ? (
                     <div className="flex flex-col gap-4 w-full">
-                      {paginatedBreaks?.map((brk) => {
+                      {paginatedBreaks?.map((brk, index) => {
                         const options = [
                           {
                             label: "Edit",
@@ -1771,7 +1774,7 @@ const VendorWorkHours = ({
 
                         return (
                           <div
-                            key={brk.uuid}
+                            key={`${brk.uuid || "brk"}-${index}`}
                             className="bg-white p-4 rounded-[6px] border border-[#BBBBBB] flex flex-col gap-2 shadow-sm text-left"
                           >
                             <div className="flex justify-between items-start">

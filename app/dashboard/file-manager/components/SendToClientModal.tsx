@@ -127,9 +127,31 @@ export default function SendToClientModal({
     );
   }, [currentBookedService, orderData, currentService]);
 
-  const packageLimit: number = useMemo(() => {
-    return Number(bookedService?.option?.quantity || 0);
-  }, [bookedService]);
+  const { isPrintFlyerService, isQuoteOnlyService, printCopiesCount, packageLimit } =
+    useMemo(() => {
+      const sName = (currentService?.name || "").toLowerCase();
+      const cName = (currentService?.category?.name || "").toLowerCase();
+      const optTitle = (bookedService?.option?.title || "").toLowerCase();
+      const rawQty = Number(bookedService?.option?.quantity || 0);
+
+      const isQuote =
+        sName.includes("quote") ||
+        optTitle.includes("free quote") ||
+        sName.includes("free");
+      const isPrintFlyer =
+        !isQuote &&
+        (cName.includes("print") ||
+          sName.includes("flyer") ||
+          sName.includes("feature sheet") ||
+          sName.includes("print"));
+
+      return {
+        isPrintFlyerService: isPrintFlyer,
+        isQuoteOnlyService: isQuote,
+        printCopiesCount: isPrintFlyer ? rawQty : 0,
+        packageLimit: isPrintFlyer ? 1 : isQuote ? 0 : rawQty,
+      };
+    }, [bookedService, currentService]);
 
   const serviceName = currentService?.name || "Media Package";
 
@@ -281,6 +303,14 @@ export default function SendToClientModal({
                 <span className="text-gray-500 font-medium">Service:</span>
                 <span className="font-bold text-gray-900">{serviceName}</span>
               </div>
+              {isPrintFlyerService && printCopiesCount > 0 && (
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-500 font-medium">Print Material:</span>
+                  <span className="font-semibold text-gray-800">
+                    {printCopiesCount} Copies (1 PDF file)
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-gray-500 font-medium">Recipient:</span>
                 <span className="font-semibold text-gray-800">
@@ -430,15 +460,34 @@ export default function SendToClientModal({
                 )}
 
                 {/* Ready Indicator if Package Limit Met */}
-                {!isUnderLimit && packageLimit > 0 && (
+                {!isUnderLimit && (packageLimit > 0 || (isQuoteOnlyService && effectiveApprovedCount > 0)) && (
                   <div className="p-3 bg-blue-50 border border-blue-200 rounded-[8px] flex items-center gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
                     <p className="text-[12.5px] text-blue-900">
-                      <span className="font-bold">
-                        {effectiveApprovedCount}
-                      </span>{" "}
-                      approved media items ready to deliver ({packageLimit}{" "}
-                      included in package).
+                      {isQuoteOnlyService ? (
+                        <>
+                          <span className="font-bold">
+                            {effectiveApprovedCount}
+                          </span>{" "}
+                          quote PDF file ready to deliver.
+                        </>
+                      ) : isPrintFlyerService ? (
+                        <>
+                          <span className="font-bold">
+                            {effectiveApprovedCount}
+                          </span>{" "}
+                          approved print PDF ready to deliver
+                          {printCopiesCount > 0 ? ` (${printCopiesCount} copies)` : ""}.
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-bold">
+                            {effectiveApprovedCount}
+                          </span>{" "}
+                          approved media items ready to deliver ({packageLimit}{" "}
+                          included in package).
+                        </>
+                      )}
                     </p>
                   </div>
                 )}

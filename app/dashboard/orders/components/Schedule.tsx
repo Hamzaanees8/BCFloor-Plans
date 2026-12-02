@@ -1,4 +1,5 @@
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Switch } from '@/components/ui/switch'
 import { Calendar } from "@/components/ui/calendar"
 import {
@@ -17,7 +18,7 @@ import { getPropertyTimezone, PropertyLocation, getCachedGeocode, fetchTwilightT
 import { VendorData } from '../[id]/page'
 import { useOrderContext, Slot } from '../context/OrderContext'
 import VendorWorkCarousel from './VendorWorkCarousel'
-import { getEffectiveServiceDuration, getMinRequiredDuration, getVendorServiceTimeAdjustment, isServiceRequiringTravel } from '../utils/serviceTimeUtils'
+import { getEffectiveServiceDuration, getMinRequiredDuration, getVendorServiceTimeAdjustment, isDiyPrintService, isServiceRequiringTravel } from '../utils/serviceTimeUtils'
 import { Services } from '../../services/page'
 import { CleanedProductOption } from '../../services/services'
 import { useSearchParams } from 'next/navigation'
@@ -182,6 +183,105 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
 
     const servicesToSchedule = isEdit ? selectedServices : selectedServices.filter((s: any) => !s.service_uuid);
     const serviceCount = servicesToSchedule?.length || 0;
+
+    const travelServices = React.useMemo(
+        () => (servicesToSchedule || []).filter((s) => isServiceRequiringTravel(s, servicesData)),
+        [servicesToSchedule, servicesData]
+    );
+    const nonTravelServices = React.useMemo(
+        () => (servicesToSchedule || []).filter((s) => !isServiceRequiringTravel(s, servicesData)),
+        [servicesToSchedule, servicesData]
+    );
+
+    const [nonTravelAccordion, setNonTravelAccordion] = useState<string>('');
+    useEffect(() => {
+        if (nonTravelServices.length > 0 && travelServices.length === 0) {
+            setNonTravelAccordion('non-travel-services');
+        }
+    }, [nonTravelServices.length, travelServices.length]);
+
+    const getAvailableNonTravelVendors = React.useCallback(
+        (service: any): VendorData[] => {
+            const svcUuid = service?.uuid;
+            const svcId = service?.id;
+            const fromFiltered = svcUuid ? filteredVendorsByService[svcUuid] : undefined;
+            const baseList =
+                fromFiltered && fromFiltered.length > 0
+                    ? [...fromFiltered]
+                    : vendorsData.filter((v) =>
+                        v.vendor_services?.some(
+                            (vs) =>
+                                (svcUuid && vs.service?.uuid === svcUuid) ||
+                                (svcId && String(vs.service?.id) === String(svcId))
+                        )
+                    );
+
+            if (service?.vendor_id && service.vendor_id !== 'all' && service.vendor_id !== 'none') {
+                const exists = baseList.some((v) => v.uuid === service.vendor_id);
+                if (!exists) {
+                    const bookedVendor = vendorsData.find((v) => v.uuid === service.vendor_id);
+                    if (bookedVendor) baseList.push(bookedVendor);
+                }
+            }
+            return baseList;
+        },
+        [filteredVendorsByService, vendorsData]
+    );
+
+    const autoAssignedNonTravelRef = React.useRef<Set<string>>(new Set());
+
+    useEffect(() => {
+        if (!vendorsData.length || !servicesToSchedule.length) return;
+
+        const currentKeys = new Set(
+            nonTravelServices.map((s: any, idx: number) => s.uuid || `nontravel-${idx}`)
+        );
+        Array.from(autoAssignedNonTravelRef.current).forEach((k) => {
+            if (!currentKeys.has(k)) {
+                autoAssignedNonTravelRef.current.delete(k);
+            }
+        });
+
+        const assignmentsToApply: Record<string, string> = {};
+
+        nonTravelServices.forEach((service: any, idx: number) => {
+            const key = service.uuid || `nontravel-${idx}`;
+            if (autoAssignedNonTravelRef.current.has(key)) return;
+
+            // DIY flyers / tabloids are agent self-service and never auto-assigned to a vendor
+            if (isDiyPrintService(service, servicesData)) {
+                autoAssignedNonTravelRef.current.add(key);
+                return;
+            }
+
+            // Preserve existing assignment in Edit mode or if already set
+            if (service.vendor_id || (isEdit && service.service_uuid)) {
+                autoAssignedNonTravelRef.current.add(key);
+                return;
+            }
+
+            const availableVendors = getAvailableNonTravelVendors(service);
+            autoAssignedNonTravelRef.current.add(key);
+
+            if (availableVendors.length > 0 && availableVendors[0].uuid) {
+                assignmentsToApply[key] = availableVendors[0].uuid;
+            }
+        });
+
+        if (Object.keys(assignmentsToApply).length > 0) {
+            setSelectedVendorMap((prev) => ({ ...prev, ...assignmentsToApply }));
+            setSelectedServices((prev: any[]) =>
+                prev.map((s: any, idx: number) => {
+                    const key = s.uuid || `nontravel-${idx}`;
+                    const assignedUuid = assignmentsToApply[key];
+                    if (assignedUuid && !s.vendor_id) {
+                        return { ...s, vendor_id: assignedUuid };
+                    }
+                    return s;
+                })
+            );
+        }
+    }, [vendorsData, servicesToSchedule, nonTravelServices, servicesData, isEdit, getAvailableNonTravelVendors, setSelectedServices]);
 
     useEffect(() => {
         if (servicesToSchedule && servicesToSchedule.length > 0) {
@@ -574,39 +674,41 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
                     </div>
                 </div>
             )}
-            <div className="flex justify-between items-center px-4 md:px-16 py-4 border-b border-[#EEEEEE] bg-white">
-                <div className="flex items-center gap-4">
-                    <span className="text-[12px] text-[#7D7D7D]">Master Date Selection:</span>
-                    <Popover>
-                        <PopoverTrigger asChild>
-                            <Button
-                                variant={"outline"}
-                                className={cn(
-                                    "w-[240px] h-[42px] justify-start text-left font-normal bg-[#EEEEEE] border-[#BBBBBB] text-[#7D7D7D]",
-                                    !masterDate && "text-muted-foreground"
-                                )}
-                            >
-                                <CalendarIcon className="mr-2 h-4 w-4" />
-                                {masterDate ? format(masterDate, "PPP") : <span>Pick a date</span>}
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-0" align="end">
-                            <Calendar
-                                mode="single"
-                                selected={masterDate}
-                                onSelect={(date) => {
-                                    if (date) {
-                                        setMasterDate(date);
-                                        setServiceDates({}); // Reset individual overrides when master changes
-                                    }
-                                }}
-                                disabled={{ before: minDate }}
-                                initialFocus
-                            />
-                        </PopoverContent>
-                    </Popover>
+            {travelServices.length > 0 && (
+                <div className="flex justify-between items-center px-4 md:px-16 py-4 border-b border-[#EEEEEE] bg-white">
+                    <div className="flex items-center gap-4">
+                        <span className="text-[12px] text-[#7D7D7D]">Master Date Selection:</span>
+                        <Popover>
+                            <PopoverTrigger asChild>
+                                <Button
+                                    variant={"outline"}
+                                    className={cn(
+                                        "w-[240px] h-[42px] justify-start text-left font-normal bg-[#EEEEEE] border-[#BBBBBB] text-[#7D7D7D]",
+                                        !masterDate && "text-muted-foreground"
+                                    )}
+                                >
+                                    <CalendarIcon className="mr-2 h-4 w-4" />
+                                    {masterDate ? format(masterDate, "PPP") : <span>Pick a date</span>}
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-auto p-0" align="end">
+                                <Calendar
+                                    mode="single"
+                                    selected={masterDate}
+                                    onSelect={(date) => {
+                                        if (date) {
+                                            setMasterDate(date);
+                                            setServiceDates({}); // Reset individual overrides when master changes
+                                        }
+                                    }}
+                                    disabled={{ before: minDate }}
+                                    initialFocus
+                                />
+                            </PopoverContent>
+                        </Popover>
+                    </div>
                 </div>
-            </div>
+            )}
             {servicesToSchedule.length === 0 ? (
                 <div className="flex flex-col items-center justify-center p-12 text-center bg-white rounded-lg border border-[#BBBBBB] my-8 mx-4 md:mx-16 shadow-sm">
                     <div className="w-16 h-16 rounded-full bg-blue-50 flex items-center justify-center mb-4">
@@ -618,10 +720,12 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
                     </p>
                 </div>
             ) : (
-                <div className="flex flex-col md:grid md:grid-cols-3 gap-8 md:gap-16 text-[#7D7D7D] px-4 md:px-16 py-6 auto-rows-max">
-                    {(() => {
-                        return servicesToSchedule?.map((service, idx) => {
-                        const serviceKey = service.uuid || `service-${idx}`;
+                <>
+                    {travelServices.length > 0 && (
+                        <div className="flex flex-col md:grid md:grid-cols-3 gap-8 md:gap-16 text-[#7D7D7D] px-4 md:px-16 py-6 auto-rows-max">
+                            {(() => {
+                                return travelServices.map((service, idx) => {
+                                const serviceKey = service.uuid || `service-${idx}`;
                         const isTravelRequired = isServiceRequiringTravel(service, servicesData);
                         const selectedVendor = selectedVendorMap[serviceKey] ?? ((service as any).vendor_id || 'all');
 
@@ -1367,7 +1471,7 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
 
                                 </div>
 
-                                {((idx + 1) % 3 === 0 || idx === servicesToSchedule?.length - 1) && servicesToSchedule.some(s => isServiceRequiringTravel(s, servicesData)) && (
+                                {((idx + 1) % 3 === 0 || idx === travelServices.length - 1) && (
                                     <div className="col-span-1 md:col-span-3 w-full">
                                         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0 border border-[#EEEEEE] bg-white p-4 rounded-lg">
                                             <div className="flex items-center gap-2 text-[9px] text-[#424242]">
@@ -1401,7 +1505,157 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
                         );
                     });
                 })()}
-                    </div>
+                        </div>
+                    )}
+
+                    {nonTravelServices.length > 0 && (
+                        <div className="px-4 md:px-16 pb-8 pt-2">
+                            <Accordion
+                                type="single"
+                                collapsible
+                                value={nonTravelAccordion}
+                                onValueChange={setNonTravelAccordion}
+                                className="border border-[#DDDDDD] rounded-lg bg-white overflow-hidden shadow-xs"
+                            >
+                                <AccordionItem value="non-travel-services" className="border-none">
+                                    <AccordionTrigger className="px-5 py-4 hover:no-underline bg-[#F8FAFC] border-b border-[#EEEEEE]">
+                                        <div className="flex flex-wrap items-center justify-between w-full pr-3 gap-2">
+                                            <div className="flex items-center gap-2.5 text-left">
+                                                <span className="text-[14px] font-semibold text-[#424242]">
+                                                    Non-Travel / Direct Services ({nonTravelServices.length})
+                                                </span>
+                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                                    No Scheduling Required
+                                                </span>
+                                            </div>
+                                            <span className="text-[12px] font-normal text-[#7D7D7D]">
+                                                No travel or mandatory vendor required
+                                            </span>
+                                        </div>
+                                    </AccordionTrigger>
+                                    <AccordionContent className="px-5 py-4 space-y-4">
+                                        <div className="flex items-start gap-2.5 p-3.5 bg-blue-50/70 border border-blue-200 rounded-md">
+                                            <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                                            <p className="text-[12px] text-blue-800 leading-relaxed">
+                                                These services do not require on-site travel, appointment time slots, or a mandatory vendor. For non-DIY services, an available vendor is selected automatically; if none is available, the service is booked for Company / Admin fulfillment. DIY flyer services remain agent self-service with no vendor linked.
+                                            </p>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                            {nonTravelServices.map((service: any, idx: number) => {
+                                                const serviceKey = service.uuid || `nontravel-${idx}`;
+                                                const isDiy = isDiyPrintService(service, servicesData);
+                                                const availableVendors = isDiy ? [] : getAvailableNonTravelVendors(service);
+                                                const currentVendorVal = isDiy
+                                                    ? 'none'
+                                                    : (selectedVendorMap[serviceKey] ?? (service.vendor_id || 'none'));
+                                                const effectiveVendorUuid =
+                                                    typeof currentVendorVal === 'string' &&
+                                                    currentVendorVal !== 'all' &&
+                                                    currentVendorVal !== 'none'
+                                                        ? currentVendorVal
+                                                        : '';
+                                                const assignedVendor = effectiveVendorUuid
+                                                    ? vendorsData.find((v) => v.uuid === effectiveVendorUuid)
+                                                    : undefined;
+
+                                                const handleNonTravelVendorChange = (value: string) => {
+                                                    setSelectedVendorMap((prev) => ({ ...prev, [serviceKey]: value }));
+                                                    setSelectedServices((prev: any[]) =>
+                                                        prev.map((s: any) => {
+                                                            const sKey = s.uuid || s.service_uuid || s.id;
+                                                            if (sKey === serviceKey || s.uuid === service.uuid) {
+                                                                return {
+                                                                    ...s,
+                                                                    vendor_id: value !== 'all' && value !== 'none' ? value : undefined,
+                                                                };
+                                                            }
+                                                            return s;
+                                                        })
+                                                    );
+                                                };
+
+                                                return (
+                                                    <div
+                                                        key={serviceKey}
+                                                        className="flex flex-col justify-between gap-3 p-4 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA]"
+                                                    >
+                                                        <div className="flex items-start justify-between gap-2">
+                                                            <div className="min-w-0">
+                                                                <p className="text-[14px] font-bold text-[#424242] truncate" title={service.title}>
+                                                                    {service.title}
+                                                                </p>
+                                                                <p className="text-[11px] text-[#7D7D7D] mt-0.5">
+                                                                    {service.optionName ? `${service.optionName} • ` : ''}
+                                                                    Direct Service (No travel required)
+                                                                </p>
+                                                            </div>
+                                                            <span
+                                                                className={cn(
+                                                                    "shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 border",
+                                                                    isDiy || assignedVendor
+                                                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                                        : "bg-blue-50 text-blue-700 border-blue-200"
+                                                                )}
+                                                            >
+                                                                <span
+                                                                    className={cn(
+                                                                        "w-1.5 h-1.5 rounded-full shrink-0",
+                                                                        isDiy || assignedVendor ? "bg-emerald-500" : "bg-blue-500"
+                                                                    )}
+                                                                />
+                                                                {isDiy
+                                                                    ? "Self-Service (DIY)"
+                                                                    : assignedVendor
+                                                                        ? "Vendor Assigned"
+                                                                        : "Admin Fulfilled"}
+                                                            </span>
+                                                        </div>
+
+                                                        {isDiy ? (
+                                                            <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-3 py-2">
+                                                                Agent creates and manages this flyer directly in File Manager. No vendor is assigned.
+                                                            </p>
+                                                        ) : availableVendors.length > 0 ? (
+                                                            <div className="space-y-1.5">
+                                                                <label className="text-[11px] font-medium text-[#666666] block">
+                                                                    Assigned Vendor (Optional)
+                                                                </label>
+                                                                <Select
+                                                                    value={effectiveVendorUuid || 'none'}
+                                                                    onValueChange={handleNonTravelVendorChange}
+                                                                >
+                                                                    <SelectTrigger className="w-full h-[38px] bg-white border border-[#CCCCCC] text-[12px]">
+                                                                        <SelectValue placeholder="Select Vendor (Optional)" />
+                                                                    </SelectTrigger>
+                                                                    <SelectContent>
+                                                                        <SelectItem value="none">
+                                                                            Company / Admin (No Vendor)
+                                                                        </SelectItem>
+                                                                        {availableVendors.map((vendor) => (
+                                                                            <SelectItem key={vendor.uuid} value={vendor.uuid ?? ''}>
+                                                                                {vendor.first_name} {vendor.last_name}
+                                                                            </SelectItem>
+                                                                        ))}
+                                                                    </SelectContent>
+                                                                </Select>
+                                                            </div>
+                                                        ) : (
+                                                            <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-3 py-2">
+                                                                No vendor assigned — this service will be booked for Company / Admin fulfillment.
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </AccordionContent>
+                                </AccordionItem>
+                            </Accordion>
+                        </div>
+                    )}
+                </>
             )}
             <FloorplanAreasModal
                 open={isFloorplanModalOpen}

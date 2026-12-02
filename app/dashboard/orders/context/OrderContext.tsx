@@ -10,7 +10,8 @@ import { Listings } from '@/lib/types';
 import { Agent } from '@/lib/types';
 import { Services, Packages } from '../../services/page';
 import { VendorData } from '../[id]/page';
-import { PortalSettingsPayload } from '../../global-settings/global-settings';
+import { GetDiscount, PortalSettingsPayload } from '../../global-settings/global-settings';
+import { computeValidQuantityDiscounts } from '../utils/discountUtils';
 export type CoAgent = {
     agent_id?: number | string;
     agent_uuid?: string;
@@ -135,6 +136,7 @@ type OrderContextType = {
 
     appliedQuantityDiscounts: Discount[];
     setAppliedQuantityDiscounts: (d: Discount[]) => void;
+    discounts: Discount[];
 
     agentDiscount: any | null;
     setAgentDiscount: Dispatch<SetStateAction<any | null>>;
@@ -234,6 +236,7 @@ export const OrderProvider = ({ children }: { children: ReactNode }) => {
     const [discountCode, setDiscountCode] = useState('');
     const [appliedCodeDiscount, setAppliedCodeDiscount] = useState<Discount | null>(null);
     const [appliedQuantityDiscounts, setAppliedQuantityDiscounts] = useState<Discount[]>([]);
+    const [discounts, setDiscounts] = useState<Discount[]>([]);
     const [agentDiscount, setAgentDiscount] = useState<any | null>(null);
     const [OrderServices, setOrderServices] = useState<OrderService[]>([]);
     const [selectedCurrentListing, setSelectedCurrentListing] = useState<Listings | null>(null);
@@ -262,6 +265,20 @@ export const OrderProvider = ({ children }: { children: ReactNode }) => {
 
     const [isBookNowMode, setIsBookNowMode] = useState(false);
     const [portalSettings, setPortalSettings] = useState<PortalSettingsPayload | null>(null);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const token = localStorage.getItem('token');
+        if (!token) return;
+
+        GetDiscount()
+            .then((data) => setDiscounts(Array.isArray(data.data) ? data.data : []))
+            .catch((err) => console.log(err.message));
+    }, []);
+
+    useEffect(() => {
+        setAppliedQuantityDiscounts(computeValidQuantityDiscounts(discounts, selectedServices));
+    }, [selectedServices, discounts]);
 
     // Auto-detect and sync agent discount when selected agent, agentsData, or selectedCurrentListing changes
     useEffect(() => {
@@ -440,6 +457,7 @@ export const OrderProvider = ({ children }: { children: ReactNode }) => {
                 setAppliedCodeDiscount,
                 appliedQuantityDiscounts,
                 setAppliedQuantityDiscounts,
+                discounts,
                 agentDiscount,
                 setAgentDiscount,
                 total,

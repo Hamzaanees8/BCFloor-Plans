@@ -1075,6 +1075,7 @@ export function convertVendorWorkHoursToPropertyTimezone(
     end_time?: string;
     break_start?: string;
     break_end?: string;
+    timezone?: string;
     work_days?: {
       day: string;
       start_time: string;
@@ -1090,6 +1091,7 @@ export function convertVendorWorkHoursToPropertyTimezone(
   end_time?: string;
   break_start?: string;
   break_end?: string;
+  timezone?: string;
   work_days?: {
     day: string;
     start_time: string;
@@ -1103,7 +1105,7 @@ export function convertVendorWorkHoursToPropertyTimezone(
     return workHours;
   }
 
-  const converted = { ...workHours };
+  const converted = { ...workHours, timezone: propertyTimezone };
 
   if (workHours.start_time) {
     converted.start_time = convertTimeToTimezone(date, workHours.start_time, vendorTimezone, propertyTimezone);

@@ -81,6 +81,9 @@ import { usePermissions } from "@/app/hooks/usePermissions";
 import AgentDiscount from "@/components/AgentDiscount";
 import SubAccountsTable from "../components/SubAccountsTable";
 import CoAgentsTab from "../components/CoAgentsTab";
+import TourAppearanceTab, {
+  TourAppearanceTabHandle,
+} from "../components/TourAppearanceTab";
 import { AudioLibrary } from "../components/AudioLibrary";
 import { Listings } from "@/lib/types";
 import Link from "next/link";
@@ -882,6 +885,8 @@ const AgentForm = () => {
   //const [cards, setCards] = useState<PaymentCard[]>([]);
   const { isDirty, setIsDirty } = useUnsaved();
   const [activeTab, setActiveTab] = useState("details");
+  const tourAppearanceRef = useRef<TourAppearanceTabHandle | null>(null);
+  const [isSavingTourAppearance, setIsSavingTourAppearance] = useState(false);
 
   useUnsavedChangesWarning(isDirty);
   const isPopulatingData = useRef(true);
@@ -1929,12 +1934,17 @@ const AgentForm = () => {
         </p>
         <Button
           onClick={(e) => {
+            if (activeTab === "tour_settings") {
+              e.preventDefault();
+              tourAppearanceRef.current?.save();
+              return;
+            }
             handleSubmit(e);
           }}
-          disabled={isLoading}
+          disabled={activeTab === "tour_settings" ? isSavingTourAppearance : isLoading}
           className={`w-[110px] md:w-[143px] h-[35px] md:h-[44px] border-[1px] ${userType}-border ${userType}-bg text-[14px] md:text-[16px] font-[400] text-[#EEEEEE] flex gap-[5px] items-center hover:text-[#fff] hover-${userType}-bg hover:opacity-95`}
         >
-          {isLoading ? (
+          {(activeTab === "tour_settings" ? isSavingTourAppearance : isLoading) ? (
             <Loader2 className="animate-spin w-5 h-5" />
           ) : (
             "Save Changes"
@@ -2013,6 +2023,20 @@ const AgentForm = () => {
                 CO-AGENTS
               </button>
             </>
+          )}
+          {(userType === "agent" || Boolean(userId)) && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("tour_settings")}
+              className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[130px] md:w-[180px] h-[35px]
+                        ${
+                          activeTab === "tour_settings"
+                            ? `${userType}-bg text-white`
+                            : "bg-[#F2F2F2] text-[#666666]"
+                        }`}
+            >
+              TOUR SETTINGS
+            </button>
           )}
         </div>
       </div>
@@ -3721,6 +3745,16 @@ const AgentForm = () => {
           }
         />
       )}
+      {(userType === "agent" || Boolean(userId)) &&
+        activeTab === "tour_settings" && (
+          <TourAppearanceTab
+            ref={tourAppearanceRef}
+            agentUuid={userId || undefined}
+            agentName={`${firstName} ${lastName}`.trim() || undefined}
+            companyName={companyName || undefined}
+            onSavingChange={setIsSavingTourAppearance}
+          />
+        )}
     </div>
   );
 };

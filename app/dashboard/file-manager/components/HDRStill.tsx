@@ -54,6 +54,7 @@ import { S3UploadService } from "@/lib/upload/s3-service";
 import ManualPayment from "./ManualPayment";
 import { useAppContext } from "@/app/context/AppContext";
 import UpgradeServicePopup from "./UpgradeServicePopup";
+import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
 import PayInvoiceModal from "./PayInvoiceModal";
 import AgentNotificationModal from "./AgentNotificationModal";
 import PhotoPreviewModal from "./PhotoPreviewModal";
@@ -158,6 +159,8 @@ function FileTab1({
   const [isHiding, setIsHiding] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [openPaymentModal, setOpenPaymentModal] = useState(false);
+  const [showSelectMediaModal, setShowSelectMediaModal] = useState(false);
+  const galleryContainerRef = useRef<HTMLDivElement | null>(null);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [isOpeningInvoice, setIsOpeningInvoice] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
@@ -363,17 +366,16 @@ function FileTab1({
         }
       });
 
-    // If Agent, show only approved files for download + obey service quantity limit
+    // If Agent, show only admin-approved files once service is sent to client (is_completed)
     if (effectiveUserType === "agent") {
-      // Allow agents to see all visible files so they can select them.
-      files = files?.filter((file) => file.is_show !== false);
-
-      if (reviewFilesEnabled) {
-        files = files?.filter((file) => file.is_admin_approved === true);
+      if (!bookingToUse?.is_completed) {
+        return [];
       }
-
-      // Quantity limit and download permissions are enforced at the UI level
-      // (e.g. disabling download buttons) rather than hiding files from the selection gallery.
+      files = files?.filter(
+        (file) =>
+          file.is_show !== false &&
+          (file.is_admin_approved === true || file.is_complimentary === true),
+      );
     }
 
     return files || [];
@@ -381,7 +383,7 @@ function FileTab1({
     filesData?.files,
     currentService?.uuid,
     effectiveUserType,
-    reviewFilesEnabled,
+    bookingToUse?.is_completed,
     sortBy,
     mediaDateBoundary,
   ]);
@@ -2375,6 +2377,25 @@ function FileTab1({
                 </div>
                 <Button
                   onClick={async () => {
+                    const isUnpaid =
+                      bookingToUse?.payment_status !== "PAID" &&
+                      orderData?.payment_status !== "PAID" &&
+                      bookingToUse?.payment_status !== "REFUNDED" &&
+                      orderData?.payment_status !== "REFUNDED" &&
+                      !paymentSuccess;
+                    const hasSelectedMedia = currentServiceFiles.some((f) =>
+                      Boolean(f.is_agent_approved || f.is_complimentary),
+                    );
+                    if (
+                      effectiveUserType === "agent" &&
+                      isUnpaid &&
+                      bookingToUse?.is_completed &&
+                      currentServiceFiles.length > 0 &&
+                      !hasSelectedMedia
+                    ) {
+                      setShowSelectMediaModal(true);
+                      return;
+                    }
                     setIsOpeningInvoice(true);
                     try {
                       await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
@@ -2418,7 +2439,12 @@ function FileTab1({
                       ? "Paid"
                       : !bookingToUse?.is_completed
                         ? "In Progress"
-                        : "Pay to Download"}
+                        : currentServiceFiles.some(
+                              (f) =>
+                                Boolean(f.is_agent_approved || f.is_complimentary),
+                            )
+                          ? "Awaiting Payment"
+                          : "Pay to Download"}
                 </Button>
               </div>
             )}
@@ -2437,6 +2463,20 @@ function FileTab1({
               orderData={orderData}
               currentBookedService={currentBookedService}
               onSuccess={onRefreshAll}
+            />
+            <SelectMediaRequiredModal
+              open={showSelectMediaModal}
+              onOpenChange={setShowSelectMediaModal}
+              serviceName={currentService?.name}
+              onStartSelecting={() => {
+                if (fileManagerMode === "reorder") {
+                  setFileManagerMode("upload");
+                }
+                galleryContainerRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "start",
+                });
+              }}
             />
           </div>
         </div>

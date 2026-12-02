@@ -21,6 +21,7 @@ import DownloadTab from "./DownloadTab";
 import HiddenMediaModal from "./HiddenMediaModal";
 import PackageLimitWarningModal from "./PackageLimitWarningModal";
 import UpgradeServicePopup from "./UpgradeServicePopup";
+import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
 import BlockedMediaMessage from "./BlockedMediaMessage";
 import { useAppContext } from "@/app/context/AppContext";
 import { Button } from "@/components/ui/button";
@@ -417,6 +418,10 @@ const FileManager = () => {
     setWatermarkProcessing,
   } = useFileManagerContext();
   const [isHiddenMediaModalOpen, setIsHiddenMediaModalOpen] = useState(false);
+  const [selectMediaTarget, setSelectMediaTarget] = useState<{
+    serviceUuid?: string;
+    serviceName?: string;
+  } | null>(null);
   const [isHiddenMediaFetching, setIsHiddenMediaFetching] = useState(false);
   const [currentOrderStatus, setCurrentOrderStatus] = useState<string>(
     orderData?.order_status || "",
@@ -1391,10 +1396,34 @@ const FileManager = () => {
   useEffect(() => {
     if (serviceIdFromURL) {
       if (activeTab === "tour" || activeTab === "CreateFeatureSheet") return;
-      setActiveTab(serviceIdFromURL);
+      const matchedOrderService = orderData?.services?.find(
+        (os: any) =>
+          os.service?.uuid === serviceIdFromURL ||
+          os.uuid === serviceIdFromURL ||
+          String(os.service_id) === serviceIdFromURL ||
+          String(os.service?.id) === serviceIdFromURL,
+      );
+      const matchedService = servicesData?.find(
+        (s: any) =>
+          s.uuid === serviceIdFromURL || String(s.id) === serviceIdFromURL,
+      );
+      const resolvedTabUuid =
+        matchedOrderService?.service?.uuid || matchedService?.uuid;
+      if (resolvedTabUuid) {
+        setActiveTab(resolvedTabUuid);
+        if (matchedOrderService?.uuid) {
+          const group = groupedServices.get(resolvedTabUuid);
+          if (group && group.length > 1) {
+            const idx = group.findIndex(
+              (g: any) => g.uuid === matchedOrderService.uuid,
+            );
+            if (idx >= 0) setActiveServiceIndex(idx);
+          }
+        }
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serviceIdFromURL]);
+  }, [serviceIdFromURL, orderData?.services, servicesData]);
 
   useEffect(() => {
     setApprovalSelectedUuids(new Set());
@@ -2321,6 +2350,9 @@ const FileManager = () => {
       case "staging":
         return (
           <QuoteServiceTab
+            gstRate={gstRate}
+            reviewFilesEnabled={reviewFilesEnabled}
+            onSendToClient={() => handleOpenSendToClient(activeService)}
             orderData={orderData}
             currentService={activeService}
             currentBookedService={currentBookedService}
@@ -2332,6 +2364,8 @@ const FileManager = () => {
       case "print":
         return (
           <PrintServiceTab
+            reviewFilesEnabled={reviewFilesEnabled}
+            onSendToClient={() => handleOpenSendToClient(activeService)}
             orderData={orderData}
             currentService={activeService}
             currentBookedService={currentBookedService}
@@ -3187,6 +3221,10 @@ const FileManager = () => {
       >
         {/* Order Billing & Invoices Modal - Exact Billing Screen UI Layout */}
         <OrderBillingModal
+          onGoToService={(svcUuid) => {
+            setShowInvoicesModal(false);
+            handleTabChange(svcUuid);
+          }}
           open={showInvoicesModal}
           onOpenChange={(open) => {
             setShowInvoicesModal(open);
@@ -4238,11 +4276,42 @@ const FileManager = () => {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
+                                const serviceFiles = (filesData?.files || []).filter(
+                                  (f: any) =>
+                                    !f.is_hidden &&
+                                    (f.is_admin_approved === true || f.is_complimentary === true) &&
+                                    (f.service_id === booking.service_id ||
+                                      f.service?.id === booking.service_id ||
+                                      (booking.service?.uuid && f.service?.uuid === booking.service.uuid)),
+                                );
+                                const hasServiceFiles = serviceFiles.length > 0;
+                                const hasSelectedMedia = serviceFiles.some((f: any) =>
+                                  Boolean(f.is_agent_approved || f.is_complimentary),
+                                );
+                                if (userType === "agent" && hasServiceFiles && !hasSelectedMedia) {
+                                  setSelectMediaTarget({
+                                    serviceUuid: booking.service?.uuid,
+                                    serviceName: booking.service?.name,
+                                  });
+                                  return;
+                                }
                                 handleOpenInvoice(booking.service?.name, booking.uuid);
                               }}
                               className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#DC9600] text-white hover:bg-[#b87d00] transition-colors"
                             >
-                              {userType === "agent" ? "PAY TO DOWNLOAD" : "UNPAID"}
+                              {userType === "agent"
+                                ? (filesData?.files || []).some(
+                                    (f: any) =>
+                                      !f.is_hidden &&
+                                      (f.is_admin_approved === true || f.is_complimentary === true) &&
+                                      (f.service_id === booking.service_id ||
+                                        f.service?.id === booking.service_id ||
+                                        (booking.service?.uuid && f.service?.uuid === booking.service.uuid)) &&
+                                      Boolean(f.is_agent_approved || f.is_complimentary),
+                                  )
+                                  ? "AWAITING PAYMENT"
+                                  : "PAY TO DOWNLOAD"
+                                : "UNPAID"}
                             </button>
                           )
                         ) : null}
@@ -4478,7 +4547,25 @@ const FileManager = () => {
         }}
       />
 
+      <SelectMediaRequiredModal
+        open={Boolean(selectMediaTarget)}
+        onOpenChange={(open) => !open && setSelectMediaTarget(null)}
+        serviceName={selectMediaTarget?.serviceName}
+        actionLabel={
+          selectMediaTarget?.serviceName
+            ? `Go to ${selectMediaTarget.serviceName}`
+            : "Start Selecting"
+        }
+        onStartSelecting={() => {
+          if (selectMediaTarget?.serviceUuid) {
+            handleTabChange(selectMediaTarget.serviceUuid);
+          }
+          setSelectMediaTarget(null);
+        }}
+      />
+
       {pkgWarningConfig.currentService && (
+
         <UpgradeServicePopup
           open={openUpgradeFromWarning}
           setOpen={setOpenUpgradeFromWarning}

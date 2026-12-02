@@ -13,6 +13,7 @@ import { useWhiteLabel } from '@/app/context/Whitelabel'
 import { Listings } from '@/lib/types'
 import { useSearchParams, useParams } from 'next/navigation'
 import { isSqFtInRange } from '@/lib/pricingUtils'
+import { resolveServiceDiscountForItem, ResolvedServiceDiscount } from '../utils/discountUtils'
 
 
 
@@ -88,6 +89,8 @@ const Services = ({ showAll }: { showAll: boolean }) => {
         setTempPropertyData,
         isBookNowMode,
         agentDiscount,
+        appliedCodeDiscount,
+        appliedQuantityDiscounts,
         selectedAgentId,
         agentsData
     } = useOrderContext();
@@ -435,9 +438,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
         }
     }
 
-    // Per-Service Best Discount Engine:
-    // Package items evaluate Package Discount vs Agent Discount (winner applied).
-    // Additional non-package items get Agent Discount.
+    // Per-Service Best Discount Engine (Package vs Agent vs Quantity/Code):
     const isAgentEligible = agentDiscount ? (() => {
         const minSpend = Number(agentDiscount.minimum_spend || 0);
         if (minSpend > 0 && (rawTotalPrice || 0) < minSpend) return false;
@@ -447,41 +448,74 @@ const Services = ({ showAll }: { showAll: boolean }) => {
     const agentPct = (isAgentEligible && Boolean(agentDiscount?.is_percentage ?? true)) ? Number(agentDiscount.amount) : 0;
     const pkgPct = (activePackage && activePackage.discount_type !== 'dollar') ? Number(activePackage.discount || 0) : 0;
 
+    const serviceDiscountResults = useMemo(() => {
+        return displayedServices.map((service) => {
+            const origPrice = service.payment_status?.toUpperCase() === 'PAID' ? 0 : (Number(service.price) || 0);
+            const sUuid = service.uuid || service.service_uuid;
+            const sId = service.id;
+            const inPkg = Boolean(
+                (sUuid && packageServiceUuids.has(String(sUuid))) ||
+                (sId && packageServiceUuids.has(String(sId)))
+            );
+            return resolveServiceDiscountForItem({
+                service,
+                originalPrice: origPrice,
+                totalOriginalPrice: rawTotalPrice || 0,
+                activePackage,
+                eligiblePackageTotal: eligiblePackagePrice,
+                isServiceInPackage: inPkg,
+                agentDiscount,
+                appliedCodeDiscount,
+                appliedQuantityDiscounts,
+            });
+        });
+    }, [
+        displayedServices,
+        packageServiceUuids,
+        rawTotalPrice,
+        activePackage,
+        eligiblePackagePrice,
+        agentDiscount,
+        appliedCodeDiscount,
+        appliedQuantityDiscounts,
+    ]);
+
     let appliedPackageDiscount = 0;
     let appliedAgentDiscount = 0;
+    let appliedCodeOrQtyDiscount = 0;
+    const codeOrQtyBreakdownMap = new Map<string, { name: string; rateText: string; discountType?: 'code' | 'quantity'; amount: number }>();
 
-    if (activePackage && (Number(activePackage.discount) || 0) > 0 && eligiblePackagePrice > 0) {
-        if (activePackage.discount_type === 'dollar') {
-            const flatDollar = Math.min(eligiblePackagePrice, Number(activePackage.discount) || 0);
-            const agentOnPackage = isAgentEligible ? (eligiblePackagePrice * agentPct) / 100 : 0;
-            if (flatDollar >= agentOnPackage) {
-                appliedPackageDiscount = flatDollar;
+    serviceDiscountResults.forEach((res) => {
+        if (res.type === 'package') {
+            appliedPackageDiscount += res.savings;
+        } else if (res.type === 'agent') {
+            appliedAgentDiscount += res.savings;
+        } else if (res.type === 'code' && res.savings > 0) {
+            appliedCodeOrQtyDiscount += res.savings;
+            const key = res.discountUuid || res.name;
+            const existing = codeOrQtyBreakdownMap.get(key);
+            if (existing) {
+                existing.amount += res.savings;
             } else {
-                appliedAgentDiscount += agentOnPackage;
-            }
-        } else {
-            if (pkgPct >= agentPct) {
-                appliedPackageDiscount = (eligiblePackagePrice * pkgPct) / 100;
-            } else {
-                appliedAgentDiscount += (eligiblePackagePrice * agentPct) / 100;
+                codeOrQtyBreakdownMap.set(key, {
+                    name: res.name,
+                    rateText: res.rateText,
+                    discountType: res.discountType,
+                    amount: res.savings,
+                });
             }
         }
-    } else if (isAgentEligible) {
-        appliedAgentDiscount += (eligiblePackagePrice * agentPct) / 100;
-    }
-
-    // Additional non-package services get agent discount
-    if (isAgentEligible) {
-        const nonPackagePrice = Math.max(0, (rawTotalPrice || 0) - eligiblePackagePrice);
-        appliedAgentDiscount += (nonPackagePrice * agentPct) / 100;
-    }
+    });
 
     appliedPackageDiscount = Math.round(appliedPackageDiscount * 100) / 100;
     appliedAgentDiscount = Math.round(appliedAgentDiscount * 100) / 100;
+    appliedCodeOrQtyDiscount = Math.round(appliedCodeOrQtyDiscount * 100) / 100;
+    const codeOrQtyBreakdown = Array.from(codeOrQtyBreakdownMap.values()).map((item) => ({
+        ...item,
+        amount: Math.round(item.amount * 100) / 100,
+    }));
 
-    const discount = appliedPackageDiscount;
-    const agentDiscountAmount = appliedAgentDiscount;
-    const totalPrice = Math.max(0, (rawTotalPrice || 0) - discount - agentDiscountAmount);
+    const totalPrice = Math.max(0, (rawTotalPrice || 0) - appliedPackageDiscount - appliedAgentDiscount - appliedCodeOrQtyDiscount);
 
     return (
         <div className='px-[10px] flex flex-col gap-[15px] font-alexandria mt-[20px]'>
@@ -562,8 +596,8 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                 </div>
             )}
 
-            {/* Agent Discount & Package Notification Banner */}
-            {agentDiscount && (
+            {/* Discount & Package Notification Banner */}
+            {(agentDiscount || appliedPackageDiscount > 0 || appliedCodeOrQtyDiscount > 0) && (
                 <div
                     className="px-3.5 py-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm transition-all shadow-xs bg-emerald-50/70 border-emerald-200"
                 >
@@ -571,24 +605,25 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                         <div className="p-1.5 rounded-md bg-emerald-100 text-emerald-700 shrink-0">
                             <Tag className="w-4 h-4" />
                         </div>
-                        {appliedPackageDiscount > 0 && appliedAgentDiscount > 0 ? (
-                            <div className="flex flex-col items-start gap-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-blue-800 font-semibold text-xs bg-blue-100 border border-blue-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
-                                        ✓ Package: {activePackage?.name} ({pkgPct}% OFF on package items)
-                                    </span>
-                                    <span className="text-emerald-800 font-semibold text-xs bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
-                                        ✓ Agent Discount ({agentPct}% OFF on additional items)
-                                    </span>
-                                </div>
-                            </div>
-                        ) : appliedPackageDiscount > 0 && appliedAgentDiscount === 0 ? (
+                        {(appliedPackageDiscount > 0 || appliedCodeOrQtyDiscount > 0 || appliedAgentDiscount > 0) ? (
                             <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-blue-800 font-semibold text-xs bg-blue-100 border border-blue-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
-                                    ✓ Package Applied: {activePackage?.name} ({pkgPct}% OFF)
-                                </span>
+                                {appliedPackageDiscount > 0 && activePackage && (
+                                    <span className="text-blue-800 font-semibold text-xs bg-blue-100 border border-blue-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
+                                        ✓ Package: {activePackage.name} ({activePackage.discount_type === 'dollar' ? `$${activePackage.discount}` : `${pkgPct}%`} OFF)
+                                    </span>
+                                )}
+                                {appliedAgentDiscount > 0 && agentDiscount && (
+                                    <span className="text-emerald-800 font-semibold text-xs bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
+                                        ✓ Agent Discount ({agentDiscount.is_percentage ? `${agentPct}%` : `$${agentDiscount.amount}`} OFF)
+                                    </span>
+                                )}
+                                {codeOrQtyBreakdown.map((item, idx) => (
+                                    <span key={idx} className="text-purple-800 font-semibold text-xs bg-purple-100 border border-purple-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
+                                        ✓ {item.discountType === 'quantity' ? 'Quantity Discount' : 'Coupon'}: {item.name} ({item.rateText})
+                                    </span>
+                                ))}
                             </div>
-                        ) : (
+                        ) : agentDiscount ? (
                             <div className="flex items-center gap-2 flex-wrap text-xs text-gray-800 font-medium">
                                 <span>
                                     {agentName ? `${agentName}: ` : ''}Agent Discount:
@@ -602,14 +637,12 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                     </span>
                                 )}
                             </div>
-                        )}
+                        ) : null}
                     </div>
                     <span className="shrink-0 text-xs font-bold px-3 py-1 rounded-full text-white shadow-xs bg-emerald-600">
-                        {appliedPackageDiscount > 0 && appliedAgentDiscount > 0
-                            ? `Package & Agent Applied`
-                            : appliedPackageDiscount > 0
-                                ? `Package Applied (${pkgPct}% OFF)`
-                                : `${agentDiscount.is_percentage ? `${agentDiscount.amount}% OFF` : `$${agentDiscount.amount} OFF`}`
+                        {(appliedPackageDiscount + appliedAgentDiscount + appliedCodeOrQtyDiscount) > 0
+                            ? `Saved $${(appliedPackageDiscount + appliedAgentDiscount + appliedCodeOrQtyDiscount).toFixed(2)}`
+                            : `${agentDiscount?.is_percentage ? `${agentDiscount.amount}% OFF` : `$${agentDiscount?.amount} OFF`}`
                         }
                     </span>
                 </div>
@@ -862,17 +895,37 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                             <div className="flex justify-between pb-1">
                                 <span className="text-[#888] text-[11px] font-[700] uppercase tracking-wider">Services</span>
                             </div>
-                            {displayedServices.map((service, idx) => (
+                            {displayedServices.map((service, idx) => {
+                                const discInfo: ResolvedServiceDiscount | undefined = serviceDiscountResults[idx];
+                                const hasDiscount = discInfo && discInfo.savings > 0;
+                                return (
                                 <div key={idx} className="flex flex-col gap-y-1">
                                     <div className="flex justify-between items-start gap-2">
-                                        <div className="flex items-center gap-x-2">
+                                        <div className="flex items-center gap-x-2 flex-wrap">
                                             <div className="flex flex-col">
                                                 <span title={service.title + ' - ' + service.optionName} className='max-w-[190px] truncate cursor-pointer font-medium text-gray-800'>
                                                     {service.title} - <span className='text-xs text-gray-600'>{service.optionName}</span>
                                                 </span>
-                                                {service.quantity && service.quantity > 0 && (
-                                                    <span className='text-[10px] text-[#888] font-[500]'>Qty: {service.quantity}</span>
-                                                )}
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    {service.quantity && service.quantity > 0 && (
+                                                        <span className='text-[10px] text-[#888] font-[500]'>Qty: {service.quantity}</span>
+                                                    )}
+                                                    {hasDiscount && (
+                                                        <span className={`text-[10px] font-semibold px-1.5 py-0.2 rounded-full border ${
+                                                            discInfo.type === 'package'
+                                                                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                                                : discInfo.type === 'agent'
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                    : 'bg-purple-50 text-purple-700 border-purple-200'
+                                                        }`}>
+                                                            {discInfo.type === 'package'
+                                                                ? `Package (${discInfo.rateText})`
+                                                                : discInfo.type === 'agent'
+                                                                    ? `Agent (${discInfo.rateText})`
+                                                                    : `${discInfo.discountType === 'quantity' ? 'Qty' : 'Coupon'} (${discInfo.rateText})`}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
                                             {(isEdit || isAddFlow) && service.payment_status && service.service_uuid && (
                                                 <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-sm shrink-0 ${service.payment_status.toUpperCase() === 'PAID' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
@@ -880,7 +933,14 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                                 </span>
                                             )}
                                         </div>
-                                        <span className="whitespace-nowrap shrink-0 font-medium">$ {Number(service.price).toFixed(2)}</span>
+                                        {hasDiscount ? (
+                                            <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                                                <span className="text-[11px] text-gray-400 line-through">${Number(service.price).toFixed(2)}</span>
+                                                <span className="font-semibold text-emerald-600">${discInfo.netPrice.toFixed(2)}</span>
+                                            </div>
+                                        ) : (
+                                            <span className="whitespace-nowrap shrink-0 font-medium">$ {Number(service.price).toFixed(2)}</span>
+                                        )}
                                     </div>
                                     {service.addOns && service.addOns.length > 0 && (
                                         <div className="flex flex-col gap-y-0.5 pl-3 border-l border-gray-200 ml-1 mt-0.5">
@@ -893,7 +953,8 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                         </div>
                                     )}
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
 
                         <div className='w-full mt-3 pt-2 border-t border-gray-200'>
@@ -928,6 +989,23 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                         </span>
                                         <span className="whitespace-nowrap shrink-0 font-bold">- ${appliedAgentDiscount.toFixed(2)}</span>
                                     </div>
+                                </div>
+                            )}
+
+                            {/* Quantity / Coupon Discount Breakdown */}
+                            {codeOrQtyBreakdown.length > 0 && (
+                                <div className="space-y-1 my-1">
+                                    {codeOrQtyBreakdown.map((item, idx) => (
+                                        <div key={idx} className="flex justify-between items-start text-[13px] md:text-[14px] text-emerald-600 font-[500] py-0.5 gap-2">
+                                            <span className="flex items-center gap-1.5 flex-wrap">
+                                                <Tag className="w-3.5 h-3.5 shrink-0" />
+                                                <span>
+                                                    {item.discountType === 'quantity' ? 'Quantity Discount' : 'Coupon Discount'} ({item.name} &mdash; {item.rateText})
+                                                </span>
+                                            </span>
+                                            <span className="whitespace-nowrap shrink-0 font-bold">- ${item.amount.toFixed(2)}</span>
+                                        </div>
+                                    ))}
                                 </div>
                             )}
 
