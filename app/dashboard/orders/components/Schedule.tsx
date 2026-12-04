@@ -843,7 +843,7 @@ const Schedule = ({ invalidServices = [], bookedServiceDurations = {} }: Schedul
                                 <div className={cn(
                                     "flex flex-col gap-4 p-4 rounded-lg border transition-all",
                                     isInvalid ? "border-red-500 bg-red-50/30" : "border-transparent",
-                                    isPastDate ? "pointer-events-none opacity-60 bg-gray-50 bg-opacity-50" : ""
+                                    isPastDate && !isAdmin ? "pointer-events-none opacity-60 bg-gray-50 bg-opacity-50" : ""
                                 )}>
                                     <div className="flex justify-between items-start gap-2">
                                         <div className="min-w-0 flex-1">

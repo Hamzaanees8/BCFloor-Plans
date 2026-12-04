@@ -1,4 +1,9 @@
 import type { Page, APIRequestContext, TestInfo } from '@playwright/test';
+import {
+  attachApiRateLimitGuard,
+  fetchWithRateLimitGuard,
+  waitForApiBudget,
+} from './apiRateLimiter';
 
 /**
  * Adds plain-English business metadata for the Executive/Client HTML report.
@@ -73,6 +78,7 @@ export async function loginAs(
     let res;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        await waitForApiBudget(`${E2E_CONFIG.apiUrl}/api/login`);
         res = await request.post(`${E2E_CONFIG.apiUrl}/api/login`, { data: loginPayload });
         break;
       } catch (err) {
@@ -121,6 +127,8 @@ export async function loginAs(
 
   const { token, user } = cached;
 
+  await attachApiRateLimitGuard(page);
+
   // Hit a lightweight static asset on the origin to unlock localStorage immediately without a blank Next.js SSR compile
   await page.goto(`${E2E_CONFIG.baseUrl}/default-favicon.png`, { waitUntil: 'domcontentloaded' });
 
@@ -157,7 +165,7 @@ export async function mockVendorGoogleEvents(
   ]
 ): Promise<void> {
   await page.route('**/api/vendors*', async (route) => {
-    const response = await route.fetch();
+    const response = await fetchWithRateLimitGuard(route);
     const contentType = response.headers()['content-type'] || '';
     if (!contentType.includes('application/json')) {
       return route.fulfill({ response });

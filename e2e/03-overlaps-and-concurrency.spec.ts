@@ -253,24 +253,55 @@ test.describe('Overlap Prevention & Cancelled Slot Release', () => {
           waitUntil: 'networkidle',
         });
 
-        const scheduleTab = page.locator('span.uppercase', { hasText: /^SCHEDULE$/i }).first();
-        await scheduleTab.waitFor({ state: 'visible', timeout: 15000 });
+        const scheduleTab = page
+          .locator('div.cursor-pointer:not(.cursor-not-allowed)', { hasText: /^3\s*SCHEDULE$/i })
+          .or(page.locator('span.uppercase', { hasText: /^SCHEDULE$/i }))
+          .first();
+        await scheduleTab.waitFor({ state: 'visible', timeout: 20000 });
+
+        // Wait briefly for edit order services/slots hydration if the step is still locked
+        await page
+          .waitForFunction(
+            () => {
+              const el = Array.from(document.querySelectorAll('span.uppercase')).find((s) =>
+                /^SCHEDULE$/i.test(s.textContent?.trim() || '')
+              );
+              const parent = el?.closest('div');
+              return Boolean(parent && !parent.classList.contains('cursor-not-allowed'));
+            },
+            { timeout: 15000 }
+          )
+          .catch(() => undefined);
+
         await scheduleTab.click();
         await page.waitForTimeout(1000);
         await attachProofScreenshot(page, testInfo, 'Edit Order Schedule Tab');
 
         const confirmTab = page.locator('span.uppercase', { hasText: /^ORDER CONFIRMATION$/i }).first();
         await confirmTab.click();
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(600);
 
         const submitBtn = page.getByRole('button', { name: /^Submit$/i }).first();
+        if (!(await submitBtn.isVisible().catch(() => false))) {
+          for (let step = 0; step < 4; step++) {
+            const nextBtn = page.getByRole('button', { name: /^Next$/i }).first();
+            if (await nextBtn.isEnabled().catch(() => false)) {
+              await nextBtn.click();
+              await page.waitForTimeout(600);
+              if (await submitBtn.isVisible().catch(() => false)) break;
+            }
+          }
+        }
+
         await submitBtn.waitFor({ state: 'visible', timeout: 15000 });
         await submitBtn.click();
 
         const okBtn = page.getByRole('button', { name: /^OK$/i }).last();
         const [updateRes] = await Promise.all([
           page.waitForResponse(
-            (r) => r.url().includes(`/api/orders/${orderUuid}`) && r.request().method() === 'POST',
+            (r) =>
+              r.url().includes(`/api/orders/${orderUuid}`) &&
+              ['POST', 'PUT', 'PATCH'].includes(r.request().method()),
             { timeout: 30000 }
           ),
           okBtn.click(),

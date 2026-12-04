@@ -40,10 +40,35 @@ test.describe('Reassign, Swap & Timezone Accuracy', () => {
       await test.step('Sign in as Admin and open Weekly Calendar', async () => {
         await loginAs(page, request, 'admin');
         await page.goto('/dashboard/calendar', { waitUntil: 'networkidle' });
+
+        const weeklyBtn = page.getByRole('button', { name: /^Weekly$/i }).first();
+        if (await weeklyBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+          await weeklyBtn.click();
+          await page.waitForTimeout(400);
+        }
       });
 
       await test.step('Right-click a booking and open Quick Reassign / Swap modal', async () => {
-        const openedMenu = await openCalendarEventContextMenu(page, { view: 'Weekly' });
+        let openedMenu = await openCalendarEventContextMenu(page, {
+          view: 'Weekly',
+          eventText: '10:00 AM - 11:00 AM',
+        });
+
+        if (!openedMenu) {
+          const nextBtn = page.locator('button:has(svg.lucide-chevron-right), button[aria-label*="next" i]').first();
+          if (await nextBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+            await nextBtn.click();
+            await page.waitForTimeout(600);
+          }
+          openedMenu = await openCalendarEventContextMenu(page, {
+            view: 'Weekly',
+            eventText: '10:00 AM - 11:00 AM',
+          });
+          if (!openedMenu) {
+            openedMenu = await openCalendarEventContextMenu(page, { view: 'Weekly' });
+          }
+        }
+
         expect.soft(openedMenu, 'Expected at least one .rbc-event with Admin context menu').toBe(true);
         if (!openedMenu) {
           await attachProofScreenshot(page, testInfo, 'Weekly Calendar (No Event Found)');

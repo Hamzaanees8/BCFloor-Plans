@@ -1,4 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test';
+import { attachApiRateLimitGuard } from './apiRateLimiter';
 
 export interface ApiTransactionLog {
   method: string;
@@ -32,6 +33,8 @@ export function attachQaDiagnostics(page: Page): {
   data: QaDiagnostics;
   flush: (testInfo: TestInfo) => Promise<void>;
 } {
+  void attachApiRateLimitGuard(page);
+
   const data: QaDiagnostics = {
     consoleErrors: [],
     pageErrors: [],
