@@ -15,6 +15,13 @@ import { useOrderContext } from '../context/OrderContext';
 import { toast } from 'sonner';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -126,9 +133,13 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     // const headerBg = `color-mix(in srgb, ${roleSettings.pageBg} 90%, black)`;
     const fieldBg = `color-mix(in srgb, ${roleSettings.pageBg} 95%, black)`;
     
-    const { orgSlug: ctxOrgSlug } = useBookNowOrg();
-    const slugFromQuery = searchParams.get('slug');
-    const orgSlug = ctxOrgSlug || slugFromQuery || null;
+    const {
+        orgSlug,
+        setSelectedOrgSlug,
+        isOrgLocked,
+        organizations,
+        isLoadingOrgs,
+    } = useBookNowOrg();
     // Using context data directly where possible, but keeping local state for immediate UI responsiveness if needed 
     // or just synchronizing them. For now, let's keep local states and sync them to context.
     const [agentData, setAgentData] = useState<Agent[]>([]);
@@ -512,14 +523,14 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     useEffect(() => {
         const isValid = !!(
             address?.trim() &&
-            (selectedAgentId || effectiveAgentId || isBookNowMode) &&
+            (selectedAgentId || effectiveAgentId || (isBookNowMode && !!orgSlug)) &&
             (selectedListingId || Number(squareFootage) > 0) &&
             city?.trim() &&
             country &&
             postalCode?.trim()
         );
         setIsPropertyValid(isValid);
-    }, [address, squareFootage, selectedAgentId, effectiveAgentId, city, country, postalCode, setIsPropertyValid, selectedListingId, isBookNowMode]);
+    }, [address, squareFootage, selectedAgentId, effectiveAgentId, city, country, postalCode, setIsPropertyValid, selectedListingId, isBookNowMode, orgSlug]);
 
 
     //     useEffect(() => {
@@ -978,6 +989,34 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     return (
         <div className='pt-7 px-4 md:px-[200px] pb-[80px] font-alexandria'>
             <div className='py-[10px] pl-[10px] flex flex-col gap-[30px] w-full'>
+                {isBookNowMode && !isOrgLocked && (
+                    <div className='flex flex-col gap-[10px] w-full md:w-[432px]'>
+                        <p className='text-[14px] font-[400]' style={{ color: roleSettings.pageText }}>
+                            Organization <span className="text-red-500">*</span>
+                        </p>
+                        <Select
+                            value={orgSlug || ''}
+                            onValueChange={(val) => setSelectedOrgSlug(val)}
+                            disabled={isLoadingOrgs}
+                        >
+                            <SelectTrigger
+                                className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                style={{ backgroundColor: fieldBg, color: roleSettings.pageText }}
+                            >
+                                <SelectValue
+                                    placeholder={isLoadingOrgs ? 'Loading organizations...' : 'Select Organization'}
+                                />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {organizations.map((org) => (
+                                    <SelectItem key={org.id} value={org.slug}>
+                                        {org.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                )}
                 {!(isBookNowMode) && (
                     <div className='flex flex-col gap-[14px] w-full'>
                         <p className='text-[14px] font-[400]' style={{ color: roleSettings.pageText }}>Agent <span className="text-red-500">*</span></p>
@@ -1593,13 +1632,13 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                                     <TooltipTrigger asChild>
                                                                         <div className="w-full md:w-[176px]">
                                                                             <button
-                                                                                disabled={isLoading || !address?.trim() || (!selectedAgentId && !isBookNowMode) || (!selectedListingId && (!squareFootage || Number(squareFootage) <= 0)) || !city?.trim() || !country || !postalCode?.trim()}
+                                                                                disabled={isLoading || !address?.trim() || (!selectedAgentId && !isBookNowMode) || (isBookNowMode && !orgSlug) || (!selectedListingId && (!squareFootage || Number(squareFootage) <= 0)) || !city?.trim() || !country || !postalCode?.trim()}
                                                                                 onClick={(e) => { handleSubmit(e) }}
                                                                                 className={`w-full rounded-sm h-[40px] font-[400] text-[20px] flex items-center justify-center gap-2 text-white transition-all
-                                                                ${(isLoading || !address?.trim() || (!selectedAgentId && !isBookNowMode) || (!selectedListingId && (!squareFootage || Number(squareFootage) <= 0)) || !city?.trim() || !country || !postalCode?.trim())
+                                                                ${(isLoading || !address?.trim() || (!selectedAgentId && !isBookNowMode) || (isBookNowMode && !orgSlug) || (!selectedListingId && (!squareFootage || Number(squareFootage) <= 0)) || !city?.trim() || !country || !postalCode?.trim())
                                                                                         ? 'bg-gray-400 cursor-not-allowed'
                                                                                         : ''}`}
-                                                                                style={{ backgroundColor: (isLoading || !address?.trim() || (!selectedAgentId && !isBookNowMode) || (!selectedListingId && (!squareFootage || Number(squareFootage) <= 0)) || !city?.trim() || !country || !postalCode?.trim()) ? undefined : roleSettings.pageTabColor }}
+                                                                                style={{ backgroundColor: (isLoading || !address?.trim() || (!selectedAgentId && !isBookNowMode) || (isBookNowMode && !orgSlug) || (!selectedListingId && (!squareFootage || Number(squareFootage) <= 0)) || !city?.trim() || !country || !postalCode?.trim()) ? undefined : roleSettings.pageTabColor }}
                                                                             >
                                                                                 {isLoading ? <Loader2 className='w-4 h-4 animate-spin' /> : "Next"}
                                                                             </button>

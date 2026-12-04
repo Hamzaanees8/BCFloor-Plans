@@ -127,7 +127,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
 
   const handleDone = () => {
     if (isBookNowMode) {
-      router.push("/agent/tours");
+      router.push("/dashboard/calendar");
       return;
     }
     router.push("/dashboard/calendar");
@@ -803,6 +803,15 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
 
       setCreatedOrderUuid(response.data.uuid);
       setIsSubmitted(true);
+      if (isBookNowMode) {
+        const authToken = localStorage.getItem("token") || localStorage.getItem("agentToken");
+        if (authToken) {
+          toast.success("Order created successfully! Redirecting to dashboard...");
+          setTimeout(() => {
+            router.push("/dashboard/calendar");
+          }, 1500);
+        }
+      }
       return true;
     } catch (err: any) {
       console.error("Failed to submit order", err);

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { useAppContext } from "@/app/context/AppContext";
 import { useOrganization } from "@/app/context/OrganizationContext";
+import { useBookNowOrg } from "../context/BookNowOrgContext";
 import { agentLogin, agentSignup, fetchOrganizationsForBookNow } from "../book-now";
 import { cleanDomain, isLocalhostDomain } from "@/lib/config/domains";
 import { getAppHostname } from "@/lib/utils";
@@ -56,6 +57,7 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
     const [isLoading, setIsLoading] = React.useState(false);
     const { setUserType } = useAppContext();
     const { organization } = useOrganization();
+    const { orgSlug, selectedOrg, isOrgLocked, organizations: bookNowOrgs } = useBookNowOrg();
 
     // Login/Signup States
     const [email, setEmail] = React.useState("");
@@ -65,15 +67,25 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
     const [lastName, setLastName] = React.useState("");
     const [organizations, setOrganizations] = React.useState<any[]>([]);
     const [selectedOrgId, setSelectedOrgId] = React.useState<string>("");
-    const hasResolvedOrganization = !!organization;
+    const hasResolvedOrganization = !!organization || isOrgLocked;
 
     React.useEffect(() => {
-        if (mode === "signup") {
-            fetchOrganizationsForBookNow().then((data) => {
-                setOrganizations(Array.isArray(data) ? data : []);
-            });
+        if (selectedOrg?.id && !selectedOrgId) {
+            setSelectedOrgId(selectedOrg.id.toString());
         }
-    }, [mode]);
+    }, [selectedOrg, selectedOrgId]);
+
+    React.useEffect(() => {
+        if (mode === "signup" && !hasResolvedOrganization) {
+            if (bookNowOrgs.length > 0) {
+                setOrganizations(bookNowOrgs);
+            } else {
+                fetchOrganizationsForBookNow().then((data) => {
+                    setOrganizations(Array.isArray(data) ? data : []);
+                });
+            }
+        }
+    }, [mode, hasResolvedOrganization, bookNowOrgs]);
 
     const validateEmail = (email: string) => {
         return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -100,8 +112,9 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
             const response = await agentLogin(
                 email,
                 password,
-                organization?.org_id,
-                !isLocalhostDomain(cleanHost) ? cleanHost : undefined
+                organization?.org_id || selectedOrg?.id,
+                !isLocalhostDomain(cleanHost) ? cleanHost : undefined,
+                orgSlug
             );
             const token = response?.data?.token || response?.token;
             let user = response?.data?.user || response?.user;
@@ -182,64 +195,29 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
 
         setIsLoading(true);
         try {
-            const response = await agentSignup({
+            const chosenOrg = organizations.find((o) => o.id.toString() === selectedOrgId);
+            const resolvedOrgId = organization?.org_id
+                ? Number(organization.org_id)
+                : (isOrgLocked && selectedOrg?.id)
+                    ? Number(selectedOrg.id)
+                    : (selectedOrgId ? Number(selectedOrgId) : undefined);
+
+            await agentSignup({
                 first_name: firstName,
                 last_name: lastName,
                 email,
                 password,
                 password_confirmation: confirmPassword,
-                organization_id: hasResolvedOrganization && organization?.org_id
-                    ? Number(organization.org_id)
-                    : (selectedOrgId ? Number(selectedOrgId) : undefined),
+                organization_id: resolvedOrgId,
+                organization_slug: organization?.slug || (isOrgLocked ? orgSlug || undefined : chosenOrg?.slug || orgSlug || undefined),
             });
 
-            const token = response?.data?.token || response?.token;
-            let user = response?.data?.user || response?.user;
-
-            // Try additional paths for user data
-            if (!user && response?.data?.agent) {
-                user = response.data.agent;
-            }
-            if (!user && response?.agent) {
-                user = response.agent;
-            }
-            if (!user && response?.data) {
-                // Check if response.data itself is the user object
-                if (response.data.uuid || response.data.email) {
-                    user = response.data;
-                }
-            }
-            if (!user && token) {
-                const decodedToken = decodeJWT(token);
-                if (decodedToken) {
-                    user = decodedToken;
-                }
-            }
-
-            if (token) {
-                localStorage.setItem("token", token);
-                if (user) {
-                    localStorage.setItem("userInfo", JSON.stringify(user));
-                } else {
-                    console.warn("No user object found in response or JWT");
-                }
-                toast.success("Signup successful!");
-                setUserType("agent");
-                localStorage.setItem("userType", "agent");
-
-                // Dispatch custom event to notify other components
-                window.dispatchEvent(new Event('agentLogin'));
-
-                setOpen(false);
-                // Reset form
-                setEmail("");
-                setPassword("");
-                setConfirmPassword("");
-                setFirstName("");
-                setLastName("");
-            } else {
-                toast.error("Signup failed. Please try again.");
-            }
+            toast.success("Account created successfully! Please log in to continue.");
+            setPassword("");
+            setConfirmPassword("");
+            setFirstName("");
+            setLastName("");
+            setMode("login");
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : "Signup failed";
             console.error("Signup error:", error);
@@ -405,7 +383,7 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
                                 </div>
                             </div>
 
-                            {!hasResolvedOrganization ? (
+                            {!hasResolvedOrganization && (
                                 <div className="flex flex-col gap-2">
                                     <label className="text-sm font-normal text-[#666666]">
                                         Organization
@@ -422,17 +400,6 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
                                             ))}
                                         </SelectContent>
                                     </Select>
-                                </div>
-                            ) : (
-                                <div className="flex flex-col gap-2">
-                                    <label className="text-sm font-normal text-[#666666]">
-                                        Organization
-                                    </label>
-                                    <Input
-                                        value={organization?.name || ""}
-                                        disabled
-                                        className="h-[42px] bg-[#EEEEEE] border-[1px] border-[#BBBBBB] text-[#666666] cursor-not-allowed"
-                                    />
                                 </div>
                             )}
 

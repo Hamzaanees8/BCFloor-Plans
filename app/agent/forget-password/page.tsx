@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { AgentLoginIcon } from '@/components/Icons'
 import WhitelabelLogo from '@/components/WhitelabelLogo'
 import { useOrganization } from '@/app/context/OrganizationContext'
+import { useParams } from 'next/navigation'
 
 function ForgotPassword() {
     const [email, setEmail] = React.useState('')
@@ -16,6 +17,9 @@ function ForgotPassword() {
     })
     const [isLoading, setIsLoading] = useState(false);
     const { organization } = useOrganization();
+    const params = useParams();
+    const orgSlug = (params?.org_slug as string) || organization?.slug;
+    const signupHref = orgSlug ? `/${orgSlug}/signup` : '/agent/signup';
     
     const hasCustomLogo = !!organization?.branding?.logo;
 
@@ -109,6 +113,10 @@ function ForgotPassword() {
                 </form>
                 <div className='flex justify-center'>
                     <Link href="/agent/login-user" className='w-fit text-[var(--agent-bg-color)] border-b-[1px] leading-[18px] border-[var(--agent-bg-color)] text-[16px] font-[400] text-center' style={{ borderColor: 'var(--agent-bg-color)' }}>Back to Login</Link>
+                </div>
+                <div className='flex justify-center items-center gap-1.5 text-[14px]'>
+                    <span className='text-[#666]'>Don&apos;t have an account?</span>
+                    <Link href={signupHref} className='text-[var(--agent-bg-color)] font-[600] hover:underline'>Sign up</Link>
                 </div>
                 <p className='text-[10px] text-[#666666] font-[400] mx-auto'>Powered by Tojuco Software {new Date().getFullYear()}</p>
             </div>

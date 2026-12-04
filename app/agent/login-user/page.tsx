@@ -7,7 +7,7 @@ import Link from 'next/link'
 import React, { useState } from 'react'
 import { login } from './login'
 import { toast } from 'sonner'
-import { useRouter } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
 import { useAppContext } from '@/app/context/AppContext'
 import { useOrganization } from '@/app/context/OrganizationContext'
 import { cleanDomain, isDefaultDomain, isLocalhostDomain } from '@/lib/config/domains'
@@ -24,7 +24,10 @@ function LoginUser() {
     const [isLoading, setIsLoading] = useState(false);
     const { setUserType } = useAppContext();
     const { organization, isOrganizationLoaded } = useOrganization();
+    const params = useParams();
     const router = useRouter();
+    const orgSlug = (params?.org_slug as string) || organization?.slug;
+    const signupHref = orgSlug ? `/${orgSlug}/signup` : '/agent/signup';
     const currentHost = cleanDomain(getAppHostname());
     const requiresOrganization = !isLocalhostDomain(currentHost) && !isDefaultDomain(currentHost);
 
@@ -159,6 +162,10 @@ function LoginUser() {
                 </Button>
                 <div className='flex justify-center'>
                     <Link href="/agent/forget-password" className='w-fit text-[var(--agent-bg-color)] border-b-[1px] leading-[18px] border-[var(--agent-bg-color)] text-[16px] font-[400] text-center' style={{ borderColor: 'var(--agent-bg-color)' }}>Forgot Password</Link>
+                </div>
+                <div className='flex justify-center items-center gap-1.5 text-[14px]'>
+                    <span className='text-[#666]'>Don&apos;t have an account?</span>
+                    <Link href={signupHref} className='text-[var(--agent-bg-color)] font-[600] hover:underline'>Sign up</Link>
                 </div>
                 <p className='text-[10px] text-[#666666] font-[400] mx-auto'>Powered by Tojuco Software {new Date().getFullYear()}</p>
             </form>

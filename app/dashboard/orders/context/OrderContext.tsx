@@ -187,6 +187,8 @@ type OrderContextType = {
 
     isBookNowMode: boolean;
     setIsBookNowMode: Dispatch<SetStateAction<boolean>>;
+    isServicesLoading: boolean;
+    setIsServicesLoading: Dispatch<SetStateAction<boolean>>;
 
     portalSettings: PortalSettingsPayload | null;
     floorplanAreas: string[];
@@ -264,6 +266,7 @@ export const OrderProvider = ({ children }: { children: ReactNode }) => {
     const [activePackage, setActivePackage] = useState<Packages | null>(null);
 
     const [isBookNowMode, setIsBookNowMode] = useState(false);
+    const [isServicesLoading, setIsServicesLoading] = useState(false);
     const [portalSettings, setPortalSettings] = useState<PortalSettingsPayload | null>(null);
 
     useEffect(() => {
@@ -506,6 +509,8 @@ export const OrderProvider = ({ children }: { children: ReactNode }) => {
                 setRecommendTimeMap,
                 isBookNowMode,
                 setIsBookNowMode,
+                isServicesLoading,
+                setIsServicesLoading,
                 portalSettings,
                 setPortalSettings,
                 floorplanAreas,

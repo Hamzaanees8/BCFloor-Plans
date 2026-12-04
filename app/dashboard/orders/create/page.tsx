@@ -136,6 +136,7 @@ const OrderForm = () => {
         setLastPopulatedAgentId,
         resetOrderData,
         isBookNowMode,
+        setIsServicesLoading,
     } = useOrderContext();
     
     const role = (userType as string)?.toLowerCase() || (isBookNowMode ? 'agent' : 'admin');
@@ -248,10 +249,13 @@ const OrderForm = () => {
         if (isBookNowMode && isAuthenticated) {
             const token = localStorage.getItem('agentToken') || localStorage.getItem('token');
             if (token) {
-                GetServices(token, orgSlug).then((res: { data: ServiceType[] }) => setServicesData(Array.isArray(res.data) ? res.data : []));
+                setIsServicesLoading(true);
+                GetServices(token, orgSlug)
+                    .then((res: { data: ServiceType[] }) => setServicesData(Array.isArray(res.data) ? res.data : []))
+                    .finally(() => setIsServicesLoading(false));
             }
         }
-    }, [isAuthenticated, isBookNowMode, setServicesData, orgSlug]);
+    }, [isAuthenticated, isBookNowMode, setServicesData, setIsServicesLoading, orgSlug]);
 
     useEffect(() => {
         const isTransfer = searchParams.get('transfer') === 'true';
@@ -283,24 +287,36 @@ const OrderForm = () => {
     useEffect(() => {
         const token = localStorage.getItem('agentToken') || localStorage.getItem('token');
         if (token) {
+            setIsServicesLoading(true);
             // Fetch global data
             Promise.all([
                 GetServices(token, orgSlug).then((res: { data: ServiceType[] }) => setServicesData(Array.isArray(res.data) ? res.data : [])),
                 Get().then((res: { data: Agent[] }) => setAgentsData(Array.isArray(res.data) ? res.data : [])),
                 GetPackages(token, orgSlug).then((res: { data: Packages[] }) => setPackagesData(Array.isArray(res.data) ? res.data : [])),
                 GetVendors(token, orgSlug, true).then((res: { data: any[] }) => setVendorsData(Array.isArray(res.data) ? res.data : [])),
-            ]).catch(err => console.log("Error fetching global data:", err));
+            ])
+                .catch(err => console.log("Error fetching global data:", err))
+                .finally(() => setIsServicesLoading(false));
         } else if (isBookNowMode) {
+            if (!orgSlug) {
+                setServicesData([]);
+                setVendorsData([]);
+                setIsServicesLoading(false);
+                return;
+            }
+            setIsServicesLoading(true);
             // Fetch public services and vendors for guests
             Promise.all([
                 fetchServicesForBookNow(orgSlug).then((res) => setServicesData(Array.isArray(res) ? res : [])),
                 fetchVendorForBookNow(undefined, orgSlug).then((res) => setVendorsData(Array.isArray(res) ? res : [])),
-            ]).catch(err => console.log("Error fetching public services/vendors:", err));
+            ])
+                .catch(err => console.log("Error fetching public services/vendors:", err))
+                .finally(() => setIsServicesLoading(false));
         }
-    }, [setServicesData, setAgentsData, setPackagesData, setVendorsData, isBookNowMode, orgSlug]);
+    }, [setServicesData, setAgentsData, setPackagesData, setVendorsData, setIsServicesLoading, isBookNowMode, orgSlug]);
     const handleDoneClick = () => {
         if (isBookNowMode) {
-            router.push('/agent/tours');
+            router.push('/dashboard/calendar');
         } else {
             router.push('/dashboard/listings');
         }

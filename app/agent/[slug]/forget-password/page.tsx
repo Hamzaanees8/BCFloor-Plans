@@ -276,6 +276,17 @@ export default function OrgAgentForgetPasswordPage() {
                 Back to Login
               </Link>
             </div>
+
+            <div className="flex justify-center items-center gap-1.5 text-[14px]">
+              <span className="text-[#666]">Don&apos;t have an account?</span>
+              <Link
+                href={`/${slug}/signup`}
+                style={{ color: primaryColor }}
+                className="font-[600] hover:underline"
+              >
+                Sign up
+              </Link>
+            </div>
           </form>
         )}
 

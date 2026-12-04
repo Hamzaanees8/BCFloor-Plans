@@ -8,6 +8,7 @@ import { Info, Package, Tag } from 'lucide-react'
 // import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Services, Packages } from '../../services/page'
 import { useOrderContext } from '../context/OrderContext'
+import { useBookNowOrg } from '@/app/agent/book-now/context/BookNowOrgContext'
 import { useAppContext } from '@/app/context/AppContext'
 import { useWhiteLabel } from '@/app/context/Whitelabel'
 import { Listings } from '@/lib/types'
@@ -88,6 +89,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
         tempPropertyData,
         setTempPropertyData,
         isBookNowMode,
+        isServicesLoading,
         agentDiscount,
         appliedCodeDiscount,
         appliedQuantityDiscounts,
@@ -96,6 +98,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
     } = useOrderContext();
 
     const { userType } = useAppContext()
+    const { orgSlug } = useBookNowOrg();
     const { appliedSettings } = useWhiteLabel();
     const role = (userType as string)?.toLowerCase() || (isBookNowMode ? 'agent' : 'admin');
     const roleSettings = appliedSettings[role as keyof typeof appliedSettings] || appliedSettings['admin'];
@@ -800,7 +803,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                 </AccordionItem>
                             ))}
                         </Accordion>
-                    ) : (
+                    ) : isServicesLoading ? (
                         <div className="w-full space-y-8 mt-4">
                             {[1, 2, 3].map((groupIndex) => (
                                 <div key={groupIndex} className="space-y-4">
@@ -812,6 +815,14 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                     </div>
                                 </div>
                             ))}
+                        </div>
+                    ) : (
+                        <div className="w-full py-12 px-6 text-center rounded-lg border border-dashed border-gray-300 bg-gray-50/60 mt-4">
+                            <p className="text-[16px] font-[500] text-[#444]">
+                                {isBookNowMode && !orgSlug
+                                    ? 'Please select an organization on the Property tab to view available services.'
+                                    : 'No services available for this organization.'}
+                            </p>
                         </div>
                     )}
                 </div>
