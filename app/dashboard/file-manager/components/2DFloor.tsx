@@ -342,6 +342,14 @@ const Service: React.FC<
 
     if (validFiles.length === 0) return;
 
+    const hasSqFt =
+      Array.isArray(orderData?.areas) && orderData.areas.length > 0;
+    if (!hasSqFt) {
+      toast.warning(
+        "Reminder: Square footage has not been added yet. Please add square footage before sending floor plans to the client.",
+      );
+    }
+
     const renamedFiles = validFiles.map((file) => {
       const randomId = Math.floor(100000 + Math.random() * 900000);
       const ext = file.name.split(".").pop();
@@ -1592,18 +1600,7 @@ const Service: React.FC<
                   (userType === "vendor" && !reviewFilesEnabled)) &&
                 onSendToClient && (
                   <Button
-                    onClick={() => {
-                      const hasSqFt =
-                        Array.isArray(orderData?.areas) &&
-                        orderData.areas.length > 0;
-                      if (!hasSqFt) {
-                        toast.error(
-                          "Square footage has not been added yet. Please add square footage before sending floor plans to the client.",
-                        );
-                        return;
-                      }
-                      onSendToClient();
-                    }}
+                    onClick={onSendToClient}
                     className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
                       isScrolled
                         ? "h-[24px] min-w-[100px] w-fit px-2 text-[10px]"

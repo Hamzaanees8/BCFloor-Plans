@@ -1385,7 +1385,7 @@ const GlobalSettings = () => {
     ];
 
     return (
-        <div className="font-alexandria w-full max-w-full overflow-x-hidden">
+        <div className="font-alexandria w-full max-w-full overflow-x-clip">
             <div
                 ref={headerRef}
                 className="w-full h-[80px] font-alexandria sticky top-0 z-50 flex justify-between px-[20px] items-center"

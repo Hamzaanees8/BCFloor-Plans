@@ -259,7 +259,6 @@ const BcfpStandard4 = forwardRef<BcfpStandard4Ref, BcfpStandard4Props>(
     const [leftDetailFields, setLeftDetailFields] = useState<DetailField[]>(
       DEFAULT_LEFT_DETAIL_FIELDS,
     );
-    const [addressHash, setAddressHash] = useState("#");
     const [rightDetailFields, setRightDetailFields] = useState<DetailField[]>(
       DEFAULT_RIGHT_DETAIL_FIELDS,
     );
@@ -993,7 +992,6 @@ const BcfpStandard4 = forwardRef<BcfpStandard4Ref, BcfpStandard4Props>(
         }
 
         if (formData.description) setDescription(s(formData.description));
-        if ((formData as any).addressHash !== undefined) setAddressHash((formData as any).addressHash);
         if (formData.fullName) setFullName(s(formData.fullName));
         if (formData.email) setEmail(s(formData.email));
         if (formData.propertyName) setPropertyName(s(formData.propertyName));
@@ -1726,7 +1724,6 @@ const BcfpStandard4 = forwardRef<BcfpStandard4Ref, BcfpStandard4Props>(
         if (state.otherDetails) {
           const details = state.otherDetails as Record<string, any>;
           if (details.bedroom) setBedroom(s(details.bedroom));
-          if (details.addressHash !== undefined) setAddressHash(details.addressHash as string);
           if (details.bathroom) setBathroom(s(details.bathroom));
           if (details.sqft) setSqft(s(details.sqft));
           if (details.builtYear) setBuiltYear(s(details.builtYear));

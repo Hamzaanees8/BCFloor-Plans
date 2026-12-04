@@ -34,6 +34,7 @@ interface SendToClientModalProps {
   filesData: any;
   onApproveAllMedia: () => Promise<void>;
   onSuccess?: () => void;
+  onAddSquareFootage?: () => void;
 }
 
 export default function SendToClientModal({
@@ -45,6 +46,7 @@ export default function SendToClientModal({
   filesData,
   onApproveAllMedia,
   onSuccess,
+  onAddSquareFootage,
 }: SendToClientModalProps) {
   const [customMessage, setCustomMessage] = useState("");
   const [isApproving, setIsApproving] = useState(false);
@@ -158,12 +160,29 @@ export default function SendToClientModal({
   const isFloorPlanService = useMemo(() => {
     const sName = (currentService?.name || "").toLowerCase();
     const cName = (currentService?.category?.name || "").toLowerCase();
-    return sName.includes("floor") || cName.includes("floor") || sName.includes("plan");
+    return sName.includes("floor") || cName.includes("floor");
   }, [currentService]);
 
   const hasSqFt = useMemo(() => {
     return Array.isArray(orderData?.areas) && orderData.areas.length > 0;
   }, [orderData?.areas]);
+
+  const totalSqFt = useMemo(() => {
+    if (!Array.isArray(orderData?.areas) || orderData.areas.length === 0) {
+      return 0;
+    }
+    const areas = orderData.areas;
+    const primaryAreas = areas.filter((a: any) => {
+      const cat = (a.category || a.type || "").toLowerCase();
+      return cat === "finished" || cat === "subtotal";
+    });
+    const listToSum = primaryAreas.length > 0 ? primaryAreas : areas;
+    const summed = listToSum.reduce(
+      (sum: number, a: any) => sum + (Number(a.footage) || 0),
+      0,
+    );
+    return summed > 0 ? summed : Number(orderData?.property?.square_footage) || 0;
+  }, [orderData?.areas, orderData?.property?.square_footage]);
 
   const isFloorPlanMissingSqFt = isFloorPlanService && !hasSqFt;
   const agentName = orderData?.agent
@@ -211,13 +230,6 @@ export default function SendToClientModal({
 
   // Handle Send to Client API call
   const handleSendToClient = async () => {
-    if (isFloorPlanMissingSqFt) {
-      toast.error(
-        "Square footage has not been added yet. Please add square footage before sending floor plans to the client.",
-      );
-      return;
-    }
-
     if (!orderData?.uuid) {
       toast.error("Order UUID is missing.");
       return;
@@ -515,12 +527,51 @@ export default function SendToClientModal({
             {isFloorPlanMissingSqFt && (
               <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-[10px] flex items-start gap-3 mt-3">
                 <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-[13px] font-bold text-amber-900 leading-tight">
-                    Square Footage Required
-                  </p>
-                  <p className="text-[12px] text-amber-800 mt-1">
-                    Square footage has not been added yet for this order. Please add the square footage breakdown before sending floor plans to the client.
+                <div className="flex-1 space-y-2">
+                  <div>
+                    <p className="text-[13px] font-bold text-amber-900 leading-tight">
+                      Square Footage Not Added
+                    </p>
+                    <p className="text-[12px] text-amber-800 mt-1">
+                      Square footage has not been added for this floor plan service yet. Please add square footage before sending to the client—the agent will not be able to view or pay for the floor plans until square footage is saved.
+                    </p>
+                  </div>
+                  {onAddSquareFootage && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={onAddSquareFootage}
+                      className="h-[30px] px-3 text-[12px] font-semibold bg-amber-600 hover:bg-amber-700 text-white"
+                    >
+                      Add Square Footage
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Floor Plan Square Footage Verification Banner */}
+            {isFloorPlanService && hasSqFt && (
+              <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-[10px] flex items-start gap-3 mt-3">
+                <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13px] font-bold text-blue-900 leading-tight">
+                      Square Footage Added
+                      {totalSqFt > 0 ? `: ${totalSqFt.toLocaleString()} sq. ft.` : ""}
+                    </p>
+                    {onAddSquareFootage && (
+                      <button
+                        type="button"
+                        onClick={onAddSquareFootage}
+                        className="text-[11.5px] font-semibold text-blue-700 hover:text-blue-900 underline shrink-0"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[12px] text-blue-800 mt-1">
+                    You have added the square footage for this service. Please make sure this is the correct square footage—the agent will see this square footage after you click Send To Client.
                   </p>
                 </div>
               </div>
@@ -606,7 +657,7 @@ export default function SendToClientModal({
                 <Button
                   type="button"
                   onClick={handleSendToClient}
-                  disabled={isSending || isApproving || isFloorPlanMissingSqFt}
+                  disabled={isSending || isApproving}
                   className="h-[38px] px-4 text-[13px] font-semibold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 shadow-sm"
                 >
                   {isSending ? (
@@ -639,7 +690,7 @@ export default function SendToClientModal({
                 <Button
                   type="button"
                   onClick={handleSendToClient}
-                  disabled={isSending || effectiveApprovedCount === 0 || isFloorPlanMissingSqFt}
+                  disabled={isSending || effectiveApprovedCount === 0}
                   className="h-[38px] px-5 text-[13px] font-semibold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 shadow-sm"
                 >
                   {isSending ? (

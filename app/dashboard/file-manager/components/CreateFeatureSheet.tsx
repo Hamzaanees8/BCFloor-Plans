@@ -363,6 +363,7 @@ const CreateFeatureSheet = forwardRef<
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef1 = useRef<HTMLDivElement | null>(null);
   const lastLoadedSheetKeyRef = useRef<string | null>(null);
+  const pendingImportPayloadRef = useRef<FeatureSheetResponse | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState("");
   const [realtorPreview, setRealtorPreview] = useState<string | null>(null);
   const realtorInputRef = useRef<HTMLInputElement | null>(null);
@@ -1673,6 +1674,7 @@ const CreateFeatureSheet = forwardRef<
         return;
       }
       lastLoadedSheetKeyRef.current = currentKey;
+      pendingImportPayloadRef.current = sheetData;
       setSheetInstanceId("inst_" + Math.random().toString(36).substring(2, 9));
       lastSavedPayloadRef.current = sheetData || null;
       setHasUnsavedChanges(false);
@@ -1736,11 +1738,10 @@ const CreateFeatureSheet = forwardRef<
         deletedStandardFieldIds: restoredDeletedStandard,
       });
 
-      setTimeout(() => {
-        if (activeStandardRef.current?.importFromPayload) {
-          activeStandardRef.current.importFromPayload(sheetData);
-        }
-      }, 0);
+      if (activeStandardRef.current?.importFromPayload) {
+        activeStandardRef.current.importFromPayload(sheetData);
+        pendingImportPayloadRef.current = null;
+      }
     } else if (selectedSheetUuid) {
       // Saved sheet UUID is set, but featureSheets list hasn't updated in state closure yet — DO NOT WIPE FORM DATA!
       return;
@@ -1749,6 +1750,7 @@ const CreateFeatureSheet = forwardRef<
         return;
       }
       lastLoadedSheetKeyRef.current = currentKey;
+      pendingImportPayloadRef.current = null;
       setSheetInstanceId("inst_" + Math.random().toString(36).substring(2, 9));
       lastSavedPayloadRef.current = sheetData || null;
       setHasUnsavedChanges(false);
@@ -1805,6 +1807,18 @@ const CreateFeatureSheet = forwardRef<
     setFormData,
     orderData,
   ]);
+
+  // Apply pending saved sheet payload after the new sheetInstanceId mounts
+  useEffect(() => {
+    if (
+      pendingImportPayloadRef.current &&
+      activeStandardRef.current?.importFromPayload
+    ) {
+      const payloadToImport = pendingImportPayloadRef.current;
+      pendingImportPayloadRef.current = null;
+      activeStandardRef.current.importFromPayload(payloadToImport);
+    }
+  }, [sheetInstanceId, selectedTemplate, selectedSheetUuid]);
 
   // Fetch PDF with authentication header to bypass 403 Forbidden on protected storage URLs
   useEffect(() => {
@@ -3332,7 +3346,7 @@ const CreateFeatureSheet = forwardRef<
                           </button>
                         )}
 
-                        {/* Auto-Fill Test Data button */}
+                        {/* Auto-Fill Test Data button (hidden)
                         <button
                           type="button"
                           onClick={handleAutoFillTestData}
@@ -3342,6 +3356,7 @@ const CreateFeatureSheet = forwardRef<
                           <span>⚡</span>
                           <span>Auto-Fill Test Data</span>
                         </button>
+                        */}
 
                         {/* Save Feature Sheet button */}
                         <button

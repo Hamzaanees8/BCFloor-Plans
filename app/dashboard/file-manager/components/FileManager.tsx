@@ -70,6 +70,7 @@ import {
 } from "../../invoice/invoice_utils";
 import DeleteInvoiceModal from "../../invoice/components/DeleteInvoiceModal";
 import OrderBillingModal from "./OrderBillingModal";
+import HouseSheetModal from "./HouseSheetModal";
 
 type OrerServices = NonNullable<Order>["services"][0];
 
@@ -468,6 +469,7 @@ const FileManager = () => {
   const [isReleaseMediaLoading, setIsReleaseMediaLoading] = useState(false);
   const [isSendToClientOpen, setIsSendToClientOpen] = useState(false);
   const [sendToClientService, setSendToClientService] = useState<any>(null);
+  const [isSqFtModalOpen, setIsSqFtModalOpen] = useState(false);
 
   const handleOpenSendToClient = (serviceToUse?: any) => {
     setSendToClientService(serviceToUse ?? activeService);
@@ -4630,6 +4632,22 @@ const FileManager = () => {
           );
         }}
         onSuccess={handleSendToClientSuccess}
+        onAddSquareFootage={() => setIsSqFtModalOpen(true)}
+      />
+
+      <HouseSheetModal
+        open={isSqFtModalOpen}
+        setOpen={setIsSqFtModalOpen}
+        uuid={orderData?.uuid}
+        setArea={(areas) =>
+          setOrderData((prev: any) => (prev ? { ...prev, areas } : prev))
+        }
+        onSuccess={async (updatedOrder) => {
+          if (updatedOrder) {
+            setOrderData(updatedOrder);
+          }
+          await handleRefreshAll();
+        }}
       />
     </div>
   );
