@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useCallback, useImperativeHandle, forwardRef } from "react";
+import React, { useState, useEffect, useCallback, useImperativeHandle, forwardRef, useRef } from "react";
 import { RefreshCcw, Bell, Clock, Info, Eye, Edit3, Plus, Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -41,7 +41,11 @@ export interface EmailNotificationsSettingsRef {
     save: () => Promise<void>;
 }
 
-const EmailNotificationsSettings = forwardRef<EmailNotificationsSettingsRef>((props, ref) => {
+export interface EmailNotificationsSettingsProps {
+    stickyTop?: number;
+}
+
+const EmailNotificationsSettings = forwardRef<EmailNotificationsSettingsRef, EmailNotificationsSettingsProps>(({ stickyTop = 140 }, ref) => {
     const { userType, organizationId, setOrganizationId } = useAppContext();
     const { appliedSettings } = useWhiteLabel();
     const role = (userType as string) || 'admin';
@@ -55,6 +59,20 @@ const EmailNotificationsSettings = forwardRef<EmailNotificationsSettingsRef>((pr
     const [loading, setLoading] = useState(true);
     const [sigsLoading, setSigsLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const cardHeaderRef = useRef<HTMLDivElement>(null);
+    const [cardHeaderHeight, setCardHeaderHeight] = useState<number>(64);
+
+    useEffect(() => {
+        const el = cardHeaderRef.current;
+        if (!el) return;
+        const updateHeight = () => {
+            setCardHeaderHeight(Math.round(el.getBoundingClientRect().height));
+        };
+        updateHeight();
+        const observer = new ResizeObserver(updateHeight);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [loading]);
 
     // Template Modals state
     const [openAddDialog, setOpenAddDialog] = useState(false);
@@ -510,9 +528,16 @@ const EmailNotificationsSettings = forwardRef<EmailNotificationsSettingsRef>((pr
     return (
         <div className="w-full flex-col flex gap-8">
             {/* Preferences & Templates Card */}
-            <div className="w-full flex-col flex rounded-lg border border-[#E5E7EB] bg-white shadow-sm overflow-hidden">
+            <div className="w-full flex-col flex rounded-lg border border-[#E5E7EB] bg-white shadow-sm overflow-visible">
                 {/* Header */}
-                <div className="flex items-center justify-between w-full pb-4 px-6 py-5 border-b border-[#E5E7EB]" style={{ backgroundColor: `color-mix(in srgb, ${roleSettings.pageBg}, black 3%)` }}>
+                <div
+                    ref={cardHeaderRef}
+                    className="flex items-center justify-between w-full pb-4 px-6 py-5 border-b border-[#E5E7EB] rounded-t-lg sticky z-[30]"
+                    style={{
+                        top: `${stickyTop}px`,
+                        backgroundColor: `color-mix(in srgb, ${roleSettings.pageBg}, black 3%)`,
+                    }}
+                >
                     <div className="flex items-center gap-2">
                         <Bell className="w-5 h-5" style={{ color: roleSettings.pageTabColor }} />
                         <p className="text-[18px] font-semibold uppercase" style={{ color: roleSettings.pageTabColor }}>
@@ -529,14 +554,34 @@ const EmailNotificationsSettings = forwardRef<EmailNotificationsSettingsRef>((pr
                 </div>
 
                 {/* Table */}
-                <div className="w-full overflow-x-auto">
+                <div className="w-full">
                     <table className="w-full text-left border-collapse">
                         <thead>
                             <tr className="bg-[#F9FAFB] border-b border-[#E5E7EB]">
-                                <th className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider">Notification Event</th>
-                                <th className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider text-center" style={{ width: "21%" }}>Admin</th>
-                                <th className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider text-center" style={{ width: "21%" }}>Agent</th>
-                                <th className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider text-center" style={{ width: "21%" }}>Vendor</th>
+                                <th
+                                    className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider sticky z-[25] bg-[#F9FAFB] shadow-[inset_0_-1px_0_#E5E7EB]"
+                                    style={{ top: `${stickyTop + cardHeaderHeight}px` }}
+                                >
+                                    Notification Event
+                                </th>
+                                <th
+                                    className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider text-center sticky z-[25] bg-[#F9FAFB] shadow-[inset_0_-1px_0_#E5E7EB]"
+                                    style={{ width: "21%", top: `${stickyTop + cardHeaderHeight}px` }}
+                                >
+                                    Admin
+                                </th>
+                                <th
+                                    className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider text-center sticky z-[25] bg-[#F9FAFB] shadow-[inset_0_-1px_0_#E5E7EB]"
+                                    style={{ width: "21%", top: `${stickyTop + cardHeaderHeight}px` }}
+                                >
+                                    Agent
+                                </th>
+                                <th
+                                    className="px-6 py-4 text-xs font-semibold text-[#4B5563] uppercase tracking-wider text-center sticky z-[25] bg-[#F9FAFB] shadow-[inset_0_-1px_0_#E5E7EB]"
+                                    style={{ width: "21%", top: `${stickyTop + cardHeaderHeight}px` }}
+                                >
+                                    Vendor
+                                </th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E5E7EB]">

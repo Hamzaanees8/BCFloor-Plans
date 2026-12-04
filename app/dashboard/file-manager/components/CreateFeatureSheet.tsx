@@ -3859,6 +3859,8 @@ const CreateFeatureSheet = forwardRef<
                                 key={`${selectedTemplate}_${sheetInstanceId}`}
                                 ref={activeStandardRef}
                                 orderData={orderData || null}
+                                showBleed={showBleed}
+                                showGuide={showGuide}
                               />
                             )}
                             {selectedTemplate === "BCFPStandard3" && (

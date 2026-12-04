@@ -51,8 +51,10 @@ import DropdownActions from "@/components/DropdownActions";
 import { HexColorPicker } from "react-colorful";
 import { useUnsaved } from "@/app/context/UnsavedContext";
 import useUnsavedChangesWarning from "@/app/hooks/useUnsavedChangesWarning";
+import Link from "next/link";
 import ServicesSelector from "@/components/ServicesSelector";
 import { useAppContext } from "@/app/context/AppContext";
+import AreaMeasurementSettings from "@/components/AreaMeasurementSettings";
 
 interface ProductOption {
   uuid?: string;
@@ -1329,7 +1331,7 @@ const ServicesFrom = () => {
             </div>
             <Accordion
               type="multiple"
-              defaultValue={["property", "statistics", "options"]}
+              defaultValue={["property", "statistics", "options", "areas"]}
               className="w-full space-y-4"
             >
               <AccordionItem value="property">
@@ -2811,6 +2813,50 @@ Product Options{" "}
                   </AccordionContent>
                 </AccordionItem>
               )}
+              {(() => {
+                const isFloorplanService =
+                  Boolean(ServiceId) &&
+                  !isPackage &&
+                  !isPackageCategory &&
+                  /2d\s*floor|2dfloor|floor\s*plan|floorplan/.test(
+                    [
+                      serviceName,
+                      categoryObject?.name || "",
+                      currentService?.name || "",
+                      currentService?.category?.name || "",
+                    ]
+                      .join(" ")
+                      .toLowerCase()
+                  );
+                if (!isFloorplanService) return null;
+                return (
+                  <AccordionItem value="areas" className="!mt-0">
+                    <AccordionTrigger
+                      className={`px-[14px] py-[19px] border-t-[1px] border-b-[1px] border-[#BBBBBB] h-[60px] text-[18px] font-[600] uppercase [&>svg]:w-6 [&>svg]:h-6 [&>svg]:stroke-[2] [&>svg]:text-current animate-none`}
+                      style={{
+                        backgroundColor: headerBg,
+                        color: roleSettings.pageTabColor,
+                      }}
+                    >
+                      <div className="flex items-center justify-between w-full">
+                        <p>AREAS & MEASUREMENT SETTINGS</p>
+                        {userType === "admin" && (
+                          <Link
+                            href="/dashboard/global-settings?tab=area-scheduling"
+                            onClick={(e) => e.stopPropagation()}
+                            className={`mr-[24px] px-4 py-1.5 rounded-md text-sm font-semibold font-raleway normal-case text-white ${userType}-bg hover:opacity-90 transition-opacity`}
+                          >
+                            Add or Update an Area
+                          </Link>
+                        )}
+                      </div>
+                    </AccordionTrigger>
+                    <AccordionContent className="rounded-b-lg pb-0 pt-4 px-4">
+                      <AreaMeasurementSettings readOnly />
+                    </AccordionContent>
+                  </AccordionItem>
+                );
+              })()}
               {/* 
                         {currentService && currentService?.vendor_services && currentService?.vendor_services.length > 0 && (
                             <AccordionItem value="statistics" className='!mt-0'>

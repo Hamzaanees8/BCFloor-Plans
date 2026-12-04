@@ -762,13 +762,10 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
           }
 
           if (prop.mls_number) {
-            setAddressCode(prop.mls_number.toString());
             setMlsNumber(prop.mls_number.toString());
           } else if ((prop as any).mls) {
-            setAddressCode(String((prop as any).mls));
             setMlsNumber(String((prop as any).mls));
           } else {
-            setAddressCode("");
             setMlsNumber("");
           }
 
@@ -779,13 +776,14 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
 
           if (twoNumMatch) {
             setAddressCode(twoNumMatch[1]);
-            setMlsNumber(twoNumMatch[1]);
             setRoadLabelBefore(twoNumMatch[2]);
             setRoadLabelAfter(twoNumMatch[3]);
           } else if (oneNumMatch) {
+            setAddressCode("");
             setRoadLabelBefore(oneNumMatch[1]);
             setRoadLabelAfter(oneNumMatch[2]);
           } else {
+            setAddressCode("");
             setRoadLabelBefore("");
             setRoadLabelAfter(rawAddress);
           }
@@ -920,7 +918,7 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
           typeof val === "string" ? val : val?.value || "";
 
         if (formData.fullName) setFullName(s(formData.fullName));
-        if ((formData as any).mlsHash !== undefined) setMlsHash((formData as any).mlsHash);
+        if ((formData as any).mlsHash !== undefined) setMlsHash(s((formData as any).mlsHash));
         if (formData.companyName) setCompanyName(s(formData.companyName));
         if (formData.email) setEmail(s(formData.email));
         if (formData.phone) setPhone(s(formData.phone));
@@ -2835,7 +2833,7 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
                               removeStandardField(
                                 "addressCode",
                                 "MLS / Code",
-                                mlsNumber || addressCode,
+                                addressCode,
                                 "Page 1 - Cover",
                                 fieldStyles.addressCode,
                               )
@@ -2845,11 +2843,8 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
                             <StyledInput
                               fieldId="addressCode"
                               fieldLabel="MLS / Code"
-                              value={mlsNumber || addressCode}
-                              onChange={(e) => {
-                                setMlsNumber(e.target.value);
-                                setAddressCode(e.target.value);
-                              }}
+                              value={addressCode}
+                              onChange={(e) => setAddressCode(e.target.value)}
                               onChangeStyle={(s) =>
                                 updateFieldStyle("addressCode", s)
                               }

@@ -311,6 +311,8 @@ const GlobalSettings = () => {
     const hasInitiallyRendered = useRef(false);
     const baselineSettingsRef = useRef<any>(null);
     const headerRef = useRef<HTMLDivElement>(null);
+    const tabBarRef = useRef<HTMLDivElement>(null);
+    const [stickyTop, setStickyTop] = useState<number>(140);
     const orgSettingsRef = useRef<{ save: () => Promise<void> } | null>(null);
     const portalSettingsRef = useRef<{ save: () => Promise<void> } | null>(null);
     const tourSettingsRef = useRef<{ save: () => Promise<void> } | null>(null);
@@ -353,6 +355,24 @@ const GlobalSettings = () => {
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<boolean>(false);
     const { userType } = useAppContext();
+
+    useEffect(() => {
+        const updateStickyTop = () => {
+            const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 80;
+            const tabBarHeight = tabBarRef.current?.getBoundingClientRect().height ?? 0;
+            setStickyTop(Math.round(headerHeight + tabBarHeight));
+        };
+        updateStickyTop();
+
+        const observer = new ResizeObserver(updateStickyTop);
+        if (headerRef.current) observer.observe(headerRef.current);
+        if (tabBarRef.current) observer.observe(tabBarRef.current);
+        window.addEventListener("resize", updateStickyTop);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener("resize", updateStickyTop);
+        };
+    }, [userType]);
     const userInfo = JSON.parse(localStorage.getItem("userInfo") || "");
 
     const commuteTimeOptions = [
@@ -1081,7 +1101,25 @@ const GlobalSettings = () => {
             .map(tab => tab.name);
     }, [userType, hasPermission]);
     const [activeTab, setActiveTab] = useState("Profile Settings");
+    const hasAppliedTabParam = useRef(false);
     useEffect(() => {
+        if (!hasAppliedTabParam.current && typeof window !== "undefined" && tabs.length > 0) {
+            const tabParam = new URLSearchParams(window.location.search).get("tab");
+            if (tabParam) {
+                const normalized = tabParam.toLowerCase().trim();
+                const matched = tabs.find(
+                    (t) =>
+                        t.toLowerCase() === normalized ||
+                        (normalized === "area-scheduling" && t === "Area & Scheduling")
+                );
+                if (matched) {
+                    hasAppliedTabParam.current = true;
+                    setActiveTab(matched);
+                    return;
+                }
+            }
+            hasAppliedTabParam.current = true;
+        }
         if (tabs.length > 0 && !tabs.includes(activeTab)) {
             setActiveTab(tabs[0]);
         }
@@ -1449,6 +1487,7 @@ const GlobalSettings = () => {
             /> */}
             {userType === "admin" && (
                 <div
+                    ref={tabBarRef}
                     className="min-h-[60px] h-auto sticky top-[80px] z-[40] border-b-[1px] border-[#BBBBBB] w-full py-2"
                     style={{
                         backgroundColor: `color-mix(in srgb, var(--${userType}-page-bg, #E4E4E4), black 10%)`,
@@ -1479,7 +1518,7 @@ const GlobalSettings = () => {
             )}
             <form onSubmit={(e) => e.preventDefault()}>
                 {activeTab === "Email Settings" && userType === "admin" && (
-                    <EmailNotificationsSettings ref={emailSettingsRef} />
+                    <EmailNotificationsSettings ref={emailSettingsRef} stickyTop={stickyTop} />
                 )}
                 {activeTab === "Media Processing" && userType === "admin" && (
                     <MediaJobsTable userType={userType} />

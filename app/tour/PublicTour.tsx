@@ -308,7 +308,7 @@ const PublicTour = () => {
     const tabs = ["Home", "Overview", "Contact"];
     if (tourPhotos.length > 0) tabs.push("Photos");
     if (videoFiles.length > 0) tabs.push("Videos");
-    if (floorPlanFiles.length > 0) tabs.push("Floorplan");
+    if (floorPlanFiles.length > 0) tabs.push("Floor Plan");
     if (matterportLinks.length > 0) tabs.push("Matterport");
     return tabs;
   }, [tourPhotos, videoFiles, floorPlanFiles, matterportLinks]);

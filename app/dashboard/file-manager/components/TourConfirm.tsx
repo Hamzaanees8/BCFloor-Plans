@@ -818,7 +818,7 @@ const TourConfirm = ({
     const tabs = ["Home", "Overview", "Contact"];
     if (hasPhotos) tabs.push("Photos");
     if (hasVideos) tabs.push("Videos");
-    if (hasFloorPlans) tabs.push("Floorplan");
+    if (hasFloorPlans) tabs.push("Floor Plan");
     if (hasPanoramas) tabs.push("360° Panos");
     if (hasMatterport) tabs.push("Matterport");
     return tabs;
@@ -1324,7 +1324,7 @@ const TourConfirm = ({
                       </div>
                       <h3 className="font-bold text-xl text-white">Tour Preview</h3>
                       <p className="text-sm text-gray-300 max-w-md leading-relaxed">
-                        No cover photos available for slideshow. Select another tab above (such as <strong>Overview</strong> or <strong>Floorplan</strong>) to preview tour contents.
+                        No cover photos available for slideshow. Select another tab above (such as <strong>Overview</strong> or <strong>Floor Plan</strong>) to preview tour contents.
                       </p>
                     </div>
                   )}
@@ -2507,7 +2507,7 @@ const TourConfirm = ({
                 </div>
               )}
 
-              {activeTab === "Floorplan" && (
+              {activeTab === "Floor Plan" && (
                 <div className="w-full pt-[140px] md:pt-[165px]">
                   <PublicTourFloorPlans
                     floorPlanFiles={activeTourFloorFiles}

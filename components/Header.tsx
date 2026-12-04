@@ -4,13 +4,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import WhitelabelLogo from "./WhitelabelLogo";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { isTourDomain } from "@/lib/config/domains";
+import { isTourDomain, getTourDomainUrl } from "@/lib/config/domains";
 import { getAppHostname } from "@/lib/utils";
+import { useOrganization } from "@/app/context/OrganizationContext";
+import { useBookNowOrg } from "@/app/agent/book-now/context/BookNowOrgContext";
 
 const Header: React.FC = () => {
   const pathname = usePathname();
   const isMobile = useIsMobile();
   const [isToursPortal, setIsToursPortal] = useState(false);
+  const { organization } = useOrganization();
+  const { orgSlug: bookNowOrgSlug } = useBookNowOrg();
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -35,11 +39,17 @@ const Header: React.FC = () => {
     slug = parts[0];
   }
 
-  // const aboutHref = slug ? `/about/${slug}` : "/about";
+  const effectiveSlug = slug || bookNowOrgSlug || "";
   const toursHref = isToursPortal
-    ? (slug ? `/${slug}` : "/tours")
-    : (slug ? `/tours/${slug}` : "/tours");
-  const bookNowHref = slug ? `/book-now/${slug}` : "/book-now";
+    ? (effectiveSlug ? `/${effectiveSlug}` : "/tours")
+    : (effectiveSlug ? `/tours/${effectiveSlug}` : "/tours");
+  const tourBaseUrl = getTourDomainUrl(organization);
+  const externalToursHref = organization
+    ? tourBaseUrl
+    : effectiveSlug
+      ? `${tourBaseUrl}/${effectiveSlug}`
+      : tourBaseUrl;
+  const bookNowHref = effectiveSlug ? `/book-now/${effectiveSlug}` : "/book-now";
   const isToursActive = parts.includes('tours') || parts.includes('tour') || (isToursPortal && parts.length === 1);
 
   return (
@@ -64,12 +74,23 @@ const Header: React.FC = () => {
           About
         </Link> */}
 
-        <Link
-          href={toursHref}
-          className={`hover:underline ${isToursActive ? "underline " : ""}`}
-        >
-          Tours
-        </Link>
+        {isToursPortal ? (
+          <Link
+            href={toursHref}
+            className={`hover:underline ${isToursActive ? "underline " : ""}`}
+          >
+            Tours
+          </Link>
+        ) : (
+          <a
+            href={externalToursHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`hover:underline ${isToursActive ? "underline " : ""}`}
+          >
+            Tours
+          </a>
+        )}
 
         {!isToursPortal && (
           <Link

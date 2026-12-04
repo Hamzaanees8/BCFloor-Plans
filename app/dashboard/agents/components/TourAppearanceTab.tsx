@@ -79,7 +79,7 @@ const PREVIEW_TABS = [
   { id: "Contact", label: "CONTACT", icon: Mail },
   { id: "Photos", label: "PHOTOS", icon: ImageIcon },
   { id: "Videos", label: "VIDEOS", icon: Video },
-  { id: "Floorplan", label: "FLOORPLAN", icon: FileText },
+  { id: "Floorplan", label: "FLOOR PLAN", icon: FileText },
   { id: "360° Panos", label: "360° PANOS", icon: Compass },
   { id: "Matterport", label: "MATTERPORT", icon: Box },
 ] as const;

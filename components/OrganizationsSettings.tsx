@@ -985,7 +985,7 @@ const OrganizationsSettings = React.forwardRef<
                                         <Label className="text-sm font-semibold mb-2 block">Email &quot;From&quot; Name</Label>
                                         <Input
                                             type="text"
-                                            placeholder="e.g. BC Floorplans Support"
+                                            placeholder="e.g. BC Floor Plans Support"
                                             value={formState.from_name}
                                             onChange={(e) => setFormState(prev => ({ ...prev, from_name: e.target.value }))}
                                             className="h-[42px] border-[1px] border-[#BBBBBB]"

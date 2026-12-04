@@ -134,7 +134,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         const token = localStorage.getItem("token");
-        if (!token) {
+        const userType = localStorage.getItem("userType");
+        if (!token || !userType) {
             router.replace("/login");
         } else {
             setIsCheckingAuth(false);

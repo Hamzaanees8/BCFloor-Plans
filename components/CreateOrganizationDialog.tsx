@@ -908,7 +908,7 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
                                         <Input
                                             id="org-from-name"
                                             type="text"
-                                            placeholder="e.g. BC Floorplans Support"
+                                            placeholder="e.g. BC Floor Plans Support"
                                             value={form.from_name ?? ""}
                                             onChange={(e) => setField("from_name", e.target.value)}
                                             className={inputCls()}

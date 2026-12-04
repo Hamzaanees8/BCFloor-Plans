@@ -268,12 +268,12 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
     const handleAddFloorplanName = () => {
         const trimmed = newFloorplanName.trim();
         if (!trimmed) {
-            toast.error("Please enter a floorplan name");
+            toast.error("Please enter a floor plan name");
             return;
         }
         const currentList = tourDefaults.floorplan_names || [];
         if (currentList.some(name => name.toLowerCase() === trimmed.toLowerCase())) {
-            toast.error("A floorplan with this name already exists");
+            toast.error("A floor plan with this name already exists");
             return;
         }
         setTourDefaults(prev => ({
@@ -282,7 +282,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
             is_custom_floorplans: true,
         }));
         setNewFloorplanName("");
-        toast.success(`Added "${trimmed}" to floorplan names`);
+        toast.success(`Added "${trimmed}" to floor plan names`);
     };
 
     const handleDeleteFloorplanName = (indexToRemove: number) => {
@@ -331,7 +331,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
         const currentList = tourDefaults.floorplan_names || [];
         const isDuplicate = currentList.some((name, i) => i !== index && name.toLowerCase() === trimmed.toLowerCase());
         if (isDuplicate) {
-            toast.error("A floorplan with this name already exists");
+            toast.error("A floor plan with this name already exists");
             return;
         }
         const updatedList = [...currentList];
@@ -390,7 +390,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
             floorplan_names: defaultNames,
             is_custom_floorplans: false,
         }));
-        toast.success("Reset floorplan names to platform defaults. Click Save to apply.");
+        toast.success("Reset floor plan names to platform defaults. Click Save to apply.");
     };
 
     const handleSaveMediaSettings = async () => {
@@ -835,7 +835,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                             } [&>svg]:w-6 [&>svg]:h-6 [&>svg]:stroke-[2] [&>svg]:stroke-current`}
                     >
                         <div className="flex items-center justify-between w-full">
-                            <p>FLOORPLANS</p>
+                            <p>FLOOR PLANS</p>
                         </div>
                     </AccordionTrigger>
                     <AccordionContent className="w-full pb-6 font-alexandria">
@@ -844,7 +844,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-200">
                                 <div className="space-y-1">
                                     <div className="flex items-center gap-3">
-                                        <h3 className="text-[16px] font-[600] text-gray-800">Default Floorplan Names</h3>
+                                        <h3 className="text-[16px] font-[600] text-gray-800">Default Floor Plan Names</h3>
                                         {tourDefaults.is_custom_floorplans ? (
                                             <Badge variant="outline" className="border-blue-400 text-blue-600 bg-blue-50 text-[12px] font-medium px-2.5 py-0.5 rounded-full">
                                                 Organization Custom Names
@@ -856,7 +856,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                                         )}
                                     </div>
                                     <p className="text-[13px] text-gray-500">
-                                        Configure the default names for floorplans uploaded to orders in your organization. These options will appear as suggestions in dropdowns during upload and file renaming, while still allowing custom names.
+                                        Configure the default names for floor plans uploaded to orders in your organization. These options will appear as suggestions in dropdowns during upload and file renaming, while still allowing custom names.
                                     </p>
                                 </div>
                                 {tourDefaults.is_custom_floorplans && (
@@ -875,7 +875,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                             {/* Add new floorplan name bar */}
                             <div className="bg-[#F8F9FA] p-4 rounded-[8px] border border-[#E0E0E0]">
                                 <Label className="text-xs font-semibold text-gray-600 uppercase tracking-wider block mb-2">
-                                    Add New Floorplan Name
+                                    Add New Floor Plan Name
                                 </Label>
                                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                                     <Input
@@ -916,7 +916,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                                 <div className="divide-y divide-[#EEEEEE]">
                                     {(!tourDefaults.floorplan_names || tourDefaults.floorplan_names.length === 0) ? (
                                         <div className="p-8 text-center text-sm text-gray-400">
-                                            No default floorplan names configured. Add one above.
+                                            No default floor plan names configured. Add one above.
                                         </div>
                                     ) : (
                                         tourDefaults.floorplan_names.map((name, index) => (
@@ -1031,7 +1031,7 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                                                         type="button"
                                                         onClick={() => handleDeleteFloorplanName(index)}
                                                         className="p-1.5 rounded text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer ml-1 transition-colors"
-                                                        title="Delete floorplan name"
+                                                        title="Delete floor plan name"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>
