@@ -664,8 +664,8 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
           </span>
         </div>
 
-        {/* Sync MLS — only visible to agents and admins */}
-        {(userType === "agent" || userType === "admin") && (
+        {/* Sync MLS — visible to admins, and to agents only when enabled */}
+        {(userType === "admin" || (userType === "agent" && process.env.NEXT_PUBLIC_ENABLE_AGENT_MLS_SYNC === "true")) && (
           <Button
             onClick={() => setIsSyncModalOpen(true)}
             disabled={paidPhotos.length === 0}
