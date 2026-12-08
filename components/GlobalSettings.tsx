@@ -61,6 +61,7 @@ import OrganizationsSettings from "./OrganizationsSettings";
 import MediaJobsTable from "./MediaJobsTable";
 import EmailLogsSettings from "./EmailLogsSettings";
 import QbSyncLogsSettings from "./QbSyncLogsSettings";
+import MlsSyncLogsSettings from "./MlsSyncLogsSettings";
 import PortalSettings from "./PortalSettings";
 import EmailNotificationsSettings from "./EmailNotificationsSettings";
 import TaxSettings from "./TaxSettings";
@@ -1093,7 +1094,8 @@ const GlobalSettings = () => {
             { name: "Media Processing", permission: PERMISSIONS.VIEW_ADMIN },
             { name: "Tax Settings", permission: PERMISSIONS.VIEW_ADMIN },
             { name: "Email Logs", permission: PERMISSIONS.VIEW_ADMIN },
-            { name: "QB Sync Logs", permission: PERMISSIONS.ACCESS_BILLING }
+            { name: "QB Sync Logs", permission: PERMISSIONS.ACCESS_BILLING },
+            { name: "MLS Sync Logs", permission: PERMISSIONS.VIEW_ADMIN }
         ];
 
         return allTabs
@@ -1468,7 +1470,7 @@ const GlobalSettings = () => {
                     >
                         Save Changes
                     </Button>
-                ) : activeTab === "Email Logs" || activeTab === "QB Sync Logs" ? null : (
+                ) : activeTab === "Email Logs" || activeTab === "QB Sync Logs" || activeTab === "MLS Sync Logs" ? null : (
                     <Button
                         type="button"
                         onClick={(e) => {
@@ -1531,6 +1533,9 @@ const GlobalSettings = () => {
                 )}
                 {activeTab === "QB Sync Logs" && userType === "admin" && (
                     <QbSyncLogsSettings />
+                )}
+                {activeTab === "MLS Sync Logs" && userType === "admin" && (
+                    <MlsSyncLogsSettings />
                 )}
                 {(activeTab === "Area & Scheduling" || activeTab === "Portal Settings") && userType === "admin" && (
                     <PortalSettings ref={portalSettingsRef} />

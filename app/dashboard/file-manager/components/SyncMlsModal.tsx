@@ -7,7 +7,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { X, Loader2, CheckCircle2, AlertCircle, Package, Info, GripVertical, ArrowLeftRight } from 'lucide-react';
+import { X, Loader2, CheckCircle2, AlertCircle, Package, Info, GripVertical, ArrowLeftRight, History } from 'lucide-react';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useFileManagerContext, Files } from '../FileManagerContext';
 import { useGlobalFileUpload } from '@/context/GlobalFileUploadContext';
@@ -17,6 +17,8 @@ import { Order } from '../../orders/page';
 import { Input } from '@/components/ui/input';
 import { SyncToMls } from '../../orders/orders';
 import { EditListings } from '../../listings/listing';
+import { GetTourMlsSyncLogs, TourMlsSyncLog } from '../../global-settings/mls-sync-logs';
+import { DateTime } from 'luxon';
 import { toast } from 'sonner';
 import { SortableGrid } from './dual-mode/SortableGrid';
 import { FileItem } from './dual-mode/types';
@@ -38,6 +40,8 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
 
   // Fields state
   const [mlsNumber, setMlsNumber] = useState<string>('');
+  const [confirmMlsNumber, setConfirmMlsNumber] = useState<string>('');
+  const [isAuthorizedChecked, setIsAuthorizedChecked] = useState(false);
 
   // Internal actions state
   const [isUpdatingMls, setIsUpdatingMls] = useState(false);
@@ -46,6 +50,9 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
 
   // Validation state
   const [mlsStatus, setMlsStatus] = useState<ValidationStatus>('idle');
+  const [syncHistory, setSyncHistory] = useState<TourMlsSyncLog[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
 
   // FileItems for SortableGrid
   const [photoItems, setPhotoItems] = useState<FileItem[]>([]);
@@ -67,14 +74,14 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
   const [showMlsError, setShowMlsError] = useState(false);
 
   const performValidation = useCallback((value: string) => {
-    const trimmed = value.trim();
+    const trimmed = value.trim().toUpperCase();
     if (!trimmed) {
       setMlsStatus('idle');
       return;
     }
 
-    // Canada/USA MLS: Letter+7-8 digits OR 7-10 digits (Total 7-12 chars)
-    const isValid = /^[A-Z0-9]{7,12}$/i.test(trimmed);
+    // FVREB Paragon format: R or C followed by 7 digits (e.g. R2603430, C8071918)
+    const isValid = /^[RC]\d{7}$/i.test(trimmed);
     setMlsStatus(isValid ? 'valid' : 'invalid');
   }, []);
 
@@ -116,8 +123,11 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
   // Initialization
   useEffect(() => {
     if (open && orderData) {
-      const initialMls = orderData.property?.mls_number || orderData.property?.mls_property || '';
+      const initialMls = (orderData.property?.mls_number || orderData.property?.mls_property || '').trim().toUpperCase();
       setMlsNumber(initialMls);
+      setConfirmMlsNumber('');
+      setIsAuthorizedChecked(false);
+      setShowAllHistory(false);
       setIsExistingMls(!!initialMls);
 
       // Auto-validate if pre-filled
@@ -147,16 +157,48 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
     }
   }, [open, orderData, performValidation, validApiFiles]);
 
+  // Fetch per-tour MLS sync history
+  useEffect(() => {
+    const targetId = tourUuid || orderData?.uuid;
+    if (!open || !targetId) {
+      setSyncHistory([]);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingHistory(true);
+    GetTourMlsSyncLogs(targetId)
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setSyncHistory(res.data);
+        } else if (!cancelled) {
+          setSyncHistory([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSyncHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingHistory(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tourUuid, orderData?.uuid]);
+
   const handleMlsChange = (val: string) => {
-    setMlsNumber(val);
+    const cleaned = val.toUpperCase().replace(/\s+/g, '');
+    setMlsNumber(cleaned);
     setShowMlsError(false);
-    performValidation(val);
-    if (val.trim() === '' || !/^[A-Z0-9]{7,12}$/i.test(val.trim())) {
+    performValidation(cleaned);
+    if (cleaned === '' || !/^[RC]\d{7}$/i.test(cleaned)) {
       setSelectedFiles([]);
     }
   };
 
   const isMlsValid = mlsStatus === 'valid';
+  const isMlsConfirmed = isExistingMls || (confirmMlsNumber.trim().toUpperCase() === mlsNumber.trim().toUpperCase() && mlsNumber.trim() !== '');
   const totalFilesCount = validApiFiles.length;
 
   const handleSelectAllGlobal = (checked: boolean) => {
@@ -298,14 +340,15 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
   }, [validApiFiles]);
 
   const handleSync = async () => {
-    if (!isMlsValid || selectedFiles.length === 0) return;
+    if (!isMlsValid || !isMlsConfirmed || !isAuthorizedChecked || selectedFiles.length === 0) return;
 
     setIsSyncing(true);
     try {
       const token = localStorage.getItem('token') || '';
+      const cleanMls = mlsNumber.trim().toUpperCase();
 
       // 1. Update MLS number to property if not already exists
-      if (!isExistingMls && mlsNumber.trim()) {
+      if (!isExistingMls && cleanMls) {
         setIsUpdatingMls(true);
         const propertyUuid = orderData?.property?.uuid;
         if (propertyUuid) {
@@ -315,7 +358,7 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
             city: orderData?.property?.city,
             province: orderData?.property?.province,
             country: orderData?.property?.country,
-            mls_number: mlsNumber.trim(),
+            mls_number: cleanMls,
             mls_property: orderData?.property?.mls_property || null
           });
         }
@@ -335,19 +378,36 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
         .map(item => item.clientId);
 
       if (onSync) {
-        await onSync(sortedSelectedUuids, mlsNumber.trim());
+        await onSync(sortedSelectedUuids, cleanMls);
       } else {
-        await SyncToMls(tourUuid || orderData?.uuid || '', {
+        const result = await SyncToMls(tourUuid || orderData?.uuid || '', {
           file_ids: fileIds
         }, token);
-        toast.success(`Successfully synced ${selectedFiles.length} files for MLS #${mlsNumber.trim()}`);
+
+        const uploadedCount = result?.media_sync?.success?.length ?? selectedFiles.length;
+        const failedErrors = (result?.media_sync?.errors ?? []) as Array<{ tour_file_id: number; reason: string }>;
+
+        if (uploadedCount === 0 && failedErrors.length > 0) {
+          toast.error(`MLS sync failed: ${failedErrors[0]?.reason || 'No photos met Paragon specifications.'}`);
+          return;
+        }
+
+        if (failedErrors.length > 0 || result?.virtual_tour_sync === false) {
+          const firstReason = failedErrors[0]?.reason ? ` (${failedErrors[0].reason})` : '';
+          toast.warning(`Synced ${uploadedCount} photo(s) for MLS #${cleanMls}, with ${failedErrors.length} failed/skipped${firstReason}.`);
+        } else {
+          toast.success(`Successfully synced ${uploadedCount} photo(s) for MLS #${cleanMls}`);
+        }
       }
 
       onClose();
       setSelectedFiles([]);
     } catch (error) {
       console.error('Sync failed:', error);
-      toast.error('Failed to sync to MLS. Please check your data and try again.');
+      const message = error instanceof Error && error.message
+        ? error.message
+        : 'Failed to sync to MLS. Please check your data and try again.';
+      toast.error(message);
     } finally {
       setIsSyncing(false);
       setIsUpdatingMls(false);
@@ -446,7 +506,7 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
                 ref={mlsInputRef}
                 value={mlsNumber}
                 onChange={(e) => handleMlsChange(e.target.value)}
-                placeholder="e.g. X1234567"
+                placeholder="e.g. R2603430 or C8071918"
                 className={`h-[44px] pr-10 ${(mlsStatus === 'valid' && !showMlsError) ? 'border-green-500' : (mlsStatus === 'invalid' || showMlsError) ? 'border-red-400 focus-visible:ring-red-400' : 'border-[#BBBBBB]'
                   }`}
                 disabled={isSyncing || isExistingMls}
@@ -459,8 +519,28 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
             {mlsStatus === 'invalid' && !showMlsError && (
               <p className="text-red-500 text-[12px] mt-1 italic flex items-center gap-1">
                 <AlertCircle className="w-3 h-3 shrink-0" />
-                Invalid MLS format. Use Letter+7-8 digits (CA) or 7-10 digits (US).
+                Invalid FVREB MLS format. Use R or C followed by 7 digits (e.g. R2603430).
               </p>
+            )}
+            {!isExistingMls && (
+              <div className="mt-3">
+                <p className={`text-[12px] font-semibold ${userType}-text mb-1 uppercase tracking-wider`}>
+                  Confirm MLS Number <span className="text-red-500">*</span>
+                </p>
+                <Input
+                  value={confirmMlsNumber}
+                  onChange={(e) => setConfirmMlsNumber(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+                  placeholder="Re-enter MLS number to confirm"
+                  className={`h-[44px] ${confirmMlsNumber && !isMlsConfirmed ? 'border-red-400 focus-visible:ring-red-400' : (isMlsValid && isMlsConfirmed) ? 'border-green-500' : 'border-[#BBBBBB]'}`}
+                  disabled={isSyncing}
+                />
+                {confirmMlsNumber && !isMlsConfirmed && (
+                  <p className="text-red-500 text-[12px] mt-1 italic flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                    MLS numbers do not match.
+                  </p>
+                )}
+              </div>
             )}
             {showMlsError && (
               <p className="text-red-500 text-[13px] mt-2 font-semibold flex items-center gap-1 animate-in fade-in slide-in-from-top-1">
@@ -475,6 +555,68 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
               </p>
             )}
           </div>
+
+          {/* Last Synced Summary Banner */}
+          {!isLoadingHistory && syncHistory.length > 0 && (() => {
+            const latest = syncHistory[0];
+            const formattedDate = latest.created_at
+              ? DateTime.fromISO(latest.created_at).toFormat('LLL dd, yyyy HH:mm')
+              : 'N/A';
+            const badgeStyle =
+              latest.status === 'completed'
+                ? 'bg-green-100 text-green-700 border-green-200'
+                : latest.status === 'partial'
+                  ? 'bg-amber-100 text-amber-700 border-amber-200'
+                  : 'bg-red-100 text-red-700 border-red-200';
+
+            return (
+              <div className="mb-4 p-3 rounded-lg border border-[#E4E4E4] bg-white order-2 md:order-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] text-[#424242]">
+                    <History className="w-4 h-4 text-[#4290E9] shrink-0" />
+                    <span>
+                      Last synced to <span className="font-semibold">MLS #{latest.mls_number}</span> on{' '}
+                      <span className="font-medium">{formattedDate}</span> —{' '}
+                      <span className="font-medium text-green-700">{latest.uploaded_count} photo(s) uploaded</span>
+                      {latest.failed_count > 0 && (
+                        <span className="text-red-600 font-medium">, {latest.failed_count} failed</span>
+                      )}
+                      {latest.virtual_tour_synced && (
+                        <span className="text-gray-600"> + virtual tour (.txt)</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`text-[11px] font-semibold uppercase px-2 py-0.5 rounded border ${badgeStyle}`}>
+                      {latest.status}
+                    </span>
+                    {syncHistory.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllHistory((prev) => !prev)}
+                        className="text-[12px] text-[#4290E9] hover:underline font-medium"
+                      >
+                        {showAllHistory ? 'Hide history' : `History (${syncHistory.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {showAllHistory && syncHistory.length > 1 && (
+                  <div className="mt-2 pt-2 border-t border-[#EEEEEE] space-y-1 text-[12px] text-[#666666] max-h-[120px] overflow-y-auto">
+                    {syncHistory.slice(1).map((entry) => (
+                      <div key={entry.uuid} className="flex items-center justify-between gap-2">
+                        <span>
+                          MLS #{entry.mls_number} · {entry.created_at ? DateTime.fromISO(entry.created_at).toFormat('LLL dd, yyyy HH:mm') : 'N/A'} — {entry.uploaded_count} uploaded
+                          {entry.failed_count > 0 ? `, ${entry.failed_count} failed` : ''}
+                        </span>
+                        <span className="uppercase text-[10px] font-semibold">{entry.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Info Box */}
           <div className="mb-4 p-4 rounded-lg flex gap-3 items-start border border-blue-200 bg-blue-50/50 order-1 md:order-2">
@@ -568,6 +710,21 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
               </p>
             </div>
           )}
+
+          {totalFilesCount > 0 && (
+            <label className="order-4 mt-2 mb-2 flex items-start gap-2.5 p-3 rounded-lg border border-[#E4E4E4] bg-white cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={isAuthorizedChecked}
+                onChange={(e) => setIsAuthorizedChecked(e.target.checked)}
+                disabled={isSyncing}
+                className="mt-1 h-4 w-4 rounded border-[#666666] cursor-pointer"
+              />
+              <span className="text-[12px] text-[#424242] leading-snug">
+                I confirm I am the listing agent or authorized representative for MLS #{mlsNumber.trim() || '________'} and all selected photos comply with FVREB/Paragon rules.
+              </span>
+            </label>
+          )}
         </div>
 
         <DialogFooter className="flex flex-col md:flex-row md:justify-end gap-3 font-alexandria border-t border-[#E4E4E4] pt-1">
@@ -581,7 +738,7 @@ const SyncMlsModal: React.FC<Props> = ({ open, onClose, apiFiles, orderData, tou
           </Button>
           <Button
             onClick={handleSync}
-            disabled={!isMlsValid || selectedFiles.length === 0 || isSyncing || isReorderMode}
+            disabled={!isMlsValid || !isMlsConfirmed || !isAuthorizedChecked || selectedFiles.length === 0 || isSyncing || isReorderMode}
             className={`${userType}-bg rounded-[6px] text-white hover:opacity-80 hover:${userType}-bg w-full md:w-[200px] h-[44px] font-semibold text-[16px] disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-md`}
           >
             {isSyncing ? (
