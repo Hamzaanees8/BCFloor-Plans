@@ -173,7 +173,12 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL;
 export const fetchPublicTourData = async (orderuuid: string, orgSlug?: string | null): Promise<OrderData> => {
     try {
         const query = orgSlug ? `?org_slug=${encodeURIComponent(orgSlug)}` : '';
-        const response = await fetch(`${API_URL}/tour/public/${orderuuid}${query}`);
+        const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+        const headers: HeadersInit = {};
+        if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
+        }
+        const response = await fetch(`${API_URL}/tour/public/${orderuuid}${query}`, { headers });
         if (!response.ok) {
             throw new Error('Failed to fetch order data');
         }

@@ -71,7 +71,19 @@ export default function MatterportRenewModal({
     ? parseFloat(customPrice) || 0 
     : (selectedPlan?.price ?? 60);
 
-  const subtotal = finalPrice;
+  const matterportDiscount = tourItem?.matterportDiscount || null;
+  const discountAmount = matterportDiscount && finalPrice > 0
+    ? Math.min(
+        finalPrice,
+        Math.round(
+          (matterportDiscount.is_percentage && matterportDiscount.rate
+            ? finalPrice * (matterportDiscount.rate / 100)
+            : finalPrice * (matterportDiscount.effective_ratio || 0)) * 100
+        ) / 100
+      )
+    : 0;
+
+  const subtotal = Math.max(0, finalPrice - discountAmount);
   const gstAmount = subtotal * 0.05;
   const totalPayable = subtotal + gstAmount;
 
@@ -80,7 +92,18 @@ export default function MatterportRenewModal({
       // If there's an existing invoice, match the plan if possible
       let matchedPlan = plans[1] || plans[0];
       if (existingInvoice && existingInvoice.subtotal) {
-        const found = plans.find((p) => Math.abs(Number(p.price) - Number(existingInvoice.subtotal)) < 0.5);
+        const discountRatio = matterportDiscount
+          ? (matterportDiscount.is_percentage && matterportDiscount.rate
+              ? matterportDiscount.rate / 100
+              : matterportDiscount.effective_ratio || 0)
+          : 0;
+        const found = plans.find((p) => {
+          const discountedPlanPrice = Number(p.price) * (1 - discountRatio);
+          return (
+            Math.abs(discountedPlanPrice - Number(existingInvoice.subtotal)) < 0.5 ||
+            Math.abs(Number(p.price) - Number(existingInvoice.subtotal)) < 0.5
+          );
+        });
         if (found) matchedPlan = found;
       }
 
@@ -88,7 +111,7 @@ export default function MatterportRenewModal({
       setCustomPrice(String(matchedPlan.price));
       setPaymentMethod(isAgentView ? "stripe" : "manual");
     }
-  }, [tourItem, plans, isAgentView, existingInvoice]);
+  }, [tourItem, plans, isAgentView, existingInvoice, matterportDiscount]);
 
   const calculateNewExpiry = () => {
     const isDays = selectedPlan?.unit === "days" || (selectedPlan?.days && !selectedPlan?.months);
@@ -225,7 +248,7 @@ export default function MatterportRenewModal({
                   </div>
                   <div className="text-[11px] opacity-85">
                     Status: <strong className="uppercase">{isInvoicePaid ? "Paid" : "Unpaid"}</strong>
-                    {existingInvoice.total ? ` • Current Amount: $${Number(existingInvoice.total).toFixed(2)} CAD` : ""}
+                    {existingInvoice.total ? ` â€¢ Current Amount: $${Number(existingInvoice.total).toFixed(2)} CAD` : ""}
                   </div>
                 </div>
                 {onViewInvoice && (
@@ -336,6 +359,16 @@ export default function MatterportRenewModal({
 
             {/* Invoice & Price Breakdown */}
             <div className="bg-gray-50/80 p-3 rounded-lg border border-gray-200 text-xs space-y-1.5">
+              <div className="flex justify-between text-gray-600">
+                <span>Plan Price:</span>
+                <span className="font-semibold text-gray-900">${finalPrice.toFixed(2)} CAD</span>
+              </div>
+              {discountAmount > 0 && matterportDiscount && (
+                <div className="flex justify-between text-emerald-700">
+                  <span className="truncate pr-2">{matterportDiscount.description}:</span>
+                  <span className="font-semibold whitespace-nowrap">-${discountAmount.toFixed(2)} CAD</span>
+                </div>
+              )}
               <div className="flex justify-between text-gray-600">
                 <span>Subtotal:</span>
                 <span className="font-semibold text-gray-900">${subtotal.toFixed(2)} CAD</span>

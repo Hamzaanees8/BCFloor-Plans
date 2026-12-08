@@ -14,8 +14,10 @@ type CalendarEvent = {
     end: Date;
     allDay?: boolean;
     vendor_id?: string
+    vendor_name?: string
     color_id?: number
     address?: string
+    isExternal?: boolean
 };
 
 type QuickViewCardProps = {
@@ -37,7 +39,7 @@ export default function BreakQuickViewCard({ data, onClose, vendorData, breakAct
     })
 
     // Check if this is an external event (Google Calendar event)
-    const isExternalEvent = !data.vendor_id && data.title.toLowerCase() === 'external event';
+    const isExternalEvent = Boolean(data.isExternal) || (!data.vendor_id && data.title.toLowerCase() === 'external event');
 
     return (
         <Card
@@ -66,9 +68,16 @@ export default function BreakQuickViewCard({ data, onClose, vendorData, breakAct
                         <div className="grid grid-cols-[auto_1fr] gap-x-3 items-start">
                             <div className="text-[15px] font-[400] text-[#666666] font-alexandria">
                                 <span>Title: </span>
-                                <span>External Event</span>
+                                <span>{data.title || 'External Event'}</span>
                             </div>
                         </div>
+
+                        {data.vendor_name && (
+                            <div className="text-[14px] font-[400] text-[#666666] font-alexandria">
+                                <span>Vendor: </span>
+                                <span>{data.vendor_name}</span>
+                            </div>
+                        )}
 
                         <div className="text-[13px] font-[400] text-[#999999] italic">
                             Google Calendar Event

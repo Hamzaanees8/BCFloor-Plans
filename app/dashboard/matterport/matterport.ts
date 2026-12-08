@@ -114,6 +114,13 @@ export interface MatterportAd {
     paymentStatus?: string;
   } | null;
   orderPaymentStatus?: string;
+  matterportDiscount?: {
+    type: string;
+    description: string;
+    is_percentage: boolean;
+    rate?: number | null;
+    effective_ratio: number;
+  } | null;
 }
 
 export async function GetMatterPort(token: string, status = "all", search = "") {
@@ -297,6 +304,7 @@ export const mapMatterportApiToAd = (
         paymentStatus: ren?.payment_status || (inv.status === 'paid' ? 'PAID' : 'PENDING'),
       };
     })(),
+    matterportDiscount: apiItem.matterport_discount || null,
   };
 };
 

@@ -700,6 +700,7 @@ const MatterportPage = () => {
           onClose={() => {
             setIsInvoiceModalOpen(false);
             setSelectedInvoiceUuid(null);
+            fetchData();
           }}
         />
 
@@ -839,6 +840,7 @@ const MatterportPage = () => {
         onClose={() => {
           setIsInvoiceModalOpen(false);
           setSelectedInvoiceUuid(null);
+          fetchData();
         }}
       />
 

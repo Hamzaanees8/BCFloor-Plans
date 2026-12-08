@@ -347,6 +347,21 @@ const CreateFeatureSheet = forwardRef<
   const [openingInvoiceSheetUuid, setOpeningInvoiceSheetUuid] = useState<
     string | null
   >(null);
+  const [isLocalhost, setIsLocalhost] = useState(false);
+
+  useEffect(() => {
+    const h = window.location.hostname;
+    const isPrivateIp =
+      /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+    setIsLocalhost(
+      h === "localhost" ||
+        h.endsWith(".localhost") ||
+        h === "0.0.0.0" ||
+        h === "::1" ||
+        h.endsWith(".local") ||
+        isPrivateIp,
+    );
+  }, []);
 
   useEffect(() => {
     const storedUserInfo = localStorage.getItem("userInfo");
@@ -3347,17 +3362,18 @@ const CreateFeatureSheet = forwardRef<
                           </button>
                         )}
 
-                        {/* Auto-Fill Test Data button (hidden)
-                        <button
-                          type="button"
-                          onClick={handleAutoFillTestData}
-                          className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] h-[32px] text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-[6px] font-semibold transition-colors shadow-2xs cursor-pointer"
-                          title="Fill all sheet fields with appropriate test data for this property"
-                        >
-                          <span>⚡</span>
-                          <span>Auto-Fill Test Data</span>
-                        </button>
-                        */}
+                        {/* Auto-Fill Test Data button (local only) */}
+                        {isLocalhost && (
+                          <button
+                            type="button"
+                            onClick={handleAutoFillTestData}
+                            className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] h-[32px] text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-[6px] font-semibold transition-colors shadow-2xs cursor-pointer"
+                            title="Fill all sheet fields with appropriate test data for this property"
+                          >
+                            <span>⚡</span>
+                            <span>Auto-Fill Test Data</span>
+                          </button>
+                        )}
 
                         {/* Save Feature Sheet button */}
                         <button
