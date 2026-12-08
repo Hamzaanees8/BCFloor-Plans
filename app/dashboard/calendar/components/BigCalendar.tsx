@@ -5,7 +5,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { Calendar, dayjsLocalizer, View, Views } from 'react-big-calendar';
 import dayjs from 'dayjs';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
-import { ChevronLeft, ChevronRight, Coffee, Plane, Box, LayoutTemplate, Camera, Video, Home, Aperture, Layers, UserCheck, Clock, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Coffee, Plane, Box, LayoutTemplate, Camera, Video, Home, Aperture, Layers, UserCheck, Clock, Trash2, Calendar as CalendarIcon } from 'lucide-react';
 import { Order } from '../../orders/page';
 import '../calendar.css'
 import { Button } from '@/components/ui/button';
@@ -85,6 +85,7 @@ export type CalanderVendor = {
         end: string;
         all_day: boolean;
         status: string;
+        is_external?: boolean;
     }[];
     order_slots?: {
         id: number;
@@ -153,6 +154,7 @@ export type CalendarEvent = {
     vendor_timezone?: string;
     property_start_time?: string;
     property_end_time?: string;
+    isExternal?: boolean;
 };
 
 const customViews = {
@@ -211,6 +213,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     const { open: isSidebarOpen } = useSidebar();
     const [date, setDate] = useState(new Date());
     const [showBreaks, setShowBreaks] = useState(true);
+    const [showExternalEvents, setShowExternalEvents] = useState(true);
     const [open, setOpen] = useState(false);
     const [openDetails, setOpenDetails] = useState(false);
 
@@ -272,6 +275,19 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
             ? vendorData.filter(v => v.uuid === userUuid)
             : vendorData.filter(v => selectedVendors.includes('ALL') || selectedVendors.includes(v.uuid || ''));
 
+        // Collect all platform-created google_event_ids so they are never shown as external events
+        const knownPlatformEventIds = new Set<string>();
+        vendorData.forEach(v => {
+            v.order_slots?.forEach(slot => {
+                if (slot.google_event_id) knownPlatformEventIds.add(slot.google_event_id);
+            });
+        });
+        orderData?.forEach(order => {
+            order.slots?.forEach((slot: any) => {
+                if (slot.google_event_id) knownPlatformEventIds.add(slot.google_event_id);
+            });
+        });
+
         const allMappedEvents: CalendarEvent[] = [];
 
         vendorsToProcess.forEach(vendor => {
@@ -279,6 +295,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 const mappedEvents = vendor.calendar_events
                     .filter(event => {
                         if (!event || event.status === 'cancelled') return false;
+                        if (event.id && knownPlatformEventIds.has(event.id)) return false;
                         const summary = (event.summary || '').trim();
                         if (/^Order\s*#\d+/i.test(summary) || /^External:\s*Order\s*#\d+/i.test(summary)) {
                             return false;
@@ -296,16 +313,22 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                             end = dayjs(start).add(1, 'hour').toDate();
                         }
 
+                        // Vendor sees exact Google event title; Admin sees generic "External Event"
+                        const displayTitle = userType === 'vendor'
+                            ? (event.summary?.trim() || 'External Event')
+                            : 'External Event';
+
                         return {
                             id: event.id,
-                            title: event.summary ? `External: ${event.summary}` : 'External Event',
+                            title: displayTitle,
                             start,
                             end,
                             allDay: false, // Force false to show in time grid
                             vendor_id: vendor.uuid,
                             vendor_name: `${vendor.first_name} ${vendor.last_name}`,
                             color_id: Number(vendor?.company?.vendor_id ?? 0),
-                            resourceId: vendor.uuid
+                            resourceId: vendor.uuid,
+                            isExternal: true,
                         };
                     });
                 allMappedEvents.push(...mappedEvents);
@@ -313,7 +336,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
         });
 
         setVendorEvents(allMappedEvents);
-    }, [userType, vendorData, selectedVendors]);
+    }, [userType, vendorData, selectedVendors, orderData]);
 
     useEffect(() => {
 
@@ -571,11 +594,14 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
         }
 
         return events.filter(event => {
+            if (event.isExternal) {
+                return showExternalEvents;
+            }
             if (showBreaks) return true;
             const isBreak = event.title?.includes("Break") || !!event.vendor_name;
             return !isBreak;
         });
-    }, [isTimeOffSelected, selectedServicesWithoutTimeOff.length, filteredAdditionalBreaks, customEvents, vendorEvents, filteredEvents, filteredBreaks, showBreaks]);
+    }, [isTimeOffSelected, selectedServicesWithoutTimeOff.length, filteredAdditionalBreaks, customEvents, vendorEvents, filteredEvents, filteredBreaks, showBreaks, showExternalEvents]);
 
 
 
@@ -667,8 +693,11 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     }, [allEvents, date, visibleDays]);
 
     const CustomEvent = ({ event }: { event: CalendarEvent }) => {
+        const isExternal = !!event.isExternal;
+        const isBreak = !isExternal && (event.title.includes("Break") || !!event.vendor_name);
 
         const handleContextMenu = (e: React.MouseEvent) => {
+            if (isExternal) return;
             e.preventDefault();
             setContextMenu({
                 mouseX: e.clientX,
@@ -676,8 +705,6 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 eventData: event,
             });
         };
-
-        const isBreak = event.title.includes("Break") || !!event.vendor_name;
 
         const duration = dayjs(event.end).diff(dayjs(event.start), 'minute');
         const isShortDuration = duration <= 30;
@@ -691,7 +718,21 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                             className={`h-full w-full flex flex-col justify-center cursor-pointer ${isBreak ? 'striped-background' : ''}`}
                             style={{ overflow: 'hidden' }}
                         >
-                            {isBreak ? (
+                            {isExternal ? (
+                                <div className='flex flex-col h-full justify-center px-1.5 bg-purple-50/90 text-purple-900'>
+                                    <div className="flex items-center gap-1">
+                                        <CalendarIcon className="w-3 h-3 shrink-0 text-purple-600" />
+                                        <span className={`truncate leading-tight font-medium ${isShortDuration ? 'text-[9px]' : 'text-[11px]'}`}>
+                                            {event.title}
+                                        </span>
+                                    </div>
+                                    {!isShortDuration && (
+                                        <span className="truncate leading-tight text-[10px] text-purple-700/80">
+                                            {dayjs(event.start).format("hh:mm A")} - {dayjs(event.end).format("hh:mm A")}
+                                        </span>
+                                    )}
+                                </div>
+                            ) : isBreak ? (
                                 <div className='flex flex-col h-full justify-center px-1 bg-white/60'>
                                     <div className="flex items-center gap-1">
                                         {event.vendor_name === 'Break' ? <Coffee className="w-3 h-3" /> : <Plane className="w-3 h-3" />}
@@ -738,7 +779,17 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                         </div>
                     </TooltipTrigger>
                     <TooltipContent className="z-[9999] p-3 max-w-[300px] min-w-[250px] bg-white border border-gray-200 shadow-xl rounded-md">
-                        {isBreak ? (
+                        {isExternal ? (
+                            <div className="flex flex-col gap-1.5 text-sm text-black">
+                                <p className='font-bold text-purple-800 border-b pb-1'>Google Calendar Event</p>
+                                {event.vendor_name && (
+                                    <div><span className="font-semibold text-gray-700">Vendor:</span> {event.vendor_name}</div>
+                                )}
+                                <div><span className="font-semibold text-gray-700">Title:</span> {event.title}</div>
+                                <div><span className="font-semibold text-gray-700">Start:</span> {dayjs(event.start).format("MMM D, YYYY hh:mm A")}</div>
+                                <div><span className="font-semibold text-gray-700">End:</span> {dayjs(event.end).format("MMM D, YYYY hh:mm A")}</div>
+                            </div>
+                        ) : isBreak ? (
                             <div className="flex flex-col gap-1.5 text-sm text-black">
                                 {event.vendor_name === 'Break' ? (
                                     <p className='font-bold text-gray-800 border-b pb-1'>Lunch Break</p>
@@ -843,13 +894,23 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 </div>
 
                 {userType !== 'agent' && (
-                    <div className='flex items-center gap-2'>
-                        <Switch
-                            checked={showBreaks}
-                            onCheckedChange={setShowBreaks}
-                            className="bg-gray-300 data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500"
-                        />
-                        <span className='text-sm font-medium text-gray-700'>Show Breaks</span>
+                    <div className='flex items-center gap-4 flex-wrap'>
+                        <div className='flex items-center gap-2'>
+                            <Switch
+                                checked={showBreaks}
+                                onCheckedChange={setShowBreaks}
+                                className="bg-gray-300 data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500"
+                            />
+                            <span className='text-sm font-medium text-gray-700'>Show Breaks</span>
+                        </div>
+                        <div className='flex items-center gap-2'>
+                            <Switch
+                                checked={showExternalEvents}
+                                onCheckedChange={setShowExternalEvents}
+                                className="bg-gray-300 data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500"
+                            />
+                            <span className='text-sm font-medium text-gray-700'>Show External Events</span>
+                        </div>
                     </div>
                 )}
 
@@ -968,13 +1029,23 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 </div>
 
                 {userType !== 'agent' && (
-                    <div className='flex items-center gap-2'>
-                        <Switch
-                            checked={showBreaks}
-                            onCheckedChange={setShowBreaks}
-                            className="bg-gray-300 data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500"
-                        />
-                        <span className='text-sm font-medium text-gray-700'>Show Breaks</span>
+                    <div className='flex items-center gap-4 flex-wrap'>
+                        <div className='flex items-center gap-2'>
+                            <Switch
+                                checked={showBreaks}
+                                onCheckedChange={setShowBreaks}
+                                className="bg-gray-300 data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500"
+                            />
+                            <span className='text-sm font-medium text-gray-700'>Show Breaks</span>
+                        </div>
+                        <div className='flex items-center gap-2'>
+                            <Switch
+                                checked={showExternalEvents}
+                                onCheckedChange={setShowExternalEvents}
+                                className="bg-gray-300 data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500"
+                            />
+                            <span className='text-sm font-medium text-gray-700'>Show External Events</span>
+                        </div>
                     </div>
                 )}
 
@@ -1370,7 +1441,8 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     };
 
     const MonthlyEvent = ({ event }: { event: CalendarEvent }) => {
-        const isBreak = event.title.includes("Break") || !!event.vendor_name;
+        const isExternal = !!event.isExternal;
+        const isBreak = !isExternal && (event.title.includes("Break") || !!event.vendor_name);
         const isMultiDay = dayjs(event.end).diff(dayjs(event.start), 'day') > 0;
         const displayTime = !isBreak && !isMultiDay ? dayjs(event.start).format('HH:mm') : '';
 
@@ -1379,7 +1451,18 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <div className={`text-xs p-1 truncate w-full ${isBreak ? 'striped-background' : ''}`}>
-                            {isBreak ? (
+                            {isExternal ? (
+                                <div className="flex items-center w-full bg-purple-50/90 px-1 rounded-sm text-purple-900">
+                                    <div className="w-1.5 h-1.5 bg-purple-500 rounded-full mr-1.5 flex-shrink-0"></div>
+                                    <div className="flex items-center gap-1 min-w-0">
+                                        <CalendarIcon className="w-3 h-3 flex-shrink-0 text-purple-600" />
+                                        <span className="truncate font-medium">
+                                            {displayTime && <span className="mr-1 opacity-80">{displayTime}</span>}
+                                            {event.title}
+                                        </span>
+                                    </div>
+                                </div>
+                            ) : isBreak ? (
                                 <div className="flex items-center w-full bg-white/60 px-1 rounded-sm">
                                     <div className="w-1.5 h-1.5 bg-orange-400 rounded-full mr-1.5 flex-shrink-0"></div>
                                     <div className="flex items-center gap-1 min-w-0">
@@ -1399,7 +1482,17 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                         </div>
                     </TooltipTrigger>
                     <TooltipContent className="z-[9999] p-3 max-w-[300px] min-w-[250px] bg-white border border-gray-200 shadow-xl rounded-md">
-                        {isBreak ? (
+                        {isExternal ? (
+                            <div className="flex flex-col gap-1.5 text-sm text-black">
+                                <p className='font-bold text-purple-800 border-b pb-1'>Google Calendar Event</p>
+                                {event.vendor_name && (
+                                    <div><span className="font-semibold text-gray-700">Vendor:</span> {event.vendor_name}</div>
+                                )}
+                                <div><span className="font-semibold text-gray-700">Title:</span> {event.title}</div>
+                                <div><span className="font-semibold text-gray-700">Start:</span> {dayjs(event.start).format("MMM D, YYYY hh:mm A")}</div>
+                                <div><span className="font-semibold text-gray-700">End:</span> {dayjs(event.end).format("MMM D, YYYY hh:mm A")}</div>
+                            </div>
+                        ) : isBreak ? (
                             <div className="flex flex-col gap-1.5 text-sm text-black">
                                 {event.vendor_name === 'Break' ? (
                                     <p className='font-bold text-gray-800 border-b pb-1'>Lunch Break</p>
@@ -1469,6 +1562,30 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
             </TooltipProvider>
         );
     };
+
+    const getCalendarEventProps = (event: CalendarEvent) => {
+        if (event.isExternal) {
+            return {
+                className: 'external-google-event',
+                style: {
+                    backgroundColor: '#F3E8FF',
+                    color: '#4C1D95',
+                    border: '1px solid #C084FC',
+                },
+            };
+        }
+        const colors = getHSLColorFromID(event.color_id ?? 0);
+        const isBreak = event.title?.includes("Break") || !!event.vendor_name;
+        return {
+            className: isBreak ? 'striped-background' : '',
+            style: {
+                backgroundColor: colors.bg,
+                color: '#000',
+                border: isBreak ? `2px solid ${colors.border}` : 'none',
+            },
+        };
+    };
+
     return (
         <div style={{ height: 'auto' }}>
             {/* eslint-disable-next-line @typescript-eslint/ban-ts-comment */}
@@ -1672,6 +1789,9 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                 : allMonthlyEvents;
 
                             const finalMonthlyEvents = filteredMonthlyEvents.filter(event => {
+                                if (event.isExternal) {
+                                    return showExternalEvents;
+                                }
                                 if (showBreaks) return true;
                                 const isBreak = event.title?.includes("Break") || !!event.vendor_name;
                                 return !isBreak;
@@ -1695,18 +1815,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                             toolbar: CustomToolbar,
                                             event: MonthlyEvent,
                                         }}
-                                        eventPropGetter={(event) => {
-                                            const colors = getHSLColorFromID(event.color_id ?? 0);
-                                            const isBreak = event.title?.includes("Break") || !!event.vendor_name;
-                                            return {
-                                                className: isBreak ? 'striped-background' : '',
-                                                style: {
-                                                    backgroundColor: colors.bg,
-                                                    color: '#000',
-                                                    border: isBreak ? `2px solid ${colors.border}` : 'none',
-                                                }
-                                            };
-                                        }}
+                                        eventPropGetter={getCalendarEventProps}
                                         onSelectEvent={(event: CalendarEvent) => {
                                             setDate(event.start);
                                             setVisibleDays(['1']);
@@ -1758,18 +1867,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                     min={minTime}
                                     max={maxTime}
                                     dayLayoutAlgorithm="no-overlap"
-                                    eventPropGetter={(event) => {
-                                        const colors = getHSLColorFromID(event.color_id ?? 0);
-                                        const isBreak = event.title?.includes("Break") || !!event.vendor_name;
-                                        return {
-                                            className: isBreak ? 'striped-background' : '',
-                                            style: {
-                                                backgroundColor: colors.bg,
-                                                color: '#000',
-                                                border: isBreak ? `2px solid ${colors.border}` : 'none',
-                                            }
-                                        };
-                                    }}
+                                    eventPropGetter={getCalendarEventProps}
                                     onSelectEvent={(event: CalendarEvent) => {
 
                                         if (!event.order_id) {
@@ -1815,18 +1913,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                         },
                                     }}
                                     className={`my-${userType}-calendar`}
-                                    eventPropGetter={(event) => {
-                                        const colors = getHSLColorFromID(event.color_id ?? 0);
-                                        const isBreak = event.title?.includes("Break") || !!event.vendor_name;
-                                        return {
-                                            className: isBreak ? 'striped-background' : '',
-                                            style: {
-                                                backgroundColor: colors.bg,
-                                                color: '#000',
-                                                border: isBreak ? `2px solid ${colors.border}` : 'none',
-                                            },
-                                        };
-                                    }}
+                                    eventPropGetter={getCalendarEventProps}
                                     onSelectEvent={(event: CalendarEvent) => {
                                         if (!event.order_id) {
                                             setSelectedBreakEvent(event);
@@ -1856,18 +1943,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                     timeslots={1}
                                     min={minTime}
                                     max={maxTime}
-                                    eventPropGetter={(event) => {
-                                        const colors = getHSLColorFromID(event.color_id ?? 0);
-                                        const isBreak = event.title?.includes("Break") || !!event.vendor_name;
-                                        return {
-                                            className: isBreak ? 'striped-background' : '',
-                                            style: {
-                                                backgroundColor: colors.bg,
-                                                color: '#000',
-                                                border: isBreak ? `2px solid ${colors.border}` : 'none',
-                                            }
-                                        };
-                                    }}
+                                    eventPropGetter={getCalendarEventProps}
                                     components={{
                                         toolbar: CustomToolbar,
                                         event: CustomEvent,
@@ -1917,18 +1993,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                     resourceIdAccessor="id"
                                     resourceTitleAccessor="title"
                                     className={`my-${userType}-calendar`}
-                                    eventPropGetter={(event) => {
-                                        const colors = getHSLColorFromID(event.color_id ?? 0);
-                                        const isBreak = event.title?.includes("Break") || !!event.vendor_name;
-                                        return {
-                                            className: isBreak ? 'striped-background' : '',
-                                            style: {
-                                                backgroundColor: colors.bg,
-                                                color: '#000',
-                                                border: isBreak ? `2px solid ${colors.border}` : 'none',
-                                            },
-                                        };
-                                    }}
+                                    eventPropGetter={getCalendarEventProps}
                                     onSelectEvent={(event: CalendarEvent) => {
                                         if (!event.order_id) {
                                             setSelectedBreakEvent(event);

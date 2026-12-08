@@ -41,6 +41,7 @@ type Vendor = {
         end_time: string;
         break_start: string;
         break_end: string;
+        timezone?: string;
     }
     calendar_events?: {
         id: string;
@@ -50,6 +51,7 @@ type Vendor = {
         end: string;
         all_day: boolean;
         status: string;
+        is_external?: boolean;
     }[];
     order_slots?: {
         id: number;
@@ -176,7 +178,12 @@ const Page = () => {
             return;
         }
 
-        GetVendors(token, undefined, true)
+        const parsedMonth = dayjs(new Date(`${currentMonthYear.month} 1, ${currentMonthYear.year}`));
+        const anchor = parsedMonth.isValid() ? parsedMonth : dayjs();
+        const startDate = anchor.startOf('month').subtract(7, 'day').format('YYYY-MM-DD');
+        const endDate = anchor.endOf('month').add(7, 'day').format('YYYY-MM-DD');
+
+        GetVendors(token, undefined, true, startDate, endDate)
             .then(data => {
                 setVendorData(Array.isArray(data.data) ? data.data : [])
 
@@ -185,7 +192,7 @@ const Page = () => {
                 console.log(err.message)
 
             })
-    }, []);
+    }, [currentMonthYear.month, currentMonthYear.year]);
 
     useEffect(() => {
         const token = localStorage.getItem("token")

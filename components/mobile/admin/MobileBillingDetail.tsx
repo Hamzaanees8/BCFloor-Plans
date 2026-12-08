@@ -549,14 +549,23 @@ export default function MobileBillingDetail({ orderId, onBack }: MobileBillingDe
                         PDF
                       </Button>
 
-                      <Button
-                        variant="outline"
-                        className="h-10 text-xs font-semibold rounded-lg col-span-1"
-                        onClick={() => handlePrint(invoice)}
-                      >
-                        <Printer className="w-3.5 h-3.5 mr-1.5" />
-                        Print
-                      </Button>
+                      {!(
+                        (invoice.notes || '').toLowerCase().includes('hosting renewal') ||
+                        ((invoice.notes || '').toLowerCase().includes('renewal') && ((invoice.notes || '').toLowerCase().includes('matterport') || (invoice.notes || '').toLowerCase().includes('3d tour'))) ||
+                        (invoice.items || []).some((it: any) =>
+                          (it.description || '').toLowerCase().includes('hosting renewal') ||
+                          ((it.description || '').toLowerCase().includes('renewal') && ((it.description || '').toLowerCase().includes('matterport') || (it.description || '').toLowerCase().includes('3d tour')))
+                        )
+                      ) && (
+                        <Button
+                          variant="outline"
+                          className="h-10 text-xs font-semibold rounded-lg col-span-1"
+                          onClick={() => handlePrint(invoice)}
+                        >
+                          <Printer className="w-3.5 h-3.5 mr-1.5" />
+                          Print
+                        </Button>
+                      )}
                     </div>
                   </CardContent>
                 </Card>

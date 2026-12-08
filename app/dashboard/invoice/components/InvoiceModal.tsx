@@ -98,6 +98,15 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
         )
     );
 
+    const isMatterportRenewalInvoice = invoice && (
+        (invoice.notes || '').toLowerCase().includes('hosting renewal') ||
+        ((invoice.notes || '').toLowerCase().includes('renewal') && ((invoice.notes || '').toLowerCase().includes('matterport') || (invoice.notes || '').toLowerCase().includes('3d tour'))) ||
+        (invoice.items || []).some((it: any) =>
+            (it.description || '').toLowerCase().includes('hosting renewal') ||
+            ((it.description || '').toLowerCase().includes('renewal') && ((it.description || '').toLowerCase().includes('matterport') || (it.description || '').toLowerCase().includes('3d tour')))
+        )
+    );
+
     const isPaid = invoice && ['paid', 'refunded', 'partially_refunded', 'partial_refunded'].includes((invoice.status || '').toLowerCase());
 
     const handlePrint = () => {
@@ -509,9 +518,11 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                                         <Button variant="outline" size="sm" disabled={downloading} onClick={handleDownload} className="border-gray-300 text-gray-700 hover:bg-gray-700 hover:text-white hover:border-gray-700 flex items-center gap-2 shadow-sm">
                                             {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Download PDF
                                         </Button>
-                                        <Button variant="outline" size="sm" onClick={handlePrint} className="border-gray-300 text-gray-700 hover:bg-gray-700 hover:text-white hover:border-gray-700 shadow-sm">
-                                            <Printer className="mr-2 h-4 w-4" /> Print
-                                        </Button>
+                                        {!isMatterportRenewalInvoice && (
+                                            <Button variant="outline" size="sm" onClick={handlePrint} className="border-gray-300 text-gray-700 hover:bg-gray-700 hover:text-white hover:border-gray-700 shadow-sm">
+                                                <Printer className="mr-2 h-4 w-4" /> Print
+                                            </Button>
+                                        )}
                                     </>
                                 )}
                             </>
