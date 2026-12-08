@@ -44,6 +44,7 @@ interface DataTableProps<TData> {
     manualPagination?: boolean;
     pageCount?: number;
     totalCount?: number;
+    onReorder?: (reorderedData: TData[]) => void;
 }
 
 export function DataTable<TData>({
@@ -64,13 +65,47 @@ export function DataTable<TData>({
     manualPagination = false,
     pageCount,
     totalCount,
+    onReorder,
 }: DataTableProps<TData>) {
     const [sorting, setSorting] = React.useState<SortingState>([]);
     const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
     const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
     const [rowSelection, setRowSelection] = React.useState({});
     const [internalPagination, setInternalPagination] = React.useState<PaginationState>(initialPagination);
+    const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
+    const dragRowIndex = React.useRef<number | null>(null);
     const pagination = controlledPagination !== undefined ? controlledPagination : internalPagination;
+
+    const handleDragStart = (index: number) => {
+        dragRowIndex.current = index;
+    };
+
+    const handleDragOver = (e: React.DragEvent, index: number) => {
+        if (!onReorder) return;
+        e.preventDefault();
+        setDragOverIndex(index);
+    };
+
+    const handleDrop = (dropIndex: number) => {
+        if (!onReorder) return;
+        const fromIndex = dragRowIndex.current;
+        if (fromIndex === null || fromIndex === dropIndex) {
+            setDragOverIndex(null);
+            dragRowIndex.current = null;
+            return;
+        }
+        const nextData = [...data];
+        const [moved] = nextData.splice(fromIndex, 1);
+        nextData.splice(dropIndex, 0, moved);
+        setDragOverIndex(null);
+        dragRowIndex.current = null;
+        onReorder(nextData);
+    };
+
+    const handleDragEnd = () => {
+        setDragOverIndex(null);
+        dragRowIndex.current = null;
+    };
 
     const role = (userType as string) || "admin";
 
@@ -171,7 +206,17 @@ export function DataTable<TData>({
                                 <TableRow
                                     key={row.id}
                                     data-state={row.getIsSelected() && "selected"}
-                                    className={`h-[50px] ${rowClick ? "cursor-pointer" : ""}`}
+                                    draggable={Boolean(onReorder)}
+                                    onDragStart={() => onReorder && handleDragStart(row.index)}
+                                    onDragOver={(e) => handleDragOver(e, row.index)}
+                                    onDrop={() => handleDrop(row.index)}
+                                    onDragEnd={handleDragEnd}
+                                    className={`h-[50px] transition-colors ${rowClick ? "cursor-pointer" : ""}`}
+                                    style={
+                                        onReorder && dragOverIndex === row.index && dragRowIndex.current !== row.index
+                                            ? { borderTop: "2px solid #4290E9", background: "rgba(66,144,233,0.05)" }
+                                            : undefined
+                                    }
                                     onClick={() => rowClick?.(row.original)}
                                 >
                                     {row.getVisibleCells().map((cell) => (

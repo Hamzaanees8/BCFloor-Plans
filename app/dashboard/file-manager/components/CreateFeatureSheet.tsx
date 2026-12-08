@@ -3488,10 +3488,14 @@ const CreateFeatureSheet = forwardRef<
                         align-items: center !important;
                         justify-content: center !important;
                       }
-                      .tabloid-preview-un-editable input,
-                      .tabloid-preview-un-editable textarea,
-                      .tabloid-preview-un-editable button {
+                      .tabloid-preview-un-editable,
+                      .tabloid-preview-un-editable * {
                         pointer-events: none !important;
+                        user-select: none !important;
+                        -webkit-user-select: none !important;
+                      }
+                      .tabloid-preview-un-editable [contenteditable] {
+                        -webkit-user-modify: read-only !important;
                       }
                     `}</style>
                     <div className="flex flex-col border border-gray-200 rounded-md bg-gray-50 relative w-full">
@@ -3873,7 +3877,7 @@ const CreateFeatureSheet = forwardRef<
                             ref={pdfSectionRef}
                             style={pdfSectionStyle}
                             className={`flex flex-col items-center justify-center ${
-                              previewMode === "preview"
+                              isReadonly || previewMode === "preview"
                                 ? "pointer-events-none select-none tabloid-preview-un-editable"
                                 : ""
                             }`}
@@ -3937,6 +3941,8 @@ const CreateFeatureSheet = forwardRef<
                                 key={`${selectedTemplate}_${sheetInstanceId}`}
                                 ref={activeStandardRef}
                                 orderData={orderData || null}
+                                showBleed={showBleed}
+                                showGuide={showGuide}
                               />
                             )}
                             {selectedTemplate === "BCFPStandard9" && (

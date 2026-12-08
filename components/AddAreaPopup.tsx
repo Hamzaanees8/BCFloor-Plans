@@ -59,16 +59,16 @@ export default function AddAreaPopup({
         // Edit mode - populate with existing data
         setCustomTitle(editingArea.area);
         setType(editingArea.type);
-        setCharge(editingArea.charge);
-        setDiscount(editingArea.discount);
+        setCharge(editingArea.charge ?? 0);
+        setDiscount(editingArea.discount ?? 0);
         setStatus(editingArea.status);
         setIsPercentage(editingArea.is_percentage || false);
       } else {
         // Add mode - reset form
         setCustomTitle("");
         setType(defaultType);
-        setCharge("");
-        setDiscount("");
+        setCharge(0);
+        setDiscount(0);
         setStatus(true);
         setIsPercentage(false);
       }
@@ -80,7 +80,7 @@ export default function AddAreaPopup({
   const handleSubmit = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!customTitle) return;
-    if (isOtherArea && (charge === "" || discount === "")) return;
+    if (isOtherArea && charge === "") return;
 
     const areaData: AreaData = {
       ...(editingArea?.uuid && { uuid: editingArea.uuid }),
@@ -88,7 +88,7 @@ export default function AddAreaPopup({
       area: customTitle,
       type,
       charge: isOtherArea ? Number(charge) : 0,
-      discount: isOtherArea ? Number(discount) : 0,
+      discount: isOtherArea ? Number(discount || 0) : 0,
       status,
       is_percentage: isOtherArea ? isPercentage : false
     };
@@ -121,7 +121,7 @@ export default function AddAreaPopup({
           <DialogHeader>
             <DialogTitle className="flex items-center uppercase justify-between text-[#424242] text-[18px] font-[600]">
               {isEditMode ? "Edit Area" : "Add an Area"}
-              <Button className="border-none !shadow-none bg-transparent hover:bg-transparent" onClick={handleClose}>
+              <Button type="button" className="border-none !shadow-none bg-transparent hover:bg-transparent" onClick={handleClose}>
                 <X className="!w-[20px] !h-[20px] cursor-pointer text-[#7D7D7D]" />
               </Button>
             </DialogTitle>
@@ -166,39 +166,22 @@ export default function AddAreaPopup({
             </div>
 
             {isOtherArea && (
-              <>
-                {/* Charge */}
-                <div className="flex flex-col">
-                  <label className="text-[#424242]" htmlFor="charge">
-                    Charge
-                  </label>
-                  <Input
-                    id="charge"
-                    value={charge}
-                    type="number"
-                    onChange={(e) => setCharge(e.target.value === "" ? "" : Number(e.target.value))}
-                    placeholder="Enter Charge e.g. $0.5 per sq. ft."
-                    className="h-[42px] text-[#666666] border-[1px] border-[#BBBBBB] mt-[12px]"
-                    style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
-                  />
-                </div>
-
-                {/* Discount */}
-                <div className="flex flex-col">
-                  <label className="text-[#424242]" htmlFor="discount">
-                    Discount
-                  </label>
-                  <Input
-                    id="discount"
-                    value={discount}
-                    type="number"
-                    onChange={(e) => setDiscount(e.target.value === "" ? "" : Number(e.target.value))}
-                    placeholder="Enter Discount"
-                    className="h-[42px] text-[#666666] border-[1px] border-[#BBBBBB] mt-[12px]"
-                    style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
-                  />
-                </div>
-              </>
+              /* Charge */
+              <div className="flex flex-col">
+                <label className="text-[#424242]" htmlFor="charge">
+                  Charge
+                </label>
+                <Input
+                  id="charge"
+                  value={charge}
+                  type="number"
+                  min="0"
+                  onChange={(e) => setCharge(e.target.value === "" ? "" : Number(e.target.value))}
+                  placeholder="Enter Charge e.g. $0.5 per sq. ft."
+                  className="h-[42px] text-[#666666] border-[1px] border-[#BBBBBB] mt-[12px]"
+                  style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                />
+              </div>
             )}
 
             {/* Status */}
@@ -212,22 +195,6 @@ export default function AddAreaPopup({
                 />
               </div>
             </div>
-
-            {isOtherArea && (
-              /* Is Percentage */
-              <div className="flex items-center mt-2">
-                <input
-                  type="checkbox"
-                  id="isPercentage"
-                  checked={isPercentage}
-                  onChange={(e) => setIsPercentage(e.target.checked)}
-                  className="h-4 w-4 text-[#4290E9] border-gray-300 rounded mr-2"
-                />
-                <label htmlFor="isPercentage" className="text-[#424242]">
-                  Discount is percentage
-                </label>
-              </div>
-            )}
           </div>
 
           <hr className="w-full h-[1px] text-[#BBBBBB] mt-4" />
@@ -244,7 +211,7 @@ export default function AddAreaPopup({
             <Button
               type="button"
               onClick={handleSubmit}
-              disabled={!customTitle || (isOtherArea && (charge === "" || discount === "")) || isLoading}
+              disabled={!customTitle || (isOtherArea && charge === "") || isLoading}
               className="bg-[#424242] text-white hover:bg-[#333333] w-full md:w-[176px] h-[44px] font-[400] text-[20px] disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading ? <Loader2 className="animate-spin w-5 h-5" /> : (isEditMode ? "Update" : "Add")}

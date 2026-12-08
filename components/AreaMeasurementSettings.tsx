@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import { GripVertical, Loader2 } from "lucide-react";
 import { useAppContext } from "@/app/context/AppContext";
 import {
     GetTourSettings,
@@ -246,14 +246,7 @@ const AreaMeasurementSettings = React.forwardRef<
         }
     };
 
-    const handleMoveAreaInCategory = async (categoryIndex: number, direction: "up" | "down") => {
-        const targetCategoryIndex = direction === "up" ? categoryIndex - 1 : categoryIndex + 1;
-        if (targetCategoryIndex < 0 || targetCategoryIndex >= currentCategoryAreas.length) return;
-
-        const updatedCategoryList = [...currentCategoryAreas];
-        const [movedItem] = updatedCategoryList.splice(categoryIndex, 1);
-        updatedCategoryList.splice(targetCategoryIndex, 0, movedItem);
-
+    const handleReorderCategoryAreas = async (updatedCategoryList: AreaData[]) => {
         const otherCategoriesList = areas.filter((a) => getCategory(a.type) !== activeCategory);
         const newMasterAreas = [...otherCategoriesList, ...updatedCategoryList];
         setAreas(newMasterAreas);
@@ -274,38 +267,22 @@ const AreaMeasurementSettings = React.forwardRef<
         }
     };
 
+    const canSort = !readOnly && userType === "admin";
+
     const columns: ColumnDef<AreaData>[] = [
-        ...(!readOnly && userType === "admin"
+        ...(canSort
             ? [
                 {
                     id: "sort",
-                    header: "SORT",
-                    cell: ({ row }: { row: Row<AreaData> }) => {
-                        const index = currentCategoryAreas.findIndex((a: AreaData) => a.uuid === row.original.uuid);
-                        const currIndex = index !== -1 ? index : row.index;
-                        return (
-                            <div className="flex items-center gap-1">
-                                <button
-                                    type="button"
-                                    disabled={currIndex === 0}
-                                    onClick={() => handleMoveAreaInCategory(currIndex, "up")}
-                                    className="p-1 text-[#666666] hover:text-[#4290E9] disabled:opacity-30 disabled:hover:text-[#666666] transition-colors"
-                                    title="Move Up"
-                                >
-                                    <ChevronUp className="w-4 h-4" />
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={currIndex === currentCategoryAreas.length - 1}
-                                    onClick={() => handleMoveAreaInCategory(currIndex, "down")}
-                                    className="p-1 text-[#666666] hover:text-[#4290E9] disabled:opacity-30 disabled:hover:text-[#666666] transition-colors"
-                                    title="Move Down"
-                                >
-                                    <ChevronDown className="w-4 h-4" />
-                                </button>
-                            </div>
-                        );
-                    },
+                    header: "",
+                    cell: () => (
+                        <div
+                            className="flex items-center justify-center w-[24px] h-[24px] text-gray-400 hover:text-[#424242] cursor-grab active:cursor-grabbing select-none"
+                            title="Drag to reorder"
+                        >
+                            <GripVertical className="w-4 h-4" />
+                        </div>
+                    ),
                 },
             ]
             : []),
@@ -330,17 +307,6 @@ const AreaMeasurementSettings = React.forwardRef<
                     header: "CHARGE",
                     cell: ({ row }: { row: Row<AreaData> }) => (
                         <div className="text-[#666666]">${Number(row.original.charge || 0).toFixed(2)}</div>
-                    ),
-                },
-                {
-                    accessorKey: "discount",
-                    header: "DISCOUNT",
-                    cell: ({ row }: { row: Row<AreaData> }) => (
-                        <div className="text-[#666666]">
-                            {row.original.is_percentage
-                                ? `${row.original.discount}%`
-                                : `$${Number(row.original.discount || 0).toFixed(2)}`}
-                        </div>
                     ),
                 },
             ]
@@ -536,6 +502,7 @@ const AreaMeasurementSettings = React.forwardRef<
                         userType={userType || "admin"}
                         error={false}
                         autoResetPageIndex={false}
+                        onReorder={canSort ? handleReorderCategoryAreas : undefined}
                     />
                 </div>
             )}
