@@ -154,10 +154,12 @@ const TabloidPdfGenerator = async (
   const renderWidth  = bleedWidth  * 96; // 1656px
   const renderHeight = bleedHeight * 96; // 1080px
 
-  // Capture inline transforms from live DOM BEFORE cloning
+  // Capture inline transforms and natural dimensions from live DOM BEFORE cloning
   const liveImages = Array.from(section.querySelectorAll('img[alt="uploaded"]'));
   const capturedTransforms = liveImages.map((img) => ({
     inlineTransform: img.style.transform || '',
+    liveNatW: img.naturalWidth || 0,
+    liveNatH: img.naturalHeight || 0,
   }));
 
   const livePages = Array.from(section.querySelectorAll('.pdf-page'));
@@ -222,12 +224,12 @@ const TabloidPdfGenerator = async (
 
   // Fix uploaded img sizing so html2canvas captures without stretching
   const cloneImages = Array.from(clone.querySelectorAll('img[alt="uploaded"]'));
-  capturedTransforms.forEach(({ inlineTransform }, i) => {
+  capturedTransforms.forEach(({ inlineTransform, liveNatW, liveNatH }, i) => {
     const cloneImg = cloneImages[i];
     if (!cloneImg) return;
 
-    const natW = cloneImg.naturalWidth;
-    const natH = cloneImg.naturalHeight;
+    const natW = cloneImg.naturalWidth || liveNatW;
+    const natH = cloneImg.naturalHeight || liveNatH;
     if (!natW || !natH) return;
 
     const cloneContainer = cloneImg.closest('.relative.flex.items-center.justify-center') || cloneImg.parentElement;

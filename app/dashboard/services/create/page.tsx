@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { Plus, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, ArrowUp, ArrowDown, Info } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { SaveModal } from "@/components/SaveModal";
@@ -51,10 +51,12 @@ import DropdownActions from "@/components/DropdownActions";
 import { HexColorPicker } from "react-colorful";
 import { useUnsaved } from "@/app/context/UnsavedContext";
 import useUnsavedChangesWarning from "@/app/hooks/useUnsavedChangesWarning";
-import Link from "next/link";
 import ServicesSelector from "@/components/ServicesSelector";
 import { useAppContext } from "@/app/context/AppContext";
-import AreaMeasurementSettings from "@/components/AreaMeasurementSettings";
+import AreaMeasurementSettings, {
+  AreaCategory,
+  AreaMeasurementSettingsHandle,
+} from "@/components/AreaMeasurementSettings";
 
 interface ProductOption {
   uuid?: string;
@@ -273,6 +275,8 @@ const ServicesFrom = () => {
   const { isDirty, setIsDirty } = useUnsaved();
   useUnsavedChangesWarning(isDirty);
   const isPopulatingData = useRef(false);
+  const areaSettingsRef = useRef<AreaMeasurementSettingsHandle | null>(null);
+  const [activeAreaCategory, setActiveAreaCategory] = useState<AreaCategory>("Finished Area");
   const hasInitiallyRendered = useRef(false);
   const isPackageCategory = categoryObject?.name.toLowerCase() === "package";
   const headerRef = useRef<HTMLDivElement>(null);
@@ -2830,29 +2834,59 @@ Product Options{" "}
                   );
                 if (!isFloorplanService) return null;
                 return (
-                  <AccordionItem value="areas" className="!mt-0">
+                  <AccordionItem
+                    value="areas"
+                    className="!mt-4 rounded-md overflow-hidden border border-[#C5CCD6]"
+                  >
                     <AccordionTrigger
-                      className={`px-[14px] py-[19px] border-t-[1px] border-b-[1px] border-[#BBBBBB] h-[60px] text-[18px] font-[600] uppercase [&>svg]:w-6 [&>svg]:h-6 [&>svg]:stroke-[2] [&>svg]:text-current animate-none`}
+                      className={`px-[14px] py-[19px] border-b border-[#C5CCD6] h-[60px] text-[18px] font-[600] uppercase [&>svg]:w-6 [&>svg]:h-6 [&>svg]:stroke-[2] [&>svg]:text-current animate-none`}
                       style={{
-                        backgroundColor: headerBg,
+                        backgroundColor: "#DDE2E8",
                         color: roleSettings.pageTabColor,
                       }}
                     >
-                      <div className="flex items-center justify-between w-full">
-                        <p>AREAS & MEASUREMENT SETTINGS</p>
+                      <div className="flex items-center justify-between w-full gap-3">
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <p>AREAS & MEASUREMENT SETTINGS</p>
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold normal-case tracking-normal bg-[#DBEAFE] text-[#1E40AF] border border-[#93C5FD]">
+                            <Info className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
+                            Global Setting
+                          </span>
+                        </div>
                         {userType === "admin" && (
-                          <Link
-                            href="/dashboard/global-settings?tab=area-scheduling"
-                            onClick={(e) => e.stopPropagation()}
-                            className={`mr-[24px] px-4 py-1.5 rounded-md text-sm font-semibold font-raleway normal-case text-white ${userType}-bg hover:opacity-90 transition-opacity`}
+                          <div
+                            className="flex items-center gap-x-[10px] pr-[24px] cursor-pointer group shrink-0"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              areaSettingsRef.current?.openAddPopup();
+                            }}
                           >
-                            Add or Update an Area
-                          </Link>
+                            <p className="text-base font-semibold font-raleway normal-case group-hover:underline transition-all duration-200">
+                              + Add{" "}
+                              {activeAreaCategory === "Finished Area"
+                                ? "Finished Area"
+                                : activeAreaCategory === "Sub Area"
+                                  ? "Sub Area"
+                                  : "Other Area"}
+                            </p>
+                            <Plus
+                              className={`w-[18px] h-[18px] ${userType}-bg text-white rounded-sm transition-transform duration-300 group-hover:rotate-90`}
+                            />
+                          </div>
                         )}
                       </div>
                     </AccordionTrigger>
-                    <AccordionContent className="rounded-b-lg pb-0 pt-4 px-4">
-                      <AreaMeasurementSettings readOnly />
+                    <AccordionContent className="rounded-b-md pb-4 pt-4 px-4 bg-[#ECEFF3]">
+                      <div className="mb-4 flex items-center gap-2.5 px-3.5 py-2.5 rounded-md border border-[#93C5FD] bg-[#DBEAFE] text-xs font-medium text-[#1E3A8A]">
+                        <Info className="w-4 h-4 shrink-0 text-[#2563EB]" />
+                        <span>
+                          <strong>Global Settings:</strong> Changes made here (adding, editing, reordering, or toggling areas and allowances) apply globally across all floorplan services, not just this service.
+                        </span>
+                      </div>
+                      <AreaMeasurementSettings
+                        ref={areaSettingsRef}
+                        onCategoryChange={setActiveAreaCategory}
+                      />
                     </AccordionContent>
                   </AccordionItem>
                 );
