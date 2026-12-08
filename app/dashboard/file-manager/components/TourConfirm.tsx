@@ -1075,13 +1075,13 @@ const TourConfirm = ({
                         : "text-[#1b365d]"
                     }`}
                     style={
-                      activeTab === "Home"
-                        ? {
-                            textShadow:
-                              "0px 3px 10px rgba(0, 0, 0, 0.4), 0px 1px 4px rgba(0, 0, 0, 0.4)",
-                          }
-                        : tourAppearance?.pageText
-                          ? { color: tourAppearance.pageText }
+                      tourAppearance?.pageText
+                        ? { color: tourAppearance.pageText }
+                        : activeTab === "Home"
+                          ? {
+                              textShadow:
+                                "0px 3px 10px rgba(0, 0, 0, 0.4), 0px 1px 4px rgba(0, 0, 0, 0.4)",
+                            }
                           : undefined
                     }
                   >
@@ -1095,13 +1095,13 @@ const TourConfirm = ({
                         : "text-gray-600"
                     }`}
                     style={
-                      activeTab === "Home"
-                        ? {
-                            textShadow:
-                              "0px 2px 6px rgba(0, 0, 0, 0.35), 0px 1px 3px rgba(0, 0, 0, 0.35)",
-                          }
-                        : tourAppearance?.pageText
-                          ? { color: tourAppearance.pageText, opacity: 0.85 }
+                      tourAppearance?.pageText
+                        ? { color: tourAppearance.pageText, opacity: 0.85 }
+                        : activeTab === "Home"
+                          ? {
+                              textShadow:
+                                "0px 2px 6px rgba(0, 0, 0, 0.35), 0px 1px 3px rgba(0, 0, 0, 0.35)",
+                            }
                           : undefined
                     }
                   >
@@ -1405,13 +1405,37 @@ const TourConfirm = ({
                           key={index}
                           className="bg-white/90 backdrop-blur-md rounded-2xl p-4 border border-gray-200/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all flex flex-col items-center justify-center gap-2"
                         >
-                          <div className="w-10 h-10 rounded-full bg-[#1b365d]/5 flex items-center justify-center text-[#1b365d] shrink-0">
+                          <div
+                            className="w-10 h-10 rounded-full bg-[#1b365d]/5 flex items-center justify-center text-[#1b365d] shrink-0"
+                            style={
+                              tourAppearance?.pageTabColor
+                                ? {
+                                    backgroundColor: `${tourAppearance.pageTabColor}15`,
+                                    color: tourAppearance.pageTabColor,
+                                  }
+                                : undefined
+                            }
+                          >
                             {item.icon}
                           </div>
-                          <span className="text-[11px] font-bold text-gray-400 font-alexandria uppercase tracking-wider">
+                          <span
+                            className="text-[11px] font-bold text-gray-400 font-alexandria uppercase tracking-wider"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText, opacity: 0.6 }
+                                : undefined
+                            }
+                          >
                             {item.label}
                           </span>
-                          <span className="text-[15px] font-bold text-[#1b365d] font-alexandria uppercase">
+                          <span
+                            className="text-[15px] font-bold text-[#1b365d] font-alexandria uppercase"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText }
+                                : undefined
+                            }
+                          >
                             {item.value}
                           </span>
                         </div>
@@ -1441,15 +1465,36 @@ const TourConfirm = ({
                           ) : null}
 
                           <div className="text-left w-full flex flex-col gap-2 items-center md:items-start">
-                            <span className="text-xs font-bold text-gray-400 font-alexandria uppercase tracking-widest">
+                            <span
+                              className="text-xs font-bold text-gray-400 font-alexandria uppercase tracking-widest"
+                              style={
+                                tourAppearance?.pageText
+                                  ? { color: tourAppearance.pageText, opacity: 0.6 }
+                                  : undefined
+                              }
+                            >
                               {coAgentsList.length > 0 ? "Primary Listing Agent" : "Listing Agent"}
                             </span>
-                            <h3 className="text-xl sm:text-2xl font-bold text-[#1b365d] font-alexandria">
+                            <h3
+                              className="text-xl sm:text-2xl font-bold text-[#1b365d] font-alexandria"
+                              style={
+                                tourAppearance?.pageText
+                                  ? { color: tourAppearance.pageText }
+                                  : undefined
+                              }
+                            >
                               {orderData?.agent?.first_name}{" "}
                               {orderData?.agent?.last_name}
                             </h3>
                             {orderData?.agent?.company_name && (
-                              <p className="text-sm font-medium italic text-gray-600 font-alexandria">
+                              <p
+                                className="text-sm font-medium italic text-gray-600 font-alexandria"
+                                style={
+                                  tourAppearance?.pageText
+                                    ? { color: tourAppearance.pageText, opacity: 0.75 }
+                                    : undefined
+                                }
+                              >
                                 {orderData.agent.company_name}
                               </p>
                             )}
@@ -1458,6 +1503,11 @@ const TourConfirm = ({
                               <a
                                 href={`tel:${orderData.agent.primary_phone}`}
                                 className="text-base font-semibold text-[#2b6cb0] hover:underline font-alexandria mt-1 flex items-center gap-2"
+                                style={
+                                  tourAppearance?.pageTabColor
+                                    ? { color: tourAppearance.pageTabColor }
+                                    : undefined
+                                }
                               >
                                 <Phone size={16} />
                                 <span>{orderData.agent.primary_phone}</span>
@@ -1468,6 +1518,11 @@ const TourConfirm = ({
                               <a
                                 href={orderData.agent.website}
                                 className="text-xs text-gray-500 hover:text-[#2b6cb0] break-all font-alexandria hover:underline mt-0.5"
+                                style={
+                                  tourAppearance?.pageText
+                                    ? { color: tourAppearance.pageText, opacity: 0.65 }
+                                    : undefined
+                                }
                                 target="_blank"
                                 rel="noreferrer"
                               >
@@ -1520,11 +1575,25 @@ const TourConfirm = ({
                                 <span className="text-xs font-bold text-purple-600 font-alexandria uppercase tracking-widest">
                                   Co-Listing Agent
                                 </span>
-                                <h3 className="text-xl font-bold text-[#1b365d] font-alexandria">
+                                <h3
+                                  className="text-xl font-bold text-[#1b365d] font-alexandria"
+                                  style={
+                                    tourAppearance?.pageText
+                                      ? { color: tourAppearance.pageText }
+                                      : undefined
+                                  }
+                                >
                                   {coName}
                                 </h3>
                                 {coCompany && (
-                                  <p className="text-sm font-medium italic text-gray-600 font-alexandria">
+                                  <p
+                                    className="text-sm font-medium italic text-gray-600 font-alexandria"
+                                    style={
+                                      tourAppearance?.pageText
+                                        ? { color: tourAppearance.pageText, opacity: 0.75 }
+                                        : undefined
+                                    }
+                                  >
                                     {coCompany}
                                   </p>
                                 )}
@@ -1560,12 +1629,33 @@ const TourConfirm = ({
                     >
                       <div className="flex flex-col gap-4">
                         <div className="flex items-center gap-2 border-b border-gray-100 pb-3">
-                          <FileText className="text-[#1b365d] w-5 h-5" />
-                          <h2 className="text-lg font-bold text-[#1b365d] font-alexandria uppercase tracking-wide">
+                          <FileText
+                            className="text-[#1b365d] w-5 h-5"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText }
+                                : undefined
+                            }
+                          />
+                          <h2
+                            className="text-lg font-bold text-[#1b365d] font-alexandria uppercase tracking-wide"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText }
+                                : undefined
+                            }
+                          >
                             About The Property
                           </h2>
                         </div>
-                        <p className="text-sm sm:text-base text-gray-700 font-alexandria leading-relaxed whitespace-pre-line">
+                        <p
+                          className="text-sm sm:text-base text-gray-700 font-alexandria leading-relaxed whitespace-pre-line"
+                          style={
+                            tourAppearance?.pageText
+                              ? { color: tourAppearance.pageText, opacity: 0.85 }
+                              : undefined
+                          }
+                        >
                           {orderData?.property.description ||
                             "No description available."}
                         </p>
@@ -1681,13 +1771,25 @@ const TourConfirm = ({
 
                   {/* Share icons */}
                   <div className="bg-white rounded-2xl p-6 border border-gray-200/80 shadow-sm flex flex-col items-center gap-3">
-                    <span className="text-xs font-bold text-gray-400 font-alexandria uppercase tracking-widest">
+                    <span
+                      className="text-xs font-bold text-gray-400 font-alexandria uppercase tracking-widest"
+                      style={
+                        tourAppearance?.pageText
+                          ? { color: tourAppearance.pageText, opacity: 0.6 }
+                          : undefined
+                      }
+                    >
                       Share Property
                     </span>
                     <div className="flex items-center gap-4">
                       <a
                         href={`mailto:?subject=${encodeURIComponent(orderData?.property_address || "")}&body=${encodeURIComponent(currentPath)}`}
                         className="w-11 h-11 rounded-full bg-[#1b365d] hover:bg-[#2b6cb0] flex items-center justify-center text-white hover:scale-105 transition-all shadow-sm"
+                        style={
+                          tourAppearance?.pageTabColor
+                            ? { backgroundColor: tourAppearance.pageTabColor }
+                            : undefined
+                        }
                         title="Share via Email"
                       >
                         <Mail size={18} />
@@ -1697,6 +1799,11 @@ const TourConfirm = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="w-11 h-11 rounded-full bg-[#1b365d] hover:bg-[#2b6cb0] flex items-center justify-center text-white hover:scale-105 transition-all shadow-sm"
+                        style={
+                          tourAppearance?.pageTabColor
+                            ? { backgroundColor: tourAppearance.pageTabColor }
+                            : undefined
+                        }
                         title="Share on Facebook"
                       >
                         <svg
@@ -1711,6 +1818,11 @@ const TourConfirm = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="w-11 h-11 rounded-full bg-[#1b365d] hover:bg-[#2b6cb0] flex items-center justify-center text-white hover:scale-105 transition-all shadow-sm"
+                        style={
+                          tourAppearance?.pageTabColor
+                            ? { backgroundColor: tourAppearance.pageTabColor }
+                            : undefined
+                        }
                         title="Share on Twitter"
                       >
                         <svg
@@ -1736,6 +1848,11 @@ const TourConfirm = ({
                           }
                         }}
                         className="w-11 h-11 rounded-full bg-[#1b365d] hover:bg-[#2b6cb0] flex items-center justify-center text-white hover:scale-105 transition-all shadow-sm"
+                        style={
+                          tourAppearance?.pageTabColor
+                            ? { backgroundColor: tourAppearance.pageTabColor }
+                            : undefined
+                        }
                         title="Share"
                       >
                         <span className="text-xl font-bold">+</span>
@@ -1745,7 +1862,14 @@ const TourConfirm = ({
 
                   {/* Map */}
                   <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200/80 shadow-sm flex flex-col gap-4">
-                    <h3 className="text-center text-lg font-bold text-[#1b365d] font-alexandria uppercase tracking-wide">
+                    <h3
+                      className="text-center text-lg font-bold text-[#1b365d] font-alexandria uppercase tracking-wide"
+                      style={
+                        tourAppearance?.pageText
+                          ? { color: tourAppearance.pageText }
+                          : undefined
+                      }
+                    >
                       Location Map
                     </h3>
                     <div className="w-full h-[480px] bg-gray-100 rounded-xl overflow-hidden border border-gray-200">
@@ -1800,14 +1924,35 @@ const TourConfirm = ({
 
                       {/* Agent Info */}
                       <div className="flex flex-col items-center sm:items-start text-center sm:text-left gap-2.5 text-[#424242] flex-1">
-                        <span className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">
+                        <span
+                          className="text-[11px] font-bold text-gray-400 uppercase tracking-widest"
+                          style={
+                            tourAppearance?.pageText
+                              ? { color: tourAppearance.pageText, opacity: 0.6 }
+                              : undefined
+                          }
+                        >
                           {coAgentsList.length > 0 ? "Listing Agent" : "Presented By"}
                         </span>
-                        <h3 className="text-xl font-semibold text-[#1b365d]">
+                        <h3
+                          className="text-xl font-semibold text-[#1b365d]"
+                          style={
+                            tourAppearance?.pageText
+                              ? { color: tourAppearance.pageText }
+                              : undefined
+                          }
+                        >
                           {orderData?.agent.first_name}{" "}
                           {orderData?.agent.last_name}
                         </h3>
-                        <p className="text-sm italic text-gray-600">
+                        <p
+                          className="text-sm italic text-gray-600"
+                          style={
+                            tourAppearance?.pageText
+                              ? { color: tourAppearance.pageText, opacity: 0.75 }
+                              : undefined
+                          }
+                        >
                           {orderData?.agent.company_name || ""}
                         </p>
 
@@ -1884,11 +2029,25 @@ const TourConfirm = ({
                             <span className="text-[11px] font-bold text-purple-600 uppercase tracking-widest">
                               Co-Listing Agent
                             </span>
-                            <h3 className="text-xl font-semibold text-[#1b365d]">
+                            <h3
+                              className="text-xl font-semibold text-[#1b365d]"
+                              style={
+                                tourAppearance?.pageText
+                                  ? { color: tourAppearance.pageText }
+                                  : undefined
+                              }
+                            >
                               {coName}
                             </h3>
                             {coCompany && (
-                              <p className="text-sm italic text-gray-600">
+                              <p
+                                className="text-sm italic text-gray-600"
+                                style={
+                                  tourAppearance?.pageText
+                                    ? { color: tourAppearance.pageText, opacity: 0.75 }
+                                    : undefined
+                                }
+                              >
                                 {coCompany}
                               </p>
                             )}
@@ -1936,8 +2095,22 @@ const TourConfirm = ({
                       {/* Gallery Toolbar */}
                       <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm mb-6">
                         <div className="flex items-center gap-2.5">
-                          <ImageIcon className="text-[#1b365d] w-5 h-5" />
-                          <span className="font-bold text-[#1b365d] text-base md:text-lg font-alexandria">
+                          <ImageIcon
+                            className="text-[#1b365d] w-5 h-5"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText }
+                                : undefined
+                            }
+                          />
+                          <span
+                            className="font-bold text-[#1b365d] text-base md:text-lg font-alexandria"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText }
+                                : undefined
+                            }
+                          >
                             Photo Gallery
                           </span>
                           <span className="text-xs bg-gray-100 text-gray-600 font-semibold px-2.5 py-0.5 rounded-full font-alexandria">
@@ -2360,7 +2533,14 @@ const TourConfirm = ({
                         (currentVideoFiles?.length || 0) >
                         1 && (
                         <div className="w-full max-w-5xl mt-8">
-                          <h3 className="text-lg font-bold text-[#1b365d] mb-4">
+                          <h3
+                            className="text-lg font-bold text-[#1b365d] mb-4"
+                            style={
+                              tourAppearance?.pageText
+                                ? { color: tourAppearance.pageText }
+                                : undefined
+                            }
+                          >
                             All Videos (
                             {selectedVideoFiles.length +
                               (currentVideoFiles?.length || 0)}
@@ -2379,6 +2559,11 @@ const TourConfirm = ({
                                       ? "border-[#1b365d] ring-2 ring-[#1b365d]/20 scale-[1.02]"
                                       : "border-gray-200 hover:border-gray-400 hover:scale-[1.01]"
                                   }`}
+                                  style={
+                                    isSelected && activeTabColor
+                                      ? { borderColor: activeTabColor }
+                                      : undefined
+                                  }
                                 >
                                   <video
                                     src={thumbSrc}
@@ -2391,6 +2576,11 @@ const TourConfirm = ({
                                           ? "bg-[#1b365d] text-white"
                                           : "bg-white/90 text-[#1b365d] group-hover:scale-110"
                                       }`}
+                                      style={
+                                        isSelected && activeTabColor
+                                          ? { backgroundColor: activeTabColor }
+                                          : undefined
+                                      }
                                     >
                                       <Play size={18} />
                                     </div>
@@ -2414,6 +2604,11 @@ const TourConfirm = ({
                                       ? "border-[#1b365d] ring-2 ring-[#1b365d]/20 scale-[1.02]"
                                       : "border-gray-200 hover:border-gray-400 hover:scale-[1.01]"
                                   }`}
+                                  style={
+                                    isSelected && activeTabColor
+                                      ? { borderColor: activeTabColor }
+                                      : undefined
+                                  }
                                 >
                                   {file.is_processing ? (
                                     <div className="w-full h-full flex flex-col gap-2 items-center justify-center bg-gray-200">
@@ -2443,6 +2638,11 @@ const TourConfirm = ({
                                               ? "bg-[#1b365d] text-white"
                                               : "bg-white/90 text-[#1b365d] group-hover:scale-110"
                                           }`}
+                                          style={
+                                            isSelected && activeTabColor
+                                              ? { backgroundColor: activeTabColor }
+                                              : undefined
+                                          }
                                         >
                                           <Play size={18} />
                                         </div>

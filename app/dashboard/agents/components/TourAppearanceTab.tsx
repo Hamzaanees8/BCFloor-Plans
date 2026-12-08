@@ -423,29 +423,13 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
               <div className="flex flex-col items-center text-center bg-transparent px-2 py-1">
                 <span
                   className="font-bold text-[18px] md:text-[24px] leading-tight tracking-wide"
-                  style={
-                    previewTab === "Home"
-                      ? {
-                          color: "#FFFFFF",
-                          textShadow:
-                            "0px 3px 10px rgba(0, 0, 0, 0.45), 0px 1px 4px rgba(0, 0, 0, 0.45)",
-                        }
-                      : { color: appearance.pageText }
-                  }
+                  style={{ color: appearance.pageText }}
                 >
                   11815 173 Avenue North West
                 </span>
                 <span
                   className="font-semibold text-[11px] md:text-[13px] leading-tight mt-0.5"
-                  style={
-                    previewTab === "Home"
-                      ? {
-                          color: "rgba(255,255,255,0.95)",
-                          textShadow:
-                            "0px 2px 6px rgba(0, 0, 0, 0.4), 0px 1px 3px rgba(0, 0, 0, 0.4)",
-                        }
-                      : { color: appearance.pageText, opacity: 0.85 }
-                  }
+                  style={{ color: appearance.pageText, opacity: 0.85 }}
                 >
                   Edmonton, AB
                 </span>

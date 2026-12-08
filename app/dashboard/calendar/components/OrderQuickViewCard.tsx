@@ -353,29 +353,33 @@ export default function OrderQuickViewCard({
               ) : null}
             </div>
           </div>
-          <div className="flex items-center space-x-[18px]">
-            <Mail className="w-[24px] text-[#666666]" strokeWidth={1} />
-            <span
-              className={`hover:underline text-[15px] font-[400] leading-[32px] ${userType}-text`}
-            >
-              {OrderVendor?.email}
-            </span>
-          </div>
-          {OrderVendor?.primary_phone && (
-            <div className="flex items-center space-x-[18px]">
-              <Phone className="w-[24px] text-[#666666]" strokeWidth={1} />
-              <span className="text-[15px] font-[400] text-[#666666] leading-[32px]">
-                {OrderVendor?.primary_phone}
-              </span>
-            </div>
-          )}
-          {OrderVendor?.secondary_phone && (
-            <div className="flex items-center space-x-[18px]">
-              <Smartphone className="w-[24px] text-[#666666]" strokeWidth={1} />
-              <span className="text-[15px] font-[400] text-[#666666] leading-[32px]">
-                {OrderVendor?.secondary_phone}
-              </span>
-            </div>
+          {userType !== "agent" && (
+            <>
+              <div className="flex items-center space-x-[18px]">
+                <Mail className="w-[24px] text-[#666666]" strokeWidth={1} />
+                <span
+                  className={`hover:underline text-[15px] font-[400] leading-[32px] ${userType}-text`}
+                >
+                  {OrderVendor?.email}
+                </span>
+              </div>
+              {OrderVendor?.primary_phone && (
+                <div className="flex items-center space-x-[18px]">
+                  <Phone className="w-[24px] text-[#666666]" strokeWidth={1} />
+                  <span className="text-[15px] font-[400] text-[#666666] leading-[32px]">
+                    {OrderVendor?.primary_phone}
+                  </span>
+                </div>
+              )}
+              {OrderVendor?.secondary_phone && (
+                <div className="flex items-center space-x-[18px]">
+                  <Smartphone className="w-[24px] text-[#666666]" strokeWidth={1} />
+                  <span className="text-[15px] font-[400] text-[#666666] leading-[32px]">
+                    {OrderVendor?.secondary_phone}
+                  </span>
+                </div>
+              )}
+            </>
           )}
           <div className="grid grid-cols-1 gap-y-[0px]">
             <span className="text-[#8E8E8E] text-[10px] font-[700]">
