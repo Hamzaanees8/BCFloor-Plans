@@ -1160,37 +1160,53 @@ const CreateFeatureSheet = forwardRef<
   /**
    * Test Helper: Fill whole sheet's fields with appropriate text according to that property
    */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const handleAutoFillTestData = () => {
     try {
       const prop = orderData?.property;
       const agent = orderData?.agent;
 
       // Price
-      const rawPrice = prop?.listing_price ? String(prop.listing_price).trim() : "";
-      const priceFormatted = rawPrice ? (rawPrice.startsWith("$") ? rawPrice : `${rawPrice}`) : "$1,498,000";
+      const rawPrice = prop?.listing_price
+        ? String(prop.listing_price).trim()
+        : "";
+      const priceFormatted = rawPrice
+        ? rawPrice.startsWith("$")
+          ? rawPrice
+          : `${rawPrice}`
+        : "$1,498,000";
 
       // Agent Info
-      const agentName = `${agent?.first_name || ""} ${agent?.last_name || ""}`.trim() || "Sarah Jenkins";
+      const agentName =
+        `${agent?.first_name || ""} ${agent?.last_name || ""}`.trim() ||
+        "Sarah Jenkins";
       const agentEmail = agent?.email || "sarah.jenkins@realtyexecutives.com";
       const agentPhone = agent?.primary_phone || "604.555.0199";
       const company = agent?.company_name || "Prestige Real Estate Group";
 
       // Address Fields
-      const rawStreet = prop?.address || (orderData as any)?.property_address?.split(",")[0] || "16405 100 Avenue Northwest";
+      const rawStreet =
+        prop?.address ||
+        (orderData as any)?.property_address?.split(",")[0] ||
+        "16405 100 Avenue Northwest";
       let streetAddress = rawStreet.trim();
       let suiteNumber = prop?.suite ? String(prop.suite).trim() : "101";
-      const mlsNumber = prop?.mls_number ? String(prop.mls_number).trim() : "0000-0000";
+      const mlsNumber = prop?.mls_number
+        ? String(prop.mls_number).trim()
+        : "0000-0000";
 
       // Detect suite prefix in address
-      const suiteMatch = streetAddress.match(/^(?:#\s*|suite\s*|unit\s*)?(\d+[A-Za-z]?)\s*[-–—]\s*(.*)$/i);
+      const suiteMatch = streetAddress.match(
+        /^(?:#\s*|suite\s*|unit\s*)?(\d+[A-Za-z]?)\s*[-–—]\s*(.*)$/i,
+      );
       if (suiteMatch) {
         if (!suiteNumber || suiteNumber === "101") suiteNumber = suiteMatch[1];
         streetAddress = suiteMatch[2].trim();
       }
 
       // Check 2-number vs 1-number
-      const twoNumMatch = streetAddress.match(/^(\d+[A-Za-z]?)\s+(\d+(?:st|nd|rd|th|[A-Za-z])?)\s+(.+)$/i);
+      const twoNumMatch = streetAddress.match(
+        /^(\d+[A-Za-z]?)\s+(\d+(?:st|nd|rd|th|[A-Za-z])?)\s+(.+)$/i,
+      );
       const oneNumMatch = streetAddress.match(/^(\d+[A-Za-z]?)\s+(.+)$/);
       let parsedCode = mlsNumber;
       let parsedStreetNum = "100";
@@ -1211,24 +1227,41 @@ const CreateFeatureSheet = forwardRef<
       const cityParts: string[] = [];
       if (prop?.city) cityParts.push(String(prop.city).trim());
       if (prop?.province) cityParts.push(String(prop.province).trim());
-      if (prop?.country && prop.country !== "CA" && prop.country !== "Canada") cityParts.push(String(prop.country).trim());
+      if (prop?.country && prop.country !== "CA" && prop.country !== "Canada")
+        cityParts.push(String(prop.country).trim());
       if (prop?.postal_code) cityParts.push(String(prop.postal_code).trim());
       let cityLineFormatted = cityParts.join(", ") || "Edmonton, AB T5P 4Y2";
-      cityLineFormatted = cityLineFormatted.replace(/,\s*(?:CA|Canada)\s*,?/gi, ", ").replace(/,\s*,+/g, ", ").trim();
+      cityLineFormatted = cityLineFormatted
+        .replace(/,\s*(?:CA|Canada)\s*,?/gi, ", ")
+        .replace(/,\s*,+/g, ", ")
+        .trim();
 
       const isListing = [
-        "BCFPStandard13", "BCFPStandard15", "BCFPStandard16", "BCFPStandard17",
-        "BCFPStandard18", "BCFPStandard19", "BCFPStandard20", "BCFPStandard21", "BCFPStandard22"
+        "BCFPStandard13",
+        "BCFPStandard15",
+        "BCFPStandard16",
+        "BCFPStandard17",
+        "BCFPStandard18",
+        "BCFPStandard19",
+        "BCFPStandard20",
+        "BCFPStandard21",
+        "BCFPStandard22",
       ].includes(selectedTemplate || "");
 
-      const suiteVal = (!suiteNumber || suiteNumber === "0") ? "" : suiteNumber;
+      const suiteVal = !suiteNumber || suiteNumber === "0" ? "" : suiteNumber;
 
       // Specs
       const bedrooms = prop?.bedrooms ? String(prop.bedrooms).trim() : "4";
       const bathrooms = prop?.bathrooms ? String(prop.bathrooms).trim() : "3.5";
-      const sqft = prop?.square_footage ? String(prop.square_footage).trim() : "2,850";
-      const builtYear = prop?.year_constructed ? String(prop.year_constructed).trim() : "2021";
-      const propDescription = prop?.description?.trim() || "Exquisite contemporary home crafted with meticulous attention to detail. Featuring an expansive open floor plan, soaring ceilings, chef-inspired kitchen with premium quartz island, and seamless indoor-outdoor living.";
+      const sqft = prop?.square_footage
+        ? String(prop.square_footage).trim()
+        : "2,850";
+      const builtYear = prop?.year_constructed
+        ? String(prop.year_constructed).trim()
+        : "2021";
+      const propDescription =
+        prop?.description?.trim() ||
+        "Exquisite contemporary home crafted with meticulous attention to detail. Featuring an expansive open floor plan, soaring ceilings, chef-inspired kitchen with premium quartz island, and seamless indoor-outdoor living.";
 
       const testPayload: any = {
         id: 0,
@@ -1249,16 +1282,31 @@ const CreateFeatureSheet = forwardRef<
           propertyNotesTitle: { value: isListing ? suiteVal : streetAddress },
           propertyNotesDescription: { value: propDescription },
           expandedDetail1Title: { value: "BY-LAW RESTRICTIONS:" },
-          expandedDetail1Description: { value: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)" },
+          expandedDetail1Description: {
+            value: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)",
+          },
           expandedDetail2Title: { value: "MAINT. FEES:" },
           expandedDetail2Description: { value: "$485.00" },
           expandedDetail3Title: { value: "MAINT. FEES INCLUDE:" },
-          expandedDetail3Description: { value: "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water" },
+          expandedDetail3Description: {
+            value:
+              "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water",
+          },
           expandedDetail4Title: { value: "FEATURES INCLUDED:" },
-          expandedDetail4Description: { value: "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security" },
+          expandedDetail4Description: {
+            value:
+              "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security",
+          },
           keyHighlightLabel: { value: "SITE INFLUENCES:" },
           keyHighlights: {
-            value: ["Central Location", "Golf Course Nearby", "Marina Nearby", "Private Setting", "Recreation Nearby", "Shopping Nearby"]
+            value: [
+              "Central Location",
+              "Golf Course Nearby",
+              "Marina Nearby",
+              "Private Setting",
+              "Recreation Nearby",
+              "Shopping Nearby",
+            ],
           },
           otherDetails: {
             bedroom: { value: bedrooms },
@@ -1278,34 +1326,84 @@ const CreateFeatureSheet = forwardRef<
             suite: { value: suiteVal },
             propertyName: { value: company },
             headline: { value: "EXCEPTIONAL ARCHITECTURAL MASTERPIECE" },
-            amenities: { value: "Clubhouse, Exercise Centre, In Suite Laundry, Storage, Swirlpool/Hot Tub" },
-            view: { value: "Panoramic City, Water & North Shore Mountain Views" },
-            byLawRestrictions: { value: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)" },
+            amenities: {
+              value:
+                "Clubhouse, Exercise Centre, In Suite Laundry, Storage, Swirlpool/Hot Tub",
+            },
+            view: {
+              value: "Panoramic City, Water & North Shore Mountain Views",
+            },
+            byLawRestrictions: {
+              value: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)",
+            },
             maintFees: { value: "$485.00" },
             maintenanceFees: { value: "$485.00" },
-            maintFeesInclude: { value: "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water" },
-            maintenanceFeesInclude: { value: "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water" },
-            featuresIncluded: { value: "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security" },
-            siteInfluences: { value: "Central Location, Golf Course Nearby, Marina Nearby, Private Setting, Recreation Nearby, Shopping Nearby" },
+            maintFeesInclude: {
+              value:
+                "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water",
+            },
+            maintenanceFeesInclude: {
+              value:
+                "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water",
+            },
+            featuresIncluded: {
+              value:
+                "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security",
+            },
+            siteInfluences: {
+              value:
+                "Central Location, Golf Course Nearby, Marina Nearby, Private Setting, Recreation Nearby, Shopping Nearby",
+            },
             roadLabelBefore: { value: parsedStreetNum },
             roadLabelAfter: { value: parsedStreetName },
             addressHash: { value: "#" },
             page2AddressHash: { value: "#" },
-            disclaimerText: { value: "All information deemed reliable but not guaranteed and should be independently verified. All properties are subject to prior sale, change or withdrawal. Neither listing broker(s) nor BC Floor Plans shall be responsible for any typographical errors, misinformation, misprints and shall be held totally harmless." },
+            disclaimerText: {
+              value:
+                "All information deemed reliable but not guaranteed and should be independently verified. All properties are subject to prior sale, change or withdrawal. Neither listing broker(s) nor BC Floor Plans shall be responsible for any typographical errors, misinformation, misprints and shall be held totally harmless.",
+            },
             _leftDetailFields: [
-              { id: "byLawRestrictions", title: "BY-LAW RESTRICTIONS:", value: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)" },
+              {
+                id: "byLawRestrictions",
+                title: "BY-LAW RESTRICTIONS:",
+                value: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)",
+              },
               { id: "maintFees", title: "MAINT. FEES:", value: "$485.00" },
-              { id: "maintFeesInclude", title: "MAINT. FEES INCLUDE:", value: "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water" },
-              { id: "featuresIncluded", title: "FEATURES INCLUDED:", value: "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security" },
+              {
+                id: "maintFeesInclude",
+                title: "MAINT. FEES INCLUDE:",
+                value:
+                  "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water",
+              },
+              {
+                id: "featuresIncluded",
+                title: "FEATURES INCLUDED:",
+                value:
+                  "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security",
+              },
             ],
             _rightDetailFields: [
-              { id: "siteInfluences", title: "SITE INFLUENCES:", value: "Central Location, Golf Course Nearby, Marina Nearby, Private Setting, Recreation Nearby, Shopping Nearby" },
-              { id: "amenities", title: "AMENITIES:", value: "Clubhouse, Exercise Centre, In Suite Laundry, Storage, Swirlpool/Hot Tub" },
-              { id: "view", title: "VIEW:", value: "Panoramic City, Water & North Shore Mountain Views" },
-            ]
-          }
+              {
+                id: "siteInfluences",
+                title: "SITE INFLUENCES:",
+                value:
+                  "Central Location, Golf Course Nearby, Marina Nearby, Private Setting, Recreation Nearby, Shopping Nearby",
+              },
+              {
+                id: "amenities",
+                title: "AMENITIES:",
+                value:
+                  "Clubhouse, Exercise Centre, In Suite Laundry, Storage, Swirlpool/Hot Tub",
+              },
+              {
+                id: "view",
+                title: "VIEW:",
+                value: "Panoramic City, Water & North Shore Mountain Views",
+              },
+            ],
+          },
         },
-        images: []
+        images: [],
       };
 
       // 1. Update active component
@@ -1333,17 +1431,23 @@ const CreateFeatureSheet = forwardRef<
         sqft: sqft,
         builtYear: builtYear,
         description: propDescription,
-        byLawRestrictions: "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)",
+        byLawRestrictions:
+          "Pets Allowed w/Rest., Rentals Allowed (Min 30 Days)",
         maintenanceFees: "$485.00",
-        maintenanceFeesInclude: "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water",
-        featuresIncluded: "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security",
-        siteInfluences: "Central Location, Golf Course Nearby, Marina Nearby, Private Setting, Recreation Nearby, Shopping Nearby",
-        amenities: "Clubhouse, Exercise Centre, In Suite Laundry, Storage, Swirlpool/Hot Tub",
+        maintenanceFeesInclude:
+          "Caretaker, Gardening, Garbage Pickup, Management, Recreation Facility, Water",
+        featuresIncluded:
+          "Air Conditioning, ClthWsh/Dryr/Frdg/Stve/DW, Microwave, Security",
+        siteInfluences:
+          "Central Location, Golf Course Nearby, Marina Nearby, Private Setting, Recreation Nearby, Shopping Nearby",
+        amenities:
+          "Clubhouse, Exercise Centre, In Suite Laundry, Storage, Swirlpool/Hot Tub",
         view: "Panoramic City, Water & North Shore Mountain Views",
         headline: "EXCEPTIONAL ARCHITECTURAL MASTERPIECE",
         roadLabelBefore: parsedStreetNum,
         roadLabelAfter: parsedStreetName,
-        disclaimerText: "All information deemed reliable but not guaranteed and should be independently verified. All properties are subject to prior sale, change or withdrawal. Neither listing broker(s) nor BC Floor Plans shall be responsible for any typographical errors, misinformation, misprints and shall be held totally harmless."
+        disclaimerText:
+          "All information deemed reliable but not guaranteed and should be independently verified. All properties are subject to prior sale, change or withdrawal. Neither listing broker(s) nor BC Floor Plans shall be responsible for any typographical errors, misinformation, misprints and shall be held totally harmless.",
       });
 
       setHasUnsavedChanges(true);
@@ -2081,9 +2185,15 @@ const CreateFeatureSheet = forwardRef<
 
   const pdfSectionWidth = isCurrentTabloid
     ? previewMode === "preview"
-      ? showBleed ? "17.25in" : "17in"
-      : showBleed ? "calc(17.25in * 0.55)" : "calc(17in * 0.55)"
-    : showBleed ? "8.75in" : "8.5in";
+      ? showBleed
+        ? "17.25in"
+        : "17in"
+      : showBleed
+        ? "calc(17.25in * 0.55)"
+        : "calc(17in * 0.55)"
+    : showBleed
+      ? "8.75in"
+      : "8.5in";
 
   const pdfSectionStyle: React.CSSProperties = {
     width: "max-content",
@@ -2311,8 +2421,8 @@ const CreateFeatureSheet = forwardRef<
                       {activeTab === "tabloid"
                         ? "Saved Tabloids"
                         : activeTab === "listing"
-                        ? "Saved Flyers"
-                        : "Saved Flyers & Tabloids"}
+                          ? "Saved Flyers"
+                          : "Saved Flyers & Tabloids"}
                     </h2>
                   </div>
                   {featureSheets
@@ -2722,7 +2832,8 @@ const CreateFeatureSheet = forwardRef<
                                     {(
                                       parseFloat(
                                         String(
-                                          bookedFeatureSheetsService.option?.amount ||
+                                          bookedFeatureSheetsService.option
+                                            ?.amount ||
                                             bookedFeatureSheetsService.amount ||
                                             0,
                                         ),
@@ -3385,8 +3496,10 @@ const CreateFeatureSheet = forwardRef<
                               <Loader2 className="h-4 w-4 animate-spin" />
                               Saving...
                             </>
+                          ) : isCurrentTabloid ? (
+                            "Save Tabloid"
                           ) : (
-                            isCurrentTabloid ? "Save Tabloid" : "Save Flyer"
+                            "Save Flyer"
                           )}
                         </button>
 
@@ -4201,8 +4314,9 @@ const CreateFeatureSheet = forwardRef<
               </DialogTitle>
               <DialogDescription className="text-gray-600 pt-2 text-sm leading-relaxed">
                 Are you sure you want to revert to the last saved version of
-                this {isCurrentTabloid ? "tabloid" : "flyer"}? All unsaved edits made during this session
-                will be discarded and cannot be recovered.
+                this {isCurrentTabloid ? "tabloid" : "flyer"}? All unsaved edits
+                made during this session will be discarded and cannot be
+                recovered.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="flex gap-2 sm:justify-end pt-4">
