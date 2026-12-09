@@ -120,6 +120,12 @@ export default function OrderDetailView({
   const [isEdit, setIsEdit] = useState(false);
   const [area, setArea] = useState<Area[]>([]);
   const [updateInvoice, setUpdateInvoice] = useState(false);
+
+  useEffect(() => {
+    if (userType === "vendor") {
+      setUpdateInvoice(true);
+    }
+  }, [userType]);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [agentChecked, setAgentChecked] = useState(true);
   const [vendorChecked, setVendorChecked] = useState(true);
@@ -397,7 +403,7 @@ export default function OrderDetailView({
       const token = localStorage.getItem("token") || "";
       const payload = {
         areas: area,
-        update_invoice: updateInvoice ? 1 : 0
+        update_invoice: userType === "vendor" ? 1 : (updateInvoice ? 1 : 0)
       };
       const updatedPayload = { ...payload, _method: "PUT" };
       const response = await EditOrder(currentOrder?.uuid ?? "", updatedPayload as any, token);

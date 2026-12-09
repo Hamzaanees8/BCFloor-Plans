@@ -57,7 +57,7 @@ const HouseSheetModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (open) {
-      setUpdateInvoice(userType === "admin");
+      setUpdateInvoice(userType === "admin" || userType === "vendor");
     }
   }, [open, userType]);
 
@@ -111,7 +111,8 @@ const HouseSheetModal: React.FC<Props> = ({
       console.log("areato send", tempArea);
       const payload = {
         areas: tempArea,
-        update_invoice: userType === "admin" && updateInvoice ? 1 : 0,
+        update_invoice:
+          userType === "vendor" ? 1 : userType === "admin" && updateInvoice ? 1 : 0,
       };
       console.log("payload", payload);
       const updatedPayload = { ...payload, _method: "PUT" };

@@ -61,7 +61,6 @@ import BcfpStandard8 from "./BcfpStandard8";
 import BcfpStandard9 from "./BcfpStandard9";
 import BcfpStandard10 from "./BcfpStandard10";
 import BcfpStandard11 from "./BcfpStandard11";
-import BcfpStandard12 from "./BcfpStandard12";
 import BcfpStandard13 from "./BcfpStandard13";
 import BcfpStandard14 from "./BcfpStandard14";
 import BcfpStandard15 from "./BcfpStandard15";
@@ -150,7 +149,6 @@ export const isTabloidTemplate = (
       "bcfpstandard9",
       "bcfpstandard10",
       "bcfpstandard11",
-      "bcfpstandard12",
       "bcfpstandard14",
       "bcfpstandard23",
       "bcfpstandard24",
@@ -3970,13 +3968,6 @@ const CreateFeatureSheet = forwardRef<
                                 orderData={orderData || null}
                                 showBleed={showBleed}
                                 showGuide={showGuide}
-                              />
-                            )}
-                            {selectedTemplate === "BCFPStandard12" && (
-                              <BcfpStandard12
-                                key={`${selectedTemplate}_${sheetInstanceId}`}
-                                ref={activeStandardRef}
-                                orderData={orderData || null}
                               />
                             )}
                             {selectedTemplate === "BCFPStandard13" && (

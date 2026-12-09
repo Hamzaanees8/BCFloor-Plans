@@ -94,56 +94,49 @@ const DetailFieldRow: React.FC<DetailFieldRowProps> = ({
   onTitleStyleChange,
   onValueChange,
   onStyleChange,
-  onRemove,
   align = "right",
 }) => {
   const isRight = align === "right";
+
+  const effectiveTitleStyle: TextStyle = {
+    fontSize: field.titleStyle?.fontSize || "16px",
+    fontWeight: field.titleStyle?.fontWeight || "500",
+    fontFamily: field.titleStyle?.fontFamily || "GothicRegular, sans-serif",
+    color: field.titleStyle?.color || "#FFFFFF",
+    textAlign: field.titleStyle?.textAlign || (isRight ? "right" : "left"),
+  };
+
+  const effectiveValueStyle: TextStyle = {
+    fontSize: field.style?.fontSize || "14px",
+    fontWeight: field.style?.fontWeight || "400",
+    fontFamily: field.style?.fontFamily || "GothicRegular, sans-serif",
+    color: field.style?.color || "#FFFFFF",
+    textAlign: field.style?.textAlign || (isRight ? "right" : "left"),
+  };
 
   return (
     <div className="relative group/row w-full flex flex-col items-end">
       <div
         className={`flex items-center gap-1 relative w-full ${isRight ? "justify-end" : "justify-start"}`}
       >
-        {!isRight && onRemove && (
-          <button
-            type="button"
-            data-html2canvas-ignore="true"
-            onClick={onRemove}
-            className="opacity-0 group-hover/row:opacity-100 text-white/70 hover:text-red-300 p-0.5 rounded transition-opacity"
-            title="Remove detail field"
-          >
-            <Trash className="w-3 h-3" />
-          </button>
-        )}
         <StyledInput
           value={field.title}
           onChange={(e) => onTitleChange(e.target.value)}
           onChangeStyle={onTitleStyleChange}
-          inputStyle={field.titleStyle}
-          className={`font-bold text-white text-[12px] bg-transparent w-full focus:outline-none border-none placeholder-gray-300 uppercase whitespace-nowrap ${
+          inputStyle={effectiveTitleStyle}
+          className={`font-gothic font-medium text-white text-[16px] bg-transparent w-auto focus:outline-none border-none placeholder-white/70 uppercase whitespace-nowrap leading-[1.2] ${
             isRight ? "text-right" : "text-left"
           }`}
           placeholder="ENTER TITLE HERE"
           wrapperClassName="w-auto shrink-0"
         />
-        {isRight && onRemove && (
-          <button
-            type="button"
-            data-html2canvas-ignore="true"
-            onClick={onRemove}
-            className="opacity-0 group-hover/row:opacity-100 text-white/70 hover:text-red-300 p-0.5 rounded transition-opacity"
-            title="Remove detail field"
-          >
-            <Trash className="w-3 h-3" />
-          </button>
-        )}
       </div>
       <StyledInput
         value={field.value}
         onChange={(e) => onValueChange(e.target.value)}
         onChangeStyle={onStyleChange}
-        inputStyle={field.style}
-        className={`font-semibold text-white text-[9px] bg-transparent w-full focus:outline-none border-none placeholder-gray-200 placeholder:font-[500] ${
+        inputStyle={effectiveValueStyle}
+        className={`font-gothic font-normal text-white text-[14px] bg-transparent w-full focus:outline-none border-none placeholder-white/70 leading-[1.25] ${
           isRight ? "text-right" : "text-left"
         }`}
         placeholder="Enter details here"
@@ -188,8 +181,11 @@ const DEFAULT_RIGHT_DETAIL_FIELDS: DetailField[] = [
 ];
 
 const STANDARD_FIELD_IDS = new Set([
+  "addressHash",
   "addressCode",
   "roadName",
+  "roadLabelBefore",
+  "roadLabelAfter",
   "cityLine",
   "contactName",
   "contactBrokerage",
@@ -465,8 +461,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
     const [sqftLabel, setSqftLabel] = useState("SQ FT |");
     const [builtYearLabel, setBuiltYearLabel] = useState("BUILT IN");
     const [addressHashLabel, setAddressHashLabel] = useState("#");
-    const [roadLabelBefore, setRoadLabelBefore] = useState("Number");
-    const [roadLabelAfter, setRoadLabelAfter] = useState("Road");
+    const [roadLabelBefore, setRoadLabelBefore] = useState("");
+    const [roadLabelAfter, setRoadLabelAfter] = useState("");
     const [disclaimerText, setDisclaimerText] = useState(
       "All information deemed reliable but not guaranteed and should be independently verified. All properties are subject to prior sale, change or withdrawal. Neither listing broker(s) nor BC Floor Plans shall be responsible for any typographical errors, misinformation, misprints and shall be held totally harmless.",
     );
@@ -483,9 +479,204 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
       propShowGuide !== undefined ? propShowGuide : showGuideState;
 
     // ── 5. Styles & Positions & Locks ────────────────────────────────────────
-    const [fieldStyles, setFieldStyles] = useState<Record<string, TextStyle>>(
-      {},
-    );
+    const [fieldStyles, setFieldStyles] = useState<Record<string, TextStyle>>({
+      fullName: {
+        fontSize: "15px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "right",
+      },
+      propertyName: {
+        fontSize: "13px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      number: {
+        fontSize: "10.5px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      phoneLabel: {
+        fontSize: "10.5px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      email: {
+        fontSize: "10.5px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      emailLabel: {
+        fontSize: "10.5px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      mlsNumber: {
+        fontSize: "10.5px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      mlsLabel: {
+        fontSize: "10.5px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      disclaimerText: {
+        fontSize: "8px",
+        fontWeight: "300",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      printedByText: {
+        fontSize: "9px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      addressHash: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      addressHashLabel: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      addressCode: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      roadName: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      roadLabelBefore: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      roadLabelAfter: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "left",
+      },
+      cityLine: {
+        fontSize: "14px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "center",
+      },
+      amount: {
+        fontSize: "28px",
+        fontWeight: "400",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#FFFFFF",
+        textAlign: "center",
+      },
+      headline: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "center",
+      },
+      bedroom: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      bedroomLabel: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      bathroom: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      bathroomLabel: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      sqft: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      sqftLabel: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      builtYear: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      builtYearLabel: {
+        fontSize: "16px",
+        fontWeight: "500",
+        fontFamily: "GothicRegular, sans-serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+      description: {
+        fontSize: "13px",
+        fontWeight: "400",
+        fontFamily: "ACaslonProRegular, serif",
+        color: "#2C2E35",
+        textAlign: "left",
+      },
+    });
     const updateFieldStyle = (field: string, style: TextStyle) =>
       setFieldStyles((prev) => ({ ...prev, [field]: style }));
 
@@ -614,9 +805,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
       >
     >({
       image1: { showBorder: false, boxShadow: false, imageShadow: false },
-      image2: { showBorder: true, boxShadow: false, imageShadow: false },
+      image2: { showBorder: false, boxShadow: false, imageShadow: false },
       image3: { showBorder: false, boxShadow: false, imageShadow: false },
-      image4: { showBorder: true, boxShadow: false, imageShadow: false },
+      image4: { showBorder: false, boxShadow: false, imageShadow: false },
       image5: { showBorder: true, boxShadow: false, imageShadow: false },
       image6: { showBorder: true, boxShadow: false, imageShadow: false },
       image7: { showBorder: true, boxShadow: false, imageShadow: false },
@@ -640,6 +831,11 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
         },
       }));
     };
+
+    const [processingSlots, setProcessingSlots] = useState<
+      Record<string, boolean>
+    >({});
+    const [deletedImageSlots, setDeletedImageSlots] = useState<string[]>([]);
 
     // ── 7. Modal & Slot States ────────────────────────────────────────────────
     const [currentImageSlot, setCurrentImageSlot] = useState<string | null>(
@@ -699,21 +895,85 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           if (prop.description) setDescription(prop.description);
           if (prop.mls_number) setMlsNumber(prop.mls_number);
 
-          const fullAddress = prop.suite
-            ? `${prop.suite} - ${prop.address}`
-            : prop.address;
-          if (fullAddress) setRoadName(prop.suite ?? "");
+          let suiteVal = (prop.suite || "").trim();
+          let rawAddress = (
+            prop.address ||
+            (orderData as any).property_address ||
+            ""
+          ).trim();
+          if (rawAddress.includes(",")) {
+            rawAddress = rawAddress.split(",")[0].trim();
+          }
 
-          const addressParts: string[] = [];
-          const propAddress = prop.address || (orderData as any).property_address || "";
-          if (propAddress) addressParts.push(propAddress.trim());
-          if (prop.city) addressParts.push(prop.city.trim());
-          if (prop.province) addressParts.push(prop.province.trim());
-          if (prop.country) addressParts.push(prop.country.trim());
-          if (prop.postal_code) addressParts.push(prop.postal_code.trim());
+          const suiteMatch =
+            rawAddress.match(
+              /^(?:#\s*|suite\s*|unit\s*)?(\d+[A-Za-z]?)\s*[-–—]\s*(.*)$/i,
+            ) ||
+            rawAddress.match(
+              /^(?:#\s*|suite\s+|unit\s+)(\d+[A-Za-z]?)[,\s]+(.*)$/i,
+            );
+          if (suiteMatch) {
+            if (!suiteVal) suiteVal = suiteMatch[1];
+            rawAddress = suiteMatch[2].trim();
+          }
 
-          const fullCityAddress = addressParts.join(", ");
-          if (fullCityAddress) setCityLine(fullCityAddress);
+          const twoNumMatch = rawAddress.match(
+            /^(\d+[A-Za-z]?)\s+(\d+(?:st|nd|rd|th|[A-Za-z])?)\s+(.+)$/i,
+          );
+          const oneNumMatch = rawAddress.match(/^(\d+[A-Za-z]?)\s+(.+)$/);
+
+          if (twoNumMatch) {
+            setAddressCode(twoNumMatch[1]);
+            setRoadLabelBefore(twoNumMatch[2]);
+            setRoadLabelAfter(twoNumMatch[3]);
+          } else if (oneNumMatch) {
+            setAddressCode("");
+            setRoadLabelBefore(oneNumMatch[1]);
+            setRoadLabelAfter(oneNumMatch[2]);
+          } else {
+            setAddressCode("");
+            setRoadLabelBefore("");
+            setRoadLabelAfter(rawAddress);
+          }
+
+          if (!suiteVal || suiteVal === "0") {
+            setRoadName("");
+          } else {
+            setRoadName(suiteVal);
+          }
+
+          setDeletedStandardFieldIds((prev) =>
+            prev.filter(
+              (id) =>
+                id !== "addressCode" &&
+                id !== "roadLabelBefore" &&
+                id !== "roadName" &&
+                id !== "roadLabelAfter",
+            ),
+          );
+
+          const IGNORED_COUNTRY = /^(CA|Canada)$/i;
+          const subArea = ((prop as any).sub_area || "").trim();
+          const city = (prop.city || "").trim();
+          const province = (prop.province || "").trim();
+          const postalCode = (prop.postal_code || "").trim();
+          const country = ((prop as any).country || "").trim();
+
+          const locationParts: string[] = [];
+          if (subArea) locationParts.push(subArea);
+          if (city) locationParts.push(city);
+
+          let provincePostal = "";
+          const provinceClean = IGNORED_COUNTRY.test(province) ? "" : province;
+          if (provinceClean && postalCode)
+            provincePostal = `${provinceClean} ${postalCode}`;
+          else if (provinceClean) provincePostal = provinceClean;
+          else if (postalCode) provincePostal = postalCode;
+
+          if (provincePostal) locationParts.push(provincePostal);
+          if (country && !IGNORED_COUNTRY.test(country))
+            locationParts.push(country);
+          if (locationParts.length > 0) setCityLine(locationParts.join(", "));
         }
 
         if (agent) {
@@ -725,21 +985,45 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           const agentPhone =
             (agent as any)?.phone || (agent as any)?.mobile || "";
           if (agentPhone) setNumber(agentPhone);
-          if (agent.company_name) setPropertyName(agent.company_name);
+        }
+        const agentCompany =
+          agent?.company_name ||
+          (agent as any)?.company ||
+          (agent as any)?.brokerage ||
+          (orderData as any)?.organization?.company_name ||
+          (orderData as any)?.organization?.name ||
+          "";
+        if (agentCompany) setPropertyName(agentCompany);
 
-          // Auto-populate agent logo in image2 and image4 if available
-          const agentLogo =
-            (agent as any)?.company_logo_url ||
-            (agent as any)?.logo_url ||
-            (agent as any)?.logo ||
-            null;
-          if (agentLogo) {
-            setImages((prev) => ({
-              ...prev,
-              image2: prev.image2 || agentLogo,
-              image4: prev.image4 || agentLogo,
-            }));
-          }
+        // Auto-populate agent logo in image2 and image4 if available
+        const rawAgentLogo =
+          (agent as any)?.company_logo_url ||
+          (agent as any)?.company_logo ||
+          (agent as any)?.logo_url ||
+          (agent as any)?.logo ||
+          (orderData as any)?.property?.realtor_logo ||
+          (orderData as any)?.realtor_logo ||
+          (orderData as any)?.organization?.company_logo_url ||
+          (orderData as any)?.organization?.logo_url ||
+          (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          (agent as any)?.avatar_url ||
+          null;
+        const agentLogo =
+          typeof rawAgentLogo === "string"
+            ? rawAgentLogo
+            : typeof rawAgentLogo?.url === "string"
+              ? rawAgentLogo.url
+              : null;
+        if (agentLogo) {
+          setImages((prev) => ({
+            ...prev,
+            image2:
+              prev.image2 ||
+              (deletedImageSlots.includes("image2") ? null : agentLogo),
+            image4:
+              prev.image4 ||
+              (deletedImageSlots.includes("image4") ? null : agentLogo),
+          }));
         }
       }
 
@@ -754,6 +1038,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
         if (formData.emailLabel) setEmailLabel(s(formData.emailLabel));
         if (formData.mlsLabel) setMlsLabel(s(formData.mlsLabel));
         if (formData.propertyName) setPropertyName(s(formData.propertyName));
+        if (formData.companyName) setPropertyName(s(formData.companyName));
         if (formData.amount) setAmount(s(formData.amount));
         if (formData.mlsNumber) setMlsNumber(s(formData.mlsNumber));
         if (formData.bedroom) setBedroom(s(formData.bedroom));
@@ -763,6 +1048,16 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
         if (formData.description) setDescription(s(formData.description));
         if (formData.addressCode) setAddressCode(s(formData.addressCode));
         if (formData.roadName) setRoadName(s(formData.roadName));
+        if (
+          formData.roadLabelBefore &&
+          s(formData.roadLabelBefore).toLowerCase() !== "number"
+        )
+          setRoadLabelBefore(s(formData.roadLabelBefore));
+        if (
+          formData.roadLabelAfter &&
+          s(formData.roadLabelAfter).toLowerCase() !== "road"
+        )
+          setRoadLabelAfter(s(formData.roadLabelAfter));
         if (formData.cityLine) setCityLine(s(formData.cityLine));
         if (formData.headline) setHeadline(s(formData.headline));
         if (formData.disclaimerText)
@@ -792,12 +1087,19 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           setDeletedDetailFields(formData.deletedDetailFields);
         }
 
-        // Restore image states using standard keys
+        // Restore image states using standard keys (do not overwrite populated defaults with null)
         if (formData.images) {
-          setImages((prev) => ({
-            ...prev,
-            ...(formData.images as typeof images),
-          }));
+          setImages((prev) => {
+            const next = { ...prev } as Record<string, string | null>;
+            Object.entries(
+              formData.images as Record<string, string | null>,
+            ).forEach(([k, v]) => {
+              if (v) {
+                next[k] = v;
+              }
+            });
+            return next as typeof images;
+          });
         }
         if (formData.imageScales) {
           setScale((prev) => ({
@@ -818,12 +1120,21 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           }));
         }
         if (formData.fieldStyles) {
-          setFieldStyles(formData.fieldStyles as Record<string, TextStyle>);
+          setFieldStyles((prev) => ({
+            ...prev,
+            ...(formData.fieldStyles as Record<string, TextStyle>),
+          }));
         }
         if (formData.fieldPositions) {
           setFieldPositions(
             formData.fieldPositions as Record<string, { x: number; y: number }>,
           );
+        }
+        if ((formData as any).deletedImageSlots) {
+          setDeletedImageSlots((formData as any).deletedImageSlots);
+        }
+        if ((formData as any).processingSlots) {
+          setProcessingSlots((formData as any).processingSlots);
         }
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -849,6 +1160,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
         description,
         addressCode,
         roadName,
+        roadLabelBefore,
+        roadLabelAfter,
         cityLine,
         headline,
         disclaimerText,
@@ -881,6 +1194,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
       description,
       addressCode,
       roadName,
+      roadLabelBefore,
+      roadLabelAfter,
       cityLine,
       headline,
       disclaimerText,
@@ -906,7 +1221,11 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
       if (e.target.files && e.target.files[0]) {
         const file = e.target.files[0];
         const url = URL.createObjectURL(file);
+        setDeletedImageSlots((prev) => prev.filter((s) => s !== String(key)));
         setImages((prev) => ({ ...prev, [key]: url }));
+        setScale((prev) => ({ ...prev, [key]: 1 }));
+        setPosition((prev) => ({ ...prev, [key]: { x: 0, y: 0 } }));
+        setRotation((prev) => ({ ...prev, [key]: 0 }));
       }
     };
 
@@ -914,6 +1233,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
       key: keyof typeof images,
       ref: React.RefObject<HTMLInputElement | null>,
     ) => {
+      setDeletedImageSlots((prev) =>
+        prev.includes(String(key)) ? prev : [...prev, String(key)],
+      );
       setImages((prev) => ({ ...prev, [key]: null }));
       setScale((prev) => ({ ...prev, [key]: 1 }));
       setPosition((prev) => ({ ...prev, [key]: { x: 0, y: 0 } }));
@@ -971,7 +1293,22 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
 
     const handleGalleryImageSelect = (imageUrl: string) => {
       if (!currentImageSlot) return;
+      setDeletedImageSlots((prev) =>
+        prev.filter((s) => s !== currentImageSlot),
+      );
       setImages((prev) => ({ ...prev, [currentImageSlot]: imageUrl }));
+      setScale((prev) => ({
+        ...prev,
+        [currentImageSlot as keyof typeof scale]: 1,
+      }));
+      setPosition((prev) => ({
+        ...prev,
+        [currentImageSlot as keyof typeof position]: { x: 0, y: 0 },
+      }));
+      setRotation((prev) => ({
+        ...prev,
+        [currentImageSlot as keyof typeof rotation]: 0,
+      }));
       setShowGallery(false);
       setCurrentImageSlot(null);
     };
@@ -1006,27 +1343,31 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
             style: {
               ...fieldStyles.amount,
               fontSize: fieldStyles.amount?.fontSize || "28px",
+              textAlign: fieldStyles.amount?.textAlign || "center",
             },
           },
           realtorName: {
             value: fullName,
             style: {
               ...fieldStyles.fullName,
-              fontSize: fieldStyles.fullName?.fontSize || "28px",
+              fontSize: fieldStyles.fullName?.fontSize || "15px",
+              textAlign: fieldStyles.fullName?.textAlign || "right",
             },
           },
           emailLink: {
             value: email,
             style: {
               ...fieldStyles.email,
-              fontSize: fieldStyles.email?.fontSize || "16px",
+              fontSize: fieldStyles.email?.fontSize || "10.5px",
+              textAlign: fieldStyles.email?.textAlign || "left",
             },
           },
           companyName: {
             value: propertyName,
             style: {
               ...fieldStyles.propertyName,
-              fontSize: fieldStyles.propertyName?.fontSize || "16px",
+              fontSize: fieldStyles.propertyName?.fontSize || "13px",
+              textAlign: fieldStyles.propertyName?.textAlign || "left",
             },
           },
           propertyNotesTitle: {
@@ -1034,13 +1375,15 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
             style: {
               ...fieldStyles.roadName,
               fontSize: fieldStyles.roadName?.fontSize || "28px",
+              textAlign: fieldStyles.roadName?.textAlign || "left",
             },
           },
           propertyNotesDescription: {
             value: description,
             style: {
               ...fieldStyles.description,
-              fontSize: fieldStyles.description?.fontSize || "9px",
+              fontSize: fieldStyles.description?.fontSize || "13px",
+              textAlign: fieldStyles.description?.textAlign || "left",
             },
           },
 
@@ -1082,28 +1425,64 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               value: bedroom,
               style: {
                 ...fieldStyles.bedroom,
-                fontSize: fieldStyles.bedroom?.fontSize || "13px",
+                fontSize: fieldStyles.bedroom?.fontSize || "16px",
+                textAlign: fieldStyles.bedroom?.textAlign || "left",
+              },
+            },
+            bedroomLabel: {
+              value: bedroomLabel,
+              style: {
+                ...fieldStyles.bedroomLabel,
+                fontSize: fieldStyles.bedroomLabel?.fontSize || "16px",
+                textAlign: fieldStyles.bedroomLabel?.textAlign || "left",
               },
             },
             bathroom: {
               value: bathroom,
               style: {
                 ...fieldStyles.bathroom,
-                fontSize: fieldStyles.bathroom?.fontSize || "13px",
+                fontSize: fieldStyles.bathroom?.fontSize || "16px",
+                textAlign: fieldStyles.bathroom?.textAlign || "left",
+              },
+            },
+            bathroomLabel: {
+              value: bathroomLabel,
+              style: {
+                ...fieldStyles.bathroomLabel,
+                fontSize: fieldStyles.bathroomLabel?.fontSize || "16px",
+                textAlign: fieldStyles.bathroomLabel?.textAlign || "left",
               },
             },
             sqft: {
               value: sqft,
               style: {
                 ...fieldStyles.sqft,
-                fontSize: fieldStyles.sqft?.fontSize || "13px",
+                fontSize: fieldStyles.sqft?.fontSize || "16px",
+                textAlign: fieldStyles.sqft?.textAlign || "left",
+              },
+            },
+            sqftLabel: {
+              value: sqftLabel,
+              style: {
+                ...fieldStyles.sqftLabel,
+                fontSize: fieldStyles.sqftLabel?.fontSize || "16px",
+                textAlign: fieldStyles.sqftLabel?.textAlign || "left",
               },
             },
             builtYear: {
               value: builtYear,
               style: {
                 ...fieldStyles.builtYear,
-                fontSize: fieldStyles.builtYear?.fontSize || "13px",
+                fontSize: fieldStyles.builtYear?.fontSize || "16px",
+                textAlign: fieldStyles.builtYear?.textAlign || "left",
+              },
+            },
+            builtYearLabel: {
+              value: builtYearLabel,
+              style: {
+                ...fieldStyles.builtYearLabel,
+                fontSize: fieldStyles.builtYearLabel?.fontSize || "16px",
+                textAlign: fieldStyles.builtYearLabel?.textAlign || "left",
               },
             },
             addressCode: {
@@ -1111,20 +1490,51 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.addressCode,
                 fontSize: fieldStyles.addressCode?.fontSize || "28px",
+                textAlign: fieldStyles.addressCode?.textAlign || "left",
+              },
+            },
+            roadLabelBefore: {
+              value: roadLabelBefore,
+              style: {
+                ...fieldStyles.roadLabelBefore,
+                fontSize: fieldStyles.roadLabelBefore?.fontSize || "28px",
+                textAlign: fieldStyles.roadLabelBefore?.textAlign || "left",
+              },
+            },
+            roadLabelAfter: {
+              value: roadLabelAfter,
+              style: {
+                ...fieldStyles.roadLabelAfter,
+                fontSize: fieldStyles.roadLabelAfter?.fontSize || "28px",
+                textAlign: fieldStyles.roadLabelAfter?.textAlign || "left",
+              },
+            },
+            addressHashLabel: {
+              value: addressHashLabel,
+              style: {
+                ...(fieldStyles.addressHash || fieldStyles.addressHashLabel),
+                fontSize:
+                  (fieldStyles.addressHash || fieldStyles.addressHashLabel)
+                    ?.fontSize || "28px",
+                textAlign:
+                  (fieldStyles.addressHash || fieldStyles.addressHashLabel)
+                    ?.textAlign || "left",
               },
             },
             cityLine: {
               value: cityLine,
               style: {
                 ...fieldStyles.cityLine,
-                fontSize: fieldStyles.cityLine?.fontSize || "10px",
+                fontSize: fieldStyles.cityLine?.fontSize || "14px",
+                textAlign: fieldStyles.cityLine?.textAlign || "center",
               },
             },
             mlsNumber: {
               value: mlsNumber,
               style: {
                 ...fieldStyles.mlsNumber,
-                fontSize: fieldStyles.mlsNumber?.fontSize || "14px",
+                fontSize: fieldStyles.mlsNumber?.fontSize || "10.5px",
+                textAlign: fieldStyles.mlsNumber?.textAlign || "left",
               },
             },
             phone: {
@@ -1132,6 +1542,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.number,
                 fontSize: fieldStyles.number?.fontSize || "10.5px",
+                textAlign: fieldStyles.number?.textAlign || "left",
               },
             },
             number: {
@@ -1139,6 +1550,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.number,
                 fontSize: fieldStyles.number?.fontSize || "10.5px",
+                textAlign: fieldStyles.number?.textAlign || "left",
               },
             },
             phoneLabel: {
@@ -1146,6 +1558,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.phoneLabel,
                 fontSize: fieldStyles.phoneLabel?.fontSize || "10.5px",
+                textAlign: fieldStyles.phoneLabel?.textAlign || "left",
               },
             },
             emailLabel: {
@@ -1153,6 +1566,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.emailLabel,
                 fontSize: fieldStyles.emailLabel?.fontSize || "10.5px",
+                textAlign: fieldStyles.emailLabel?.textAlign || "left",
               },
             },
             mlsLabel: {
@@ -1160,6 +1574,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.mlsLabel,
                 fontSize: fieldStyles.mlsLabel?.fontSize || "10.5px",
+                textAlign: fieldStyles.mlsLabel?.textAlign || "left",
               },
             },
             headline: {
@@ -1167,6 +1582,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.headline,
                 fontSize: fieldStyles.headline?.fontSize || "16px",
+                textAlign: fieldStyles.headline?.textAlign || "center",
               },
             },
             disclaimerText: {
@@ -1174,6 +1590,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.disclaimerText,
                 fontSize: fieldStyles.disclaimerText?.fontSize || "8px",
+                textAlign: fieldStyles.disclaimerText?.textAlign || "left",
               },
             },
             printedByText: {
@@ -1181,10 +1598,13 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
               style: {
                 ...fieldStyles.printedByText,
                 fontSize: fieldStyles.printedByText?.fontSize || "9px",
+                textAlign: fieldStyles.printedByText?.textAlign || "left",
               },
             },
             _leftDetailFields: leftDetailFields,
             _rightDetailFields: rightDetailFields,
+            processingSlots,
+            fieldStyles,
             fieldPositions,
             deletedStandardFieldIds,
             deletedDetailFields,
@@ -1193,6 +1613,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           imageScales: scale,
           imagePositions: position,
           imageRotations: rotation,
+          deletedImageSlots,
         });
         return payload;
       },
@@ -1206,6 +1627,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
         if (state.offeredAtPrice) setAmount(s(state.offeredAtPrice));
         if (state.realtorName) setFullName(s(state.realtorName));
         if (state.emailLink) setEmail(s(state.emailLink));
+        if (state.companyName) setPropertyName(s(state.companyName));
         if (state.propertyNotesTitle) setRoadName(s(state.propertyNotesTitle));
         if (state.propertyNotesDescription)
           setDescription(s(state.propertyNotesDescription));
@@ -1303,10 +1725,27 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
         if (state.otherDetails) {
           const details = state.otherDetails as Record<string, any>;
           if (details.bedroom) setBedroom(s(details.bedroom));
+          if (details.bedroomLabel) setBedroomLabel(s(details.bedroomLabel));
           if (details.bathroom) setBathroom(s(details.bathroom));
+          if (details.bathroomLabel) setBathroomLabel(s(details.bathroomLabel));
           if (details.sqft) setSqft(s(details.sqft));
+          if (details.sqftLabel) setSqftLabel(s(details.sqftLabel));
           if (details.builtYear) setBuiltYear(s(details.builtYear));
+          if (details.builtYearLabel)
+            setBuiltYearLabel(s(details.builtYearLabel));
           if (details.addressCode) setAddressCode(s(details.addressCode));
+          if (
+            details.roadLabelBefore &&
+            s(details.roadLabelBefore).toLowerCase() !== "number"
+          )
+            setRoadLabelBefore(s(details.roadLabelBefore));
+          if (
+            details.roadLabelAfter &&
+            s(details.roadLabelAfter).toLowerCase() !== "road"
+          )
+            setRoadLabelAfter(s(details.roadLabelAfter));
+          if (details.addressHashLabel)
+            setAddressHashLabel(s(details.addressHashLabel));
           if (details.cityLine) setCityLine(s(details.cityLine));
           if (details.mlsNumber) setMlsNumber(s(details.mlsNumber));
           if (details.phone) setNumber(s(details.phone));
@@ -1327,11 +1766,128 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
             setDeletedDetailFields(details.deletedDetailFields);
         }
 
-        if (state.images)
+        // Restore exact user styles without forced overrides
+        const styles: Record<string, TextStyle> = {};
+        const c = payload.content;
+        const st = (f: any) => (f as StyledTextField)?.style;
+
+        if (st(c.offeredAtPrice)) styles.amount = st(c.offeredAtPrice);
+        if (st(c.realtorName)) styles.fullName = st(c.realtorName);
+        if (st(c.companyName)) styles.propertyName = st(c.companyName);
+        if (st(c.emailLink)) styles.email = st(c.emailLink);
+        if (st(c.propertyNotesTitle))
+          styles.roadName = st(c.propertyNotesTitle);
+        if (st(c.propertyNotesDescription))
+          styles.description = st(c.propertyNotesDescription);
+
+        const od = c.otherDetails as Record<string, any>;
+        if (od) {
+          if (st(od.bedroom)) styles.bedroom = st(od.bedroom);
+          if (st(od.bedroomLabel)) styles.bedroomLabel = st(od.bedroomLabel);
+          if (st(od.bathroom)) styles.bathroom = st(od.bathroom);
+          if (st(od.bathroomLabel)) styles.bathroomLabel = st(od.bathroomLabel);
+          if (st(od.sqft)) styles.sqft = st(od.sqft);
+          if (st(od.sqftLabel)) styles.sqftLabel = st(od.sqftLabel);
+          if (st(od.builtYear)) styles.builtYear = st(od.builtYear);
+          if (st(od.builtYearLabel))
+            styles.builtYearLabel = st(od.builtYearLabel);
+          if (st(od.addressCode)) styles.addressCode = st(od.addressCode);
+          if (st(od.roadLabelBefore))
+            styles.roadLabelBefore = st(od.roadLabelBefore);
+          if (st(od.roadLabelAfter))
+            styles.roadLabelAfter = st(od.roadLabelAfter);
+          if (st(od.addressHashLabel)) {
+            styles.addressHash = st(od.addressHashLabel);
+            styles.addressHashLabel = st(od.addressHashLabel);
+          }
+          if (st(od.cityLine)) styles.cityLine = st(od.cityLine);
+          if (st(od.mlsNumber)) styles.mlsNumber = st(od.mlsNumber);
+          if (st(od.phone)) styles.number = st(od.phone);
+          if (st(od.number)) styles.number = st(od.number);
+          if (st(od.phoneLabel)) styles.phoneLabel = st(od.phoneLabel);
+          if (st(od.emailLabel)) styles.emailLabel = st(od.emailLabel);
+          if (st(od.mlsLabel)) styles.mlsLabel = st(od.mlsLabel);
+          if (st(od.propertyName)) styles.propertyName = st(od.propertyName);
+          if (st(od.headline)) styles.headline = st(od.headline);
+          if (st(od.disclaimerText))
+            styles.disclaimerText = st(od.disclaimerText);
+          if (st(od.printedByText)) styles.printedByText = st(od.printedByText);
+          if (od.fieldStyles && typeof od.fieldStyles === "object") {
+            Object.assign(styles, od.fieldStyles);
+          }
+        }
+
+        setFieldStyles((prev) => ({ ...prev, ...styles }));
+
+        const sDeleted: string[] =
+          (state as any).deletedImageSlots ||
+          (payload as any).deletedImageSlots ||
+          (payload.content as any)?.deletedImageSlots ||
+          deletedImageSlots ||
+          [];
+        if (
+          (state as any).deletedImageSlots ||
+          (payload as any).deletedImageSlots ||
+          (payload.content as any)?.deletedImageSlots
+        ) {
+          setDeletedImageSlots(sDeleted);
+        }
+
+        const rawDefaultAgentLogo =
+          (orderData?.agent as any)?.company_logo_url ||
+          (orderData?.agent as any)?.company_logo ||
+          (orderData?.agent as any)?.logo_url ||
+          (orderData?.agent as any)?.logo ||
+          (orderData as any)?.property?.realtor_logo ||
+          (orderData as any)?.realtor_logo ||
+          (orderData as any)?.organization?.company_logo_url ||
+          (orderData as any)?.organization?.logo_url ||
+          (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          (orderData?.agent as any)?.avatar_url ||
+          null;
+        const defaultAgentLogo =
+          typeof rawDefaultAgentLogo === "string"
+            ? rawDefaultAgentLogo
+            : typeof rawDefaultAgentLogo?.url === "string"
+              ? rawDefaultAgentLogo.url
+              : null;
+
+        if (state.images) {
+          const loadedImages = state.images as unknown as typeof images;
+          const logoUrl =
+            loadedImages.image2 ||
+            loadedImages.image4 ||
+            defaultAgentLogo ||
+            null;
+          const sProcessing =
+            (state as any).processingSlots ||
+            (payload as any).processingSlots ||
+            rawOtherDetails.processingSlots ||
+            {};
+          setProcessingSlots(sProcessing);
+          setImages((prev) =>
+            featureSheetService.mergeResolvedImages(
+              prev,
+              {
+                ...loadedImages,
+                ...(logoUrl ? { image2: logoUrl, image4: logoUrl } : {}),
+              },
+              sProcessing,
+              sDeleted,
+            ),
+          );
+        } else if (defaultAgentLogo) {
           setImages((prev) => ({
             ...prev,
-            ...(state.images as unknown as typeof images),
+            image2:
+              prev.image2 ||
+              (sDeleted.includes("image2") ? null : defaultAgentLogo),
+            image4:
+              prev.image4 ||
+              (sDeleted.includes("image4") ? null : defaultAgentLogo),
           }));
+        }
+
         if (state.imageScales)
           setScale((prev) => ({
             ...prev,
@@ -1347,65 +1903,6 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
             ...prev,
             ...(state.imageRotations as unknown as typeof rotation),
           }));
-
-        // Restore styles with font size normalization
-        const styles: Record<string, TextStyle> = {};
-        const c = payload.content;
-        const st = (f: any) => (f as StyledTextField)?.style;
-
-        if (st(c.offeredAtPrice)) {
-          const s = st(c.offeredAtPrice);
-          styles.amount =
-            s.fontSize === "36px" ? { ...s, fontSize: "28px" } : s;
-        }
-        if (st(c.realtorName)) {
-          const s = st(c.realtorName);
-          styles.fullName =
-            s.fontSize === "20px" ? { ...s, fontSize: "28px" } : s;
-        }
-        if (st(c.companyName)) {
-          const s = st(c.companyName);
-          styles.propertyName =
-            s.fontSize === "20px" ? { ...s, fontSize: "16px" } : s;
-        }
-        if (st(c.emailLink)) {
-          const s = st(c.emailLink);
-          styles.email = s.fontSize === "20px" ? { ...s, fontSize: "16px" } : s;
-        }
-        if (st(c.propertyNotesTitle)) {
-          const s = st(c.propertyNotesTitle);
-          styles.roadName =
-            s.fontSize === "28px" ? { ...s, fontSize: "28px" } : s;
-        }
-        if (st(c.propertyNotesDescription)) {
-          const s = st(c.propertyNotesDescription);
-          styles.description =
-            s.fontSize === "14px" || s.fontSize === "10px"
-              ? { ...s, fontSize: "9px" }
-              : s;
-        }
-
-        const od = c.otherDetails as Record<string, any>;
-        if (od) {
-          if (st(od.bedroom)) styles.bedroom = st(od.bedroom);
-          if (st(od.bathroom)) styles.bathroom = st(od.bathroom);
-          if (st(od.sqft)) styles.sqft = st(od.sqft);
-          if (st(od.builtYear)) styles.builtYear = st(od.builtYear);
-          if (st(od.addressCode)) styles.addressCode = st(od.addressCode);
-          if (st(od.cityLine)) styles.cityLine = st(od.cityLine);
-          if (st(od.mlsNumber)) styles.mlsNumber = st(od.mlsNumber);
-          if (st(od.phone)) styles.number = st(od.phone);
-          if (st(od.number)) styles.number = st(od.number);
-          if (st(od.phoneLabel)) styles.phoneLabel = st(od.phoneLabel);
-          if (st(od.emailLabel)) styles.emailLabel = st(od.emailLabel);
-          if (st(od.mlsLabel)) styles.mlsLabel = st(od.mlsLabel);
-          if (st(od.headline)) styles.headline = st(od.headline);
-          if (st(od.disclaimerText))
-            styles.disclaimerText = st(od.disclaimerText);
-          if (st(od.printedByText)) styles.printedByText = st(od.printedByText);
-        }
-
-        setFieldStyles(styles);
       },
     }));
 
@@ -1415,6 +1912,11 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
       className: string,
       placeholderText: string = "Select Image",
       isLogoSlot: boolean = false,
+      customControls?: {
+        topLeftClass?: string;
+        topRightTopClass?: string;
+        bottomLeftClass?: string;
+      },
     ) => {
       const inputRef = fileInputRefs[key];
       const settings = imageSettings[key];
@@ -1426,10 +1928,12 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           .trim();
       }
 
-      // Conditional logo styling: transparent if image loaded, white box if empty
+      // Conditional logo styling: respects showBorder toggle when image is loaded
       const logoStyles = isLogoSlot
         ? images[key]
-          ? "bg-transparent shadow-none border-none"
+          ? settings.showBorder
+            ? "border-[2px] border-white bg-white p-1"
+            : "bg-transparent border-none"
           : "border-[2px] border-white shadow-md bg-white"
         : "";
 
@@ -1462,61 +1966,63 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           {/* Canva-Style Box Indicator */}
           <BoxIndicator isVisible={isSlotActive(key)} />
 
-          {/* Top-Left Image Controls Toolbar: Border, Box Shadow, Image Shadow */}
-          <div
-            data-html2canvas-ignore="true"
-            className="absolute top-2 left-2 z-20 flex gap-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto print:hidden"
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleImageSetting(key, "showBorder");
-              }}
-              className={`p-1.5 rounded-full shadow text-xs transition-colors ${
-                settings.showBorder
-                  ? "bg-[#8B3DFF] text-white"
-                  : "bg-white text-gray-700 hover:bg-gray-100"
-              }`}
-              title={settings.showBorder ? "Hide Border" : "Show Border"}
+          {/* Top-Left Image Controls Toolbar: Border, Box Shadow, Image Shadow (Logo slots only) */}
+          {isLogoSlot && (
+            <div
+              data-html2canvas-ignore="true"
+              className={`absolute ${customControls?.topLeftClass || "top-2 left-2"} z-20 flex gap-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto print:hidden`}
             >
-              <Square className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleImageSetting(key, "showBorder");
+                }}
+                className={`p-1.5 rounded-full shadow text-xs transition-colors ${
+                  settings.showBorder
+                    ? "bg-[#8B3DFF] text-white"
+                    : "bg-white text-gray-700 hover:bg-gray-100"
+                }`}
+                title={settings.showBorder ? "Hide Border" : "Show Border"}
+              >
+                <Square className="w-3.5 h-3.5" />
+              </button>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleImageSetting(key, "boxShadow");
-              }}
-              className={`p-1.5 rounded-full shadow text-xs transition-colors ${
-                settings.boxShadow
-                  ? "bg-[#8B3DFF] text-white"
-                  : "bg-white text-gray-700 hover:bg-gray-100"
-              }`}
-              title={settings.boxShadow ? "Hide Box Shadow" : "Show Box Shadow"}
-            >
-              <Layers className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleImageSetting(key, "boxShadow");
+                }}
+                className={`p-1.5 rounded-full shadow text-xs transition-colors ${
+                  settings.boxShadow
+                    ? "bg-[#8B3DFF] text-white"
+                    : "bg-white text-gray-700 hover:bg-gray-100"
+                }`}
+                title={settings.boxShadow ? "Hide Box Shadow" : "Show Box Shadow"}
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </button>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleImageSetting(key, "imageShadow");
-              }}
-              className={`p-1.5 rounded-full shadow text-xs transition-colors ${
-                settings.imageShadow
-                  ? "bg-[#8B3DFF] text-white"
-                  : "bg-white text-gray-700 hover:bg-gray-100"
-              }`}
-              title={
-                settings.imageShadow ? "Hide Image Shadow" : "Show Image Shadow"
-              }
-            >
-              <Sun className="w-3.5 h-3.5" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleImageSetting(key, "imageShadow");
+                }}
+                className={`p-1.5 rounded-full shadow text-xs transition-colors ${
+                  settings.imageShadow
+                    ? "bg-[#8B3DFF] text-white"
+                    : "bg-white text-gray-700 hover:bg-gray-100"
+                }`}
+                title={
+                  settings.imageShadow ? "Hide Image Shadow" : "Show Image Shadow"
+                }
+              >
+                <Sun className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* LAYER 2: Middle Mouse Event Container */}
           <div
@@ -1538,11 +2044,14 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                     position={position[key]}
                     rotation={rotation[key]}
                     objectFit={isLogoSlot ? "contain" : "cover"}
+                    isProcessing={processingSlots[key]}
                   />
                 </div>
 
                 {/* Zoom Controls — bottom-left, NO data-html2canvas-ignore */}
-                <div className="absolute bottom-1 left-1 flex gap-2 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto z-20">
+                <div
+                  className={`absolute ${customControls?.bottomLeftClass || "bottom-1 left-1"} flex gap-2 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto z-20`}
+                >
                   <button
                     type="button"
                     onClick={() => handleZoom(key, "in")}
@@ -1565,7 +2074,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                 <button
                   type="button"
                   onClick={() => handleRotate(key)}
-                  className="absolute top-2 right-[72px] z-20 bg-white p-1 rounded-full shadow hover:bg-gray-100 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto print:hidden"
+                  className={`absolute ${customControls?.topRightTopClass || "top-2"} right-[72px] z-20 bg-white p-1 rounded-full shadow hover:bg-gray-100 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto print:hidden`}
                   title="Rotate image"
                 >
                   <RotateCw className="w-4 h-4 text-gray-700" />
@@ -1575,7 +2084,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                 <button
                   type="button"
                   onClick={(e) => openImageSourceModal(key, e)}
-                  className="absolute top-2 right-10 z-20 bg-white p-1 rounded-full shadow hover:bg-gray-100 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+                  className={`absolute ${customControls?.topRightTopClass || "top-2"} right-10 z-20 bg-white p-1 rounded-full shadow hover:bg-gray-100 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto`}
                   title="Edit image"
                 >
                   <Pencil className="w-4 h-4 text-gray-700" />
@@ -1585,7 +2094,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                 <button
                   type="button"
                   onClick={() => handleDelete(key, inputRef)}
-                  className="absolute top-2 right-2 z-20 bg-white p-1 rounded-full shadow hover:bg-gray-100 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+                  className={`absolute ${customControls?.topRightTopClass || "top-2"} right-2 z-20 bg-white p-1 rounded-full shadow hover:bg-gray-100 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto`}
                   title="Delete image"
                 >
                   <Trash className="w-4 h-4 text-red-500" />
@@ -1627,7 +2136,10 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
           />
         )}
 
-        <div className="w-full flex flex-col items-center justify-center font-alexandria py-8 gap-0 select-none">
+        <div
+          className="w-full flex flex-col items-center justify-center py-8 gap-0 select-none"
+          style={{ fontFamily: "GothicRegular, sans-serif" }}
+        >
           {/* TOP SHEET BANNERS (PAGE 4 | PAGE 1) */}
           <div
             data-html2canvas-ignore="true"
@@ -1658,12 +2170,15 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
             {/* CONTAINER 2: SafeZoneWrapper */}
             <SafeZoneWrapper showBleed={showBleed} showGuide={showGuide}>
               {/* CONTAINER 3: Inner Content Container with column-anchored bleed expansions */}
-              <div className="w-full h-full flex items-stretch relative z-10 font-alexandria">
+              <div
+                className="w-full h-full flex items-stretch relative z-10"
+                style={{ fontFamily: "GothicRegular, sans-serif" }}
+              >
                 {/* ─────────────────────────────────────────────────────────────
                     PAGE 4: Left Column (Expands to outer left edge of bleed)
                    ───────────────────────────────────────────────────────────── */}
                 <div
-                  className="flex flex-col relative shrink-0 items-center justify-between pr-[20px] pl-[40px] pt-[40px] pb-[40px]"
+                  className="flex flex-col relative shrink-0 items-center gap-3 pr-[20px] pl-[40px] pt-[38px] pb-[36px]"
                   style={{
                     width: showBleed
                       ? "calc(50% + 0.375in)"
@@ -1678,15 +2193,15 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                   }}
                 >
                   {/* image1: Floor Plan - Maximum Height */}
-                  <div className="w-full flex-1 min-h-[640px] max-h-[720px] h-[680px] relative">
+                  <div className="w-full flex-1 min-h-[640px] relative">
                     {renderImageSlot(
                       "image1",
-                      "w-full h-full shadow-[4px_4px_10px_rgba(0,0,0,0.3)] place-self-center",
+                      "w-full h-full place-self-center",
                     )}
                   </div>
 
                   {/* image2: Agent Logo - Matched with right side (w-[200px] h-[100px]) */}
-                  <div className="my-1.5 w-[200px] h-[100px] relative shrink-0">
+                  <div className="my-1 w-[200px] h-[100px] relative shrink-0">
                     {renderImageSlot(
                       "image2",
                       "w-[200px] h-[100px]",
@@ -1747,6 +2262,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="Agent Name"
                             zoom={0.55}
                             disabled={lockedSections.contact}
+                            containerClassName="w-auto inline-flex items-center shrink-0"
+                            className="w-auto inline-flex items-center"
                             onDelete={() =>
                               removeStandardField(
                                 "contactName",
@@ -1765,8 +2282,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               }
                               inputStyle={fieldStyles.fullName}
                               onChange={(e) => setFullName(e.target.value)}
-                              className="font-bold text-[15px] uppercase tracking-wide bg-transparent text-right focus:outline-none border-none placeholder-gray-300 whitespace-nowrap"
+                              className="font-gothic font-medium text-[15px] text-white uppercase tracking-wide bg-transparent text-right focus:outline-none border-none placeholder-white/70 whitespace-nowrap leading-[1.2] w-auto"
                               placeholder="FIRSTNAME LASTNAME"
+                              wrapperClassName="w-auto shrink-0"
                             />
                           </DraggableBox>
                         )}
@@ -1779,6 +2297,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="Brokerage"
                             zoom={0.55}
                             disabled={lockedSections.contact}
+                            containerClassName="w-auto inline-flex items-center shrink-0"
+                            className="w-auto inline-flex items-center"
                             onDelete={() =>
                               removeStandardField(
                                 "contactBrokerage",
@@ -1797,8 +2317,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               }
                               inputStyle={fieldStyles.propertyName}
                               onChange={(e) => setPropertyName(e.target.value)}
-                              className="font-normal text-[13px] uppercase tracking-wide bg-transparent text-left focus:outline-none border-none placeholder-gray-300 whitespace-nowrap"
+                              className="font-gothic font-normal text-[13px] text-white uppercase tracking-wide bg-transparent text-left focus:outline-none border-none placeholder-white/70 whitespace-nowrap leading-[1.2] w-auto"
                               placeholder="MACDONALD REALTY"
+                              wrapperClassName="w-auto shrink-0"
                             />
                           </DraggableBox>
                         )}
@@ -1814,6 +2335,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="Phone"
                             zoom={0.55}
                             disabled={lockedSections.contact}
+                            containerClassName="w-auto inline-flex items-center shrink-0"
+                            className="w-auto inline-flex items-center"
                             onDelete={() =>
                               removeStandardField(
                                 "contactPhone",
@@ -1825,7 +2348,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             }
                             deleteTitle="Remove Phone"
                           >
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1 whitespace-nowrap">
                               <StyledInput
                                 value={phoneLabel}
                                 onChange={(e) => setPhoneLabel(e.target.value)}
@@ -1833,8 +2356,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("phoneLabel", s)
                                 }
                                 inputStyle={fieldStyles.phoneLabel}
-                                className="font-bold text-[10.5px] uppercase tracking-wider bg-transparent text-white focus:outline-none border-none whitespace-nowrap w-[48px]"
+                                className="font-medium text-[10.5px] uppercase tracking-wider bg-transparent text-white focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="PHONE:"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={number}
@@ -1843,8 +2367,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.number}
                                 onChange={(e) => setNumber(e.target.value)}
-                                className="font-medium text-[10.5px] bg-transparent text-white focus:outline-none border-none placeholder-gray-300 whitespace-nowrap"
+                                className="font-normal text-[10.5px] bg-transparent text-white focus:outline-none border-none placeholder-white/70 whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="604.000.0000"
+                                wrapperClassName="w-auto shrink-0"
                               />
                             </div>
                           </DraggableBox>
@@ -1858,6 +2383,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="Email"
                             zoom={0.55}
                             disabled={lockedSections.contact}
+                            containerClassName="w-auto inline-flex items-center shrink-0"
+                            className="w-auto inline-flex items-center"
                             onDelete={() =>
                               removeStandardField(
                                 "contactEmail",
@@ -1869,7 +2396,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             }
                             deleteTitle="Remove Email"
                           >
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1 whitespace-nowrap">
                               <StyledInput
                                 value={emailLabel}
                                 onChange={(e) => setEmailLabel(e.target.value)}
@@ -1877,8 +2404,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("emailLabel", s)
                                 }
                                 inputStyle={fieldStyles.emailLabel}
-                                className="font-bold text-[10.5px] uppercase tracking-wider bg-transparent text-white focus:outline-none border-none whitespace-nowrap w-[44px]"
+                                className="font-medium text-[10.5px] uppercase tracking-wider bg-transparent text-white focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="EMAIL:"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={email}
@@ -1887,8 +2415,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.email}
                                 onChange={(e) => setEmail(e.target.value)}
-                                className="font-medium text-[10.5px] uppercase bg-transparent text-white focus:outline-none border-none placeholder-gray-300 whitespace-nowrap"
+                                className="font-normal text-[10.5px] uppercase bg-transparent text-white focus:outline-none border-none placeholder-white/70 whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="FIRST@LAST.COM"
+                                wrapperClassName="w-auto shrink-0"
                               />
                             </div>
                           </DraggableBox>
@@ -1905,6 +2434,8 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="MLS #"
                             zoom={0.55}
                             disabled={lockedSections.contact}
+                            containerClassName="w-auto inline-flex items-center shrink-0"
+                            className="w-auto inline-flex items-center"
                             onDelete={() =>
                               removeStandardField(
                                 "mlsNumber",
@@ -1916,7 +2447,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             }
                             deleteTitle="Remove MLS #"
                           >
-                            <div className="flex items-center justify-center gap-1">
+                            <div className="flex items-center justify-center gap-1 whitespace-nowrap">
                               <StyledInput
                                 value={mlsLabel}
                                 onChange={(e) => setMlsLabel(e.target.value)}
@@ -1924,8 +2455,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("mlsLabel", s)
                                 }
                                 inputStyle={fieldStyles.mlsLabel}
-                                className="font-bold text-[10.5px] uppercase tracking-wider bg-transparent text-white focus:outline-none border-none whitespace-nowrap w-[44px]"
+                                className="font-medium text-[10.5px] uppercase tracking-wider bg-transparent text-white focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="MLS #"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={mlsNumber}
@@ -1934,8 +2466,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.mlsNumber}
                                 onChange={(e) => setMlsNumber(e.target.value)}
-                                className="font-medium text-[10.5px] bg-transparent text-white focus:outline-none border-none placeholder-gray-300 whitespace-nowrap"
+                                className="font-normal text-[10.5px] bg-transparent text-white focus:outline-none border-none placeholder-white/70 whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="00000"
+                                wrapperClassName="w-auto shrink-0"
                               />
                             </div>
                           </DraggableBox>
@@ -2097,7 +2630,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             updateFieldStyle("printedByText", s)
                           }
                           inputStyle={fieldStyles.printedByText}
-                          className="text-left font-semibold text-[9px] mt-0.5 text-white whitespace-nowrap tracking-wide bg-transparent border-none focus:outline-none w-full placeholder-white/50"
+                          className="font-gothic text-left font-normal text-[9px] mt-0.5 text-white whitespace-nowrap tracking-wide bg-transparent border-none focus:outline-none w-full placeholder-white/50"
                           placeholder="DESIGNED AND PRINTED BY BC FLOOR PLANS"
                         />
                       </DraggableBox>
@@ -2129,7 +2662,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                     viewBox="0 0 632 418"
                     fill="none"
                     preserveAspectRatio="none"
-                    className="absolute top-0 right-0 left-0 w-full z-[1] pointer-events-none"
+                    className="absolute top-0 right-0 left-0 w-full z-10 pointer-events-none"
                   >
                     <path
                       d="M0.692032 115.581L631.688 101L630.405 418C630.405 418 587.402 78.0195 0.688049 173.546L0.692032 115.581Z"
@@ -2180,7 +2713,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                   {/* Page 1: Address & Price Overlay Section */}
                   <div
                     data-safezone-container="true"
-                    className={`flex justify-center content-center absolute top-8 left-0 right-0 px-12 z-20 border-[3.5px] border-solid border-transparent rounded-lg p-2 transition-all duration-150 group/sec ${
+                    className={`flex justify-center content-center absolute top-8 left-0 right-0 px-12 z-20 pointer-events-none border-[3.5px] border-solid border-transparent rounded-lg p-2 transition-all duration-150 group/sec ${
                       lockedSections.address
                         ? "hover:border-amber-400 hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(245,158,11,0.4)] hover:bg-amber-500/5"
                         : "hover:border-[#8B3DFF] hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(139,61,255,0.4)] hover:bg-[#8B3DFF]/5"
@@ -2194,7 +2727,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                         e.stopPropagation();
                         toggleSectionLock("address");
                       }}
-                      className={`absolute top-2 right-2 z-30 p-1 rounded-md transition-all duration-150 shadow-sm flex items-center gap-1 text-[8px] font-medium cursor-pointer opacity-0 group-hover/sec:opacity-100 ${
+                      className={`pointer-events-auto absolute top-2 right-2 z-30 p-1 rounded-md transition-all duration-150 shadow-sm flex items-center gap-1 text-[8px] font-medium cursor-pointer opacity-0 group-hover/sec:opacity-100 ${
                         lockedSections.address
                           ? "bg-amber-500 text-white shadow-amber-500/30 hover:bg-amber-600"
                           : "bg-white/90 text-gray-700 hover:bg-white border border-gray-200"
@@ -2218,45 +2751,24 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                       )}
                     </button>
 
-                    <div className="w-full">
-                      {/* Address Code & Road Name Row */}
+                    <div className="w-full flex flex-col items-center">
+                      {/* Address Row: # + Address Code + Suite # + Street Number + Street Name */}
                       {(!isFieldDeleted("addressCode") ||
-                        !isFieldDeleted("roadName")) && (
-                        <div className="text-[28px] font-light leading-none mt-0 text-white flex justify-center items-center gap-1 flex-wrap">
-                          {!isFieldDeleted("addressHash") && (
-                            <DraggableBox
-                              id="addressHash"
-                              position={fieldPositions.addressHash}
-                              onPositionChange={updateFieldPosition}
-                              label="Unit # Symbol"
-                              zoom={0.55}
-                              disabled={lockedSections.address}
-                              containerClassName="w-auto inline-flex items-center shrink-0"
-                              className="w-auto inline-flex items-center shrink-0"
-                              onDelete={() =>
-                                removeStandardField(
-                                  "addressHash",
-                                  "Unit # Symbol",
-                                  addressHashLabel || "#",
-                                  "Page 1 - Address",
-                                  fieldStyles.addressHash,
-                                )
-                              }
-                              deleteTitle="Remove Unit # Symbol"
-                            >
-                              <StyledInput
-                                fieldId="addressHash"
-                                fieldLabel="Unit # Symbol"
-                                value={addressHashLabel}
-                                onChange={(e) => setAddressHashLabel(e.target.value)}
-                                inputStyle={fieldStyles.addressHash || fieldStyles.addressHashLabel}
-                                onChangeStyle={(s) => {
-                                  updateFieldStyle("addressHash", s);
-                                  updateFieldStyle("addressHashLabel", s);
-                                }}
-                                className="min-w-[1ch] w-auto bg-transparent focus:outline-none border-none select-text cursor-text p-0 m-0 font-light text-[28px] text-white leading-none mr-0.5"
-                                placeholder="#"
+                        !isFieldDeleted("roadName") ||
+                        !isFieldDeleted("roadLabelBefore") ||
+                        !isFieldDeleted("roadLabelAfter")) && (
+                        <div className="text-[28px] font-normal leading-[1.2] mt-0 text-white flex justify-center items-center gap-1.5 whitespace-nowrap flex-nowrap shrink-0">
+                          {!isFieldDeleted("addressHash") &&
+                            (roadName || !orderData?.property?.address) && (
+                              <DraggableBox
+                                id="addressHash"
+                                position={fieldPositions.addressHash}
+                                onPositionChange={updateFieldPosition}
+                                label="Unit # Symbol"
+                                zoom={0.55}
                                 disabled={lockedSections.address}
+                                containerClassName="pointer-events-auto w-auto inline-flex items-center shrink-0"
+                                className="w-auto inline-flex items-center shrink-0"
                                 onDelete={() =>
                                   removeStandardField(
                                     "addressHash",
@@ -2266,45 +2778,67 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                     fieldStyles.addressHash,
                                   )
                                 }
-                                wrapperClassName="w-auto shrink-0 inline-flex items-center content-center"
-                              />
-                            </DraggableBox>
-                          )}
+                                deleteTitle="Remove Unit # Symbol"
+                              >
+                                <StyledInput
+                                  fieldId="addressHash"
+                                  fieldLabel="Unit # Symbol"
+                                  value={addressHashLabel}
+                                  onChange={(e) =>
+                                    setAddressHashLabel(e.target.value)
+                                  }
+                                  inputStyle={
+                                    fieldStyles.addressHash ||
+                                    fieldStyles.addressHashLabel
+                                  }
+                                  onChangeStyle={(s) => {
+                                    updateFieldStyle("addressHash", s);
+                                    updateFieldStyle("addressHashLabel", s);
+                                  }}
+                                  className="min-w-[1ch] w-auto bg-transparent focus:outline-none border-none select-text cursor-text p-0 m-0 font-normal text-[28px] text-white h-auto leading-[1.2]"
+                                  placeholder="#"
+                                  disabled={lockedSections.address}
+                                  wrapperClassName="w-auto shrink-0 inline-flex items-center content-center"
+                                />
+                              </DraggableBox>
+                            )}
 
                           {!isFieldDeleted("addressCode") && (
                             <DraggableBox
                               id="addressCode"
                               position={fieldPositions.addressCode}
                               onPositionChange={updateFieldPosition}
-                              label="Suite / MLS #"
+                              label="MLS / Code"
                               zoom={0.55}
                               disabled={lockedSections.address}
+                              containerClassName="pointer-events-auto w-auto inline-flex items-center shrink-0"
+                              className="w-auto inline-flex items-center"
                               onDelete={() =>
                                 removeStandardField(
                                   "addressCode",
-                                  "Suite / MLS #",
+                                  "MLS / Code",
                                   addressCode,
                                   "Page 1 - Address",
                                   fieldStyles.addressCode,
                                 )
                               }
-                              deleteTitle="Remove Suite / MLS #"
-                              className="inline-flex items-center"
+                              deleteTitle="Remove MLS / Code"
                             >
-                              <div className="flex items-center">
-                                <StyledInput
-                                  value={addressCode}
-                                  onChangeStyle={(style) =>
-                                    updateFieldStyle("addressCode", style)
-                                  }
-                                  inputStyle={fieldStyles.addressCode}
-                                  onChange={(e) =>
-                                    setAddressCode(e.target.value)
-                                  }
-                                  className="font-light text-[28px] h-[30px] w-[150px] leading-none mt-0 bg-transparent text-white text-left focus:outline-none border-none placeholder-gray-300 placeholder:font-[200] whitespace-nowrap"
-                                  placeholder="0000-0000"
-                                />
-                              </div>
+                              <StyledInput
+                                fieldId="addressCode"
+                                fieldLabel="MLS / Code"
+                                value={addressCode}
+                                onChangeStyle={(style) =>
+                                  updateFieldStyle("addressCode", style)
+                                }
+                                inputStyle={fieldStyles.addressCode}
+                                onChange={(e) =>
+                                  setAddressCode(e.target.value)
+                                }
+                                className="font-normal text-[28px] h-auto min-w-[2ch] w-auto leading-[1.2] mt-0 bg-transparent text-white text-left focus:outline-none border-none placeholder-white/80 placeholder:font-normal whitespace-nowrap uppercase"
+                                placeholder="0000-0000"
+                                wrapperClassName="w-auto shrink-0"
+                              />
                             </DraggableBox>
                           )}
 
@@ -2313,59 +2847,113 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               id="roadName"
                               position={fieldPositions.roadName}
                               onPositionChange={updateFieldPosition}
-                              label="Road Name"
+                              label="Suite #"
                               zoom={0.55}
                               disabled={lockedSections.address}
+                              containerClassName="pointer-events-auto w-auto inline-flex items-center shrink-0"
+                              className="w-auto inline-flex items-center"
                               onDelete={() =>
                                 removeStandardField(
                                   "roadName",
-                                  "Road Name",
+                                  "Suite #",
                                   roadName,
                                   "Page 1 - Address",
                                   fieldStyles.roadName,
                                 )
                               }
-                              deleteTitle="Remove Road Name"
-                              className="inline-flex items-center"
+                              deleteTitle="Remove Suite #"
                             >
-                              <span className="text-white flex items-center uppercase whitespace-nowrap">
-                                <StyledInput
-                                  value={roadLabelBefore}
-                                  onChange={(e) =>
-                                    setRoadLabelBefore(e.target.value)
-                                  }
-                                  onChangeStyle={(s) =>
-                                    updateFieldStyle("roadLabelBefore", s)
-                                  }
-                                  inputStyle={fieldStyles.roadLabelBefore}
-                                  className="text-[28px] text-white bg-transparent focus:outline-none border-none whitespace-nowrap font-light"
-                                  placeholder="Number"
-                                  wrapperClassName="w-auto shrink-0"
-                                />
-                                <StyledInput
-                                  value={roadName}
-                                  onChangeStyle={(style) =>
-                                    updateFieldStyle("roadName", style)
-                                  }
-                                  inputStyle={fieldStyles.roadName}
-                                  onChange={(e) => setRoadName(e.target.value)}
-                                  className="font-light text-[28px] h-[30px] leading-none mt-0 bg-transparent text-white text-center w-[65px] focus:outline-none border-none placeholder-gray-300 placeholder:font-[200] whitespace-nowrap"
-                                  placeholder="0"
-                                />
-                                <StyledInput
-                                  value={roadLabelAfter}
-                                  onChange={(e) =>
-                                    setRoadLabelAfter(e.target.value)
-                                  }
-                                  onChangeStyle={(s) =>
-                                    updateFieldStyle("roadLabelAfter", s)
-                                  }
-                                  inputStyle={fieldStyles.roadLabelAfter}
-                                  className="text-[28px] text-white bg-transparent focus:outline-none border-none whitespace-nowrap font-light"
-                                  placeholder="Road"
-                                  wrapperClassName="w-auto shrink-0"
-                                />
-                              </span>
+                              <StyledInput
+                                fieldId="roadName"
+                                fieldLabel="Suite #"
+                                value={roadName}
+                                onChangeStyle={(style) =>
+                                  updateFieldStyle("roadName", style)
+                                }
+                                inputStyle={fieldStyles.roadName}
+                                onChange={(e) => setRoadName(e.target.value)}
+                                className="font-normal text-[28px] h-auto leading-[1.2] mt-0 bg-transparent text-white text-left min-w-[1ch] w-auto focus:outline-none border-none placeholder-white/80 placeholder:font-normal whitespace-nowrap uppercase"
+                                placeholder="0"
+                                wrapperClassName="w-auto shrink-0"
+                              />
+                            </DraggableBox>
+                          )}
+
+                          {!isFieldDeleted("roadLabelBefore") && (
+                            <DraggableBox
+                              id="roadLabelBefore"
+                              position={fieldPositions.roadLabelBefore}
+                              onPositionChange={updateFieldPosition}
+                              label="Street Number"
+                              zoom={0.55}
+                              disabled={lockedSections.address}
+                              containerClassName="pointer-events-auto w-auto inline-flex items-center shrink-0"
+                              className="w-auto inline-flex items-center"
+                              onDelete={() =>
+                                removeStandardField(
+                                  "roadLabelBefore",
+                                  "Street Number",
+                                  roadLabelBefore,
+                                  "Page 1 - Address",
+                                  fieldStyles.roadLabelBefore,
+                                )
+                              }
+                              deleteTitle="Remove Street Number"
+                            >
+                              <StyledInput
+                                fieldId="roadLabelBefore"
+                                fieldLabel="Street Number"
+                                value={roadLabelBefore}
+                                onChange={(e) =>
+                                  setRoadLabelBefore(e.target.value)
+                                }
+                                onChangeStyle={(s) =>
+                                  updateFieldStyle("roadLabelBefore", s)
+                                }
+                                inputStyle={fieldStyles.roadLabelBefore}
+                                className="text-[28px] h-auto leading-[1.2] text-white bg-transparent focus:outline-none border-none placeholder-white/80 placeholder:font-normal whitespace-nowrap font-normal uppercase w-auto"
+                                placeholder="Number"
+                                wrapperClassName="w-auto shrink-0"
+                              />
+                            </DraggableBox>
+                          )}
+
+                          {!isFieldDeleted("roadLabelAfter") && (
+                            <DraggableBox
+                              id="roadLabelAfter"
+                              position={fieldPositions.roadLabelAfter}
+                              onPositionChange={updateFieldPosition}
+                              label="Street Name"
+                              zoom={0.55}
+                              disabled={lockedSections.address}
+                              containerClassName="pointer-events-auto w-auto inline-flex items-center shrink-0"
+                              className="w-auto inline-flex items-center"
+                              onDelete={() =>
+                                removeStandardField(
+                                  "roadLabelAfter",
+                                  "Street Name",
+                                  roadLabelAfter,
+                                  "Page 1 - Address",
+                                  fieldStyles.roadLabelAfter,
+                                )
+                              }
+                              deleteTitle="Remove Street Name"
+                            >
+                              <StyledInput
+                                fieldId="roadLabelAfter"
+                                fieldLabel="Street Name"
+                                value={roadLabelAfter}
+                                onChange={(e) =>
+                                  setRoadLabelAfter(e.target.value)
+                                }
+                                onChangeStyle={(s) =>
+                                  updateFieldStyle("roadLabelAfter", s)
+                                }
+                                inputStyle={fieldStyles.roadLabelAfter}
+                                className="text-[28px] h-auto leading-[1.2] text-white bg-transparent focus:outline-none border-none placeholder-white/80 placeholder:font-normal whitespace-nowrap font-normal uppercase w-auto"
+                                placeholder="Road"
+                                wrapperClassName="w-auto shrink-0"
+                              />
                             </DraggableBox>
                           )}
                         </div>
@@ -2373,7 +2961,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
 
                       {/* City Line */}
                       {!isFieldDeleted("cityLine") && (
-                        <div className="text-white text-[10px] justify-self-center text-center mt-1">
+                        <div className="text-white text-[14px] justify-self-center text-center mt-1">
                           <DraggableBox
                             id="cityLine"
                             position={fieldPositions.cityLine}
@@ -2381,6 +2969,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="City Line"
                             zoom={0.55}
                             disabled={lockedSections.address}
+                            containerClassName="pointer-events-auto"
                             onDelete={() =>
                               removeStandardField(
                                 "cityLine",
@@ -2399,8 +2988,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               }
                               inputStyle={fieldStyles.cityLine}
                               onChange={(e) => setCityLine(e.target.value)}
-                              className="text-white text-[10px] h-[20px] bg-transparent text-center w-[250px] focus:outline-none border-none placeholder-gray-300 placeholder:font-[200] whitespace-nowrap"
+                              className="text-white text-[14px] font-normal h-auto leading-[1.2] bg-transparent text-center w-auto min-w-[10ch] focus:outline-none border-none placeholder-white/80 placeholder:font-normal whitespace-nowrap uppercase"
                               placeholder="BRIGHOUSE SOUTH, RICHMOND"
+                              wrapperClassName="w-auto shrink-0"
                             />
                           </DraggableBox>
                         </div>
@@ -2416,6 +3006,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             label="Price"
                             zoom={0.55}
                             disabled={lockedSections.address}
+                            containerClassName="pointer-events-auto"
                             onDelete={() =>
                               removeStandardField(
                                 "priceAmount",
@@ -2434,8 +3025,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               }
                               inputStyle={fieldStyles.amount}
                               onChange={(e) => setAmount(e.target.value)}
-                              className="font-light text-[28px] h-[30px] w-[150px] leading-none mt-0 bg-transparent text-white text-center focus:outline-none border-none placeholder-gray-300 placeholder:font-[200] whitespace-nowrap"
+                              className="font-normal text-[28px] h-auto w-auto min-w-[6ch] leading-[1.2] mt-0 bg-transparent text-white text-center focus:outline-none border-none placeholder-white/80 placeholder:font-normal whitespace-nowrap"
                               placeholder="$000,000"
+                              wrapperClassName="w-auto shrink-0"
                             />
                           </DraggableBox>
                         </div>
@@ -2443,69 +3035,36 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                     </div>
                   </div>
 
-                  {/* image3: Main Cover Image */}
-                  <div className="w-full h-full justify-center content-center relative">
+                  {/* image3: Main Cover Image (constrained to visible wave cutout) */}
+                  <div className="absolute top-[135px] bottom-[65px] left-0 right-0 z-0 justify-center content-center">
                     {renderImageSlot(
                       "image3",
-                      "w-full h-full shadow-[4px_4px_6px_rgba(0,0,0,0.85)]",
+                      "w-full h-full",
                       "Select Cover Image",
+                      false,
+                      {
+                        topLeftClass: "top-11 left-2",
+                        topRightTopClass: "top-[285px]",
+                        bottomLeftClass: "bottom-[255px] left-2",
+                      },
                     )}
                   </div>
 
                   {/* Bottom Wave SVG */}
-                  <svg
-                    width="100%"
-                    height="319"
-                    viewBox="0 0 634 319"
-                    fill="none"
-                    preserveAspectRatio="none"
-                    className="absolute bottom-0 -right-1 left-0 w-full pointer-events-none z-[1]"
-                  >
-                    <path
-                      d="M633.05 280.308L4.3773 293L0.0778809 -2.80029e-06C0.0778809 -2.80029e-06 43.2047 299.058 633.078 215.36L633.05 280.308Z"
-                      fill="#FFFFFF"
-                      fillOpacity="0.5"
-                    />
-                    <mask
-                      id="mask0_73_1690"
-                      style={{ maskType: "luminance" }}
-                      maskUnits="userSpaceOnUse"
-                      x="0"
-                      y="6"
-                      width="634"
-                      height="313"
-                    >
-                      <path
-                        d="M0 318.802H633.441V239.402C41.4401 313.502 0.802701 6.00183 0.802701 6.00183L0 318.802Z"
-                        fill="white"
-                      />
-                    </mask>
-                    <g mask="url(#mask0_73_1690)">
-                      <path
-                        d="M633.441 -509.198H-630.832V318.802H633.441V-509.198Z"
-                        fill="url(#paint0_linear_73_1690)"
-                      />
-                    </g>
-                    <defs>
-                      <linearGradient
-                        id="paint0_linear_73_1690"
-                        x1="633.441"
-                        y1="308.014"
-                        x2="0.837279"
-                        y2="308.014"
-                        gradientUnits="userSpaceOnUse"
-                      >
-                        <stop stopColor="#2AA5B9" />
-                        <stop offset="0.391667" stopColor="#2AA5B9" />
-                        <stop offset="0.515476" stopColor="#2AA5B9" />
-                        <stop offset="0.892857" stopColor="#2AA5B9" />
-                        <stop offset="1" stopColor="#2AA5B9" />
-                      </linearGradient>
-                    </defs>
-                  </svg>
+                  <div
+                    aria-hidden="true"
+                    className="absolute bottom-0 right-0 left-0 w-full h-[319px] pointer-events-none z-10 select-none"
+                    style={{
+                      backgroundImage: `url("data:image/svg+xml;utf8,${encodeURIComponent(
+                        '<svg xmlns="http://www.w3.org/2000/svg" width="852" height="319" viewBox="0 0 634 319" preserveAspectRatio="none"><path d="M633.05 280.308L4.3773 293L0.0778809 0C0.0778809 0 43.2047 299.058 633.078 215.36L633.05 280.308Z" fill="#FFFFFF" fill-opacity="0.5"/><path d="M0 318.802H633.441V239.402C41.4401 313.502 0.802701 6.00183 0.802701 6.00183L0 318.802Z" fill="#2AA5B9"/></svg>',
+                      )}")`,
+                      backgroundSize: "100% 100%",
+                      backgroundRepeat: "no-repeat",
+                    }}
+                  />
 
                   {/* image4: Page 1 Bottom Agent Logo */}
-                  <div className="absolute bottom-2 right-0 left-3 z-20">
+                  <div className="absolute bottom-[18px] right-0 left-3 z-20">
                     <div className="my-3 w-[200px] h-[100px] relative">
                       {renderImageSlot(
                         "image4",
@@ -2658,7 +3217,10 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
             {/* CONTAINER 2: SafeZoneWrapper */}
             <SafeZoneWrapper showBleed={showBleed} showGuide={showGuide}>
               {/* CONTAINER 3: Inner Content Container */}
-              <div className="relative w-full h-full z-10 flex gap-4 p-4 font-alexandria">
+              <div
+                className="relative w-full h-full z-10 flex gap-4 p-4"
+                style={{ fontFamily: "GothicRegular, sans-serif" }}
+              >
                 {/* ─────────────────────────────────────────────────────────────
                     PAGE 2: Left Column
                    ───────────────────────────────────────────────────────────── */}
@@ -2673,7 +3235,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                     {/* Overlaid Headline & Specs Section Container */}
                     <div
                       data-safezone-container="true"
-                      className={`absolute top-4 place-items-center w-[85%] left-1/2 -translate-x-1/2 z-10 border-[3.5px] border-solid border-transparent rounded-lg p-2 transition-all duration-150 group/sec ${
+                      className={`absolute top-4 place-items-center w-[85%] left-1/2 -translate-x-1/2 z-10 pointer-events-none border-[3.5px] border-solid border-transparent rounded-lg p-2 transition-all duration-150 group/sec ${
                         lockedSections.specs
                           ? "hover:border-amber-400 hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(245,158,11,0.4)] hover:bg-amber-500/5"
                           : "hover:border-[#8B3DFF] hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(139,61,255,0.4)] hover:bg-[#8B3DFF]/5"
@@ -2687,7 +3249,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                           e.stopPropagation();
                           toggleSectionLock("specs");
                         }}
-                        className={`absolute top-1 right-1 z-30 p-1 rounded-md transition-all duration-150 shadow-sm flex items-center gap-1 text-[8px] font-medium cursor-pointer opacity-0 group-hover/sec:opacity-100 ${
+                        className={`pointer-events-auto absolute top-1 right-1 z-30 p-1 rounded-md transition-all duration-150 shadow-sm flex items-center gap-1 text-[8px] font-medium cursor-pointer opacity-0 group-hover/sec:opacity-100 ${
                           lockedSections.specs
                             ? "bg-amber-500 text-white shadow-amber-500/30 hover:bg-amber-600"
                             : "bg-white/90 text-gray-700 hover:bg-white border border-gray-200"
@@ -2731,6 +3293,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               )
                             }
                             deleteTitle="Remove Headline"
+                            containerClassName="pointer-events-auto w-full"
                             className="w-full"
                           >
                             <StyledInput
@@ -2741,7 +3304,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               }
                               inputStyle={fieldStyles.headline}
                               onChange={(e) => setHeadline(e.target.value)}
-                              className="text-[#2C2E35] font-bold text-[16px] text-center w-full bg-transparent focus:outline-none border-none leading-snug"
+                              className="font-gothic text-[#2C2E35] font-medium text-[16px] text-center w-full bg-transparent focus:outline-none border-none leading-snug uppercase"
                               placeholder="ON TOP OF IT ALL! BEAUTIFUL SUB-PENTHOUSE IN THE WELL APPOINTED CENTRO BUILDING."
                             />
                           </DraggableBox>
@@ -2749,7 +3312,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                       )}
 
                       {/* Property Specs Row */}
-                      <div className="font-bold text-[14px] text-[#2C2E35] flex flex-wrap gap-2 justify-center items-center mt-1">
+                      <div className="font-gothic font-medium text-[16px] text-[#2C2E35] flex flex-wrap gap-2 justify-center items-center mt-1">
                         {!isFieldDeleted("specBedroom") && (
                           <DraggableBox
                             id="specBedroom"
@@ -2768,6 +3331,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               )
                             }
                             deleteTitle="Remove Bedrooms"
+                            containerClassName="pointer-events-auto inline-flex items-center gap-1"
                             className="inline-flex items-center gap-1"
                           >
                             <div className="flex items-center gap-1 whitespace-nowrap">
@@ -2778,8 +3342,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.bedroom}
                                 onChange={(e) => setBedroom(e.target.value)}
-                                className="font-semibold text-[13px] bg-transparent text-left w-[20px] h-[20px] focus:outline-none border-none placeholder-gray-300 placeholder:font-[500] whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] bg-transparent text-left w-auto min-w-[1ch] h-auto leading-[1.2] focus:outline-none border-none placeholder-gray-300 placeholder:font-medium whitespace-nowrap"
                                 placeholder="0"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={bedroomLabel}
@@ -2790,7 +3355,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("bedroomLabel", s)
                                 }
                                 inputStyle={fieldStyles.bedroomLabel}
-                                className="font-bold text-[14px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="BEDROOM |"
                                 wrapperClassName="w-auto shrink-0"
                               />
@@ -2816,6 +3381,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               )
                             }
                             deleteTitle="Remove Bathrooms"
+                            containerClassName="pointer-events-auto inline-flex items-center gap-1"
                             className="inline-flex items-center gap-1"
                           >
                             <div className="flex items-center gap-1 whitespace-nowrap">
@@ -2826,8 +3392,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.bathroom}
                                 onChange={(e) => setBathroom(e.target.value)}
-                                className="font-semibold text-[13px] bg-transparent text-left w-[20px] h-[20px] focus:outline-none border-none placeholder-gray-300 placeholder:font-[500] whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] bg-transparent text-left w-auto min-w-[1ch] h-auto leading-[1.2] focus:outline-none border-none placeholder-gray-300 placeholder:font-medium whitespace-nowrap"
                                 placeholder="0"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={bathroomLabel}
@@ -2838,7 +3405,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("bathroomLabel", s)
                                 }
                                 inputStyle={fieldStyles.bathroomLabel}
-                                className="font-bold text-[14px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="BATHROOM |"
                                 wrapperClassName="w-auto shrink-0"
                               />
@@ -2864,6 +3431,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               )
                             }
                             deleteTitle="Remove Square Footage"
+                            containerClassName="pointer-events-auto inline-flex items-center gap-1"
                             className="inline-flex items-center gap-1"
                           >
                             <div className="flex items-center gap-1 whitespace-nowrap">
@@ -2874,8 +3442,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.sqft}
                                 onChange={(e) => setSqft(e.target.value)}
-                                className="font-semibold text-[13px] bg-transparent text-left h-[20px] w-[45px] focus:outline-none border-none placeholder-gray-300 placeholder:font-[500] whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] bg-transparent text-left h-auto leading-[1.2] w-auto min-w-[3ch] focus:outline-none border-none placeholder-gray-300 placeholder:font-medium whitespace-nowrap"
                                 placeholder="000"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={sqftLabel}
@@ -2884,7 +3453,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("sqftLabel", s)
                                 }
                                 inputStyle={fieldStyles.sqftLabel}
-                                className="font-bold text-[14px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="SQ FT |"
                                 wrapperClassName="w-auto shrink-0"
                               />
@@ -2910,6 +3479,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                               )
                             }
                             deleteTitle="Remove Year Built"
+                            containerClassName="pointer-events-auto inline-flex items-center gap-1"
                             className="inline-flex items-center gap-1"
                           >
                             <div className="flex items-center gap-1 whitespace-nowrap">
@@ -2920,8 +3490,9 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                 }
                                 inputStyle={fieldStyles.builtYear}
                                 onChange={(e) => setBuiltYear(e.target.value)}
-                                className="font-semibold text-[13px] bg-transparent text-left h-[30px] w-[45px] focus:outline-none border-none placeholder-gray-300 placeholder:font-[500] whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] bg-transparent text-left h-auto leading-[1.2] w-auto min-w-[4ch] focus:outline-none border-none placeholder-gray-300 placeholder:font-medium whitespace-nowrap"
                                 placeholder="0000"
+                                wrapperClassName="w-auto shrink-0"
                               />
                               <StyledInput
                                 value={builtYearLabel}
@@ -2932,7 +3503,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                                   updateFieldStyle("builtYearLabel", s)
                                 }
                                 inputStyle={fieldStyles.builtYearLabel}
-                                className="font-bold text-[14px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap"
+                                className="font-gothic font-medium text-[16px] text-[#2C2E35] bg-transparent focus:outline-none border-none whitespace-nowrap w-auto leading-[1.2]"
                                 placeholder="BUILT IN"
                                 wrapperClassName="w-auto shrink-0"
                               />
@@ -2970,7 +3541,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
 
                     <div
                       data-safezone-container="true"
-                      className={`w-1/2 h-[235px] flex flex-col relative z-[19] border-[3.5px] border-solid border-transparent rounded-lg p-2 transition-all duration-150 group/sec ${
+                      className={`w-1/2 min-h-[235px] h-auto flex flex-col relative z-[19] border-[3.5px] border-solid border-transparent rounded-lg p-2 transition-all duration-150 group/sec ${
                         lockedSections.description
                           ? "hover:border-amber-400 hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(245,158,11,0.4)] hover:bg-amber-500/5"
                           : "hover:border-[#8B3DFF] hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(139,61,255,0.4)] hover:bg-[#8B3DFF]/5"
@@ -3036,7 +3607,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             }
                             inputStyle={fieldStyles.description}
                             onChange={(e) => setDescription(e.target.value)}
-                            className="font-normal w-full text-[9px] text-[#2C2E35] h-full bg-transparent text-left focus:outline-none border-none placeholder-gray-600 placeholder:font-[500] leading-relaxed"
+                            className="font-caslon-regular font-normal w-full text-[13px] text-[#2C2E35] h-auto bg-transparent text-left focus:outline-none border-none placeholder-gray-600 placeholder:font-normal leading-[1.35]"
                             placeholder="On top of it all! Beautiful sub-penthouse in the well appointed CENTRO building. This centrally located 2 bedroom, 2 bathroom home boasts incredible, totally unobstructed VIEWS..."
                           />
                         </DraggableBox>
@@ -3052,7 +3623,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                   {/* Top-Right Detail Fields Section Overlay */}
                   <div
                     data-safezone-container="true"
-                    className={`absolute top-[20px] right-[20px] z-20 text-right w-[320px] min-h-[320px] border-[3.5px] border-solid border-transparent rounded-lg p-2.5 transition-all duration-150 group/sec ${
+                    className={`absolute top-0 right-[10px] z-20 pointer-events-none text-right w-[320px] min-h-[320px] h-auto border-[3.5px] border-solid border-transparent rounded-lg pt-0 px-2 pb-2 transition-all duration-150 group/sec ${
                       lockedSections.details
                         ? "hover:border-amber-400 hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(245,158,11,0.4)] hover:bg-amber-500/5"
                         : "hover:border-[#8B3DFF] hover:shadow-[0_0_0_1.5px_rgba(255,255,255,0.9),0_0_12px_rgba(139,61,255,0.4)] hover:bg-[#8B3DFF]/5"
@@ -3066,7 +3637,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                         e.stopPropagation();
                         toggleSectionLock("details");
                       }}
-                      className={`absolute -top-1 -left-1 z-30 p-1 rounded-md transition-all duration-150 shadow-sm flex items-center gap-1 text-[8px] font-medium cursor-pointer opacity-0 group-hover/sec:opacity-100 ${
+                      className={`pointer-events-auto absolute -top-1 -left-1 z-30 p-1 rounded-md transition-all duration-150 shadow-sm flex items-center gap-1 text-[8px] font-medium cursor-pointer opacity-0 group-hover/sec:opacity-100 ${
                         lockedSections.details
                           ? "bg-amber-500 text-white shadow-amber-500/30 hover:bg-amber-600"
                           : "bg-white/90 text-gray-700 hover:bg-white border border-gray-200"
@@ -3090,7 +3661,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                       )}
                     </button>
 
-                    <div className="flex flex-col gap-2.5 w-full items-end">
+                    <div className="flex flex-col gap-1.5 w-full items-end">
                       {/* Left Detail Fields */}
                       {leftDetailFields.map((field) => (
                         <DraggableBox
@@ -3103,6 +3674,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                           disabled={lockedSections.details}
                           onDelete={() => removeDetailField(field.id)}
                           deleteTitle={`Remove ${field.title}`}
+                          containerClassName="pointer-events-auto w-full"
                           className="w-full"
                         >
                           <DetailFieldRow
@@ -3118,11 +3690,6 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             }
                             onStyleChange={(style) =>
                               updateDetailStyle(field.id, style)
-                            }
-                            onRemove={
-                              lockedSections.details
-                                ? undefined
-                                : () => removeDetailField(field.id)
                             }
                             align="right"
                           />
@@ -3141,6 +3708,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                           disabled={lockedSections.details}
                           onDelete={() => removeDetailField(field.id)}
                           deleteTitle={`Remove ${field.title}`}
+                          containerClassName="pointer-events-auto w-full"
                           className="w-full"
                         >
                           <DetailFieldRow
@@ -3157,11 +3725,6 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                             onStyleChange={(style) =>
                               updateDetailStyle(field.id, style)
                             }
-                            onRemove={
-                              lockedSections.details
-                                ? undefined
-                                : () => removeDetailField(field.id)
-                            }
                             align="right"
                           />
                         </DraggableBox>
@@ -3172,26 +3735,26 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
                   {/* Page 3 Image Layout */}
                   <div className="flex gap-4 w-full h-full">
                     {/* Left Subcolumn: image9, image10, image11, image12 */}
-                    <div className="w-1/2 flex flex-col gap-4">
-                      <div className="w-full h-[210px] relative">
+                    <div className="w-1/2 flex flex-col gap-4 h-full">
+                      <div className="w-full flex-1 min-h-[205px] relative z-30">
                         {renderImageSlot(
                           "image9",
                           "w-full h-full border-2 border-white shadow-[4px_4px_6px_rgba(0,0,0,0.85)]",
                         )}
                       </div>
-                      <div className="w-full h-[210px] relative">
+                      <div className="w-full flex-1 min-h-[205px] relative z-30">
                         {renderImageSlot(
                           "image10",
                           "w-full h-full border-2 border-white shadow-[4px_4px_6px_rgba(0,0,0,0.85)]",
                         )}
                       </div>
-                      <div className="w-full h-[210px] relative">
+                      <div className="w-full flex-1 min-h-[205px] relative z-30">
                         {renderImageSlot(
                           "image11",
                           "w-full h-full border-2 border-white shadow-[4px_4px_6px_rgba(0,0,0,0.85)]",
                         )}
                       </div>
-                      <div className="w-full h-[210px] relative">
+                      <div className="w-full flex-1 min-h-[205px] relative z-30">
                         {renderImageSlot(
                           "image12",
                           "w-full h-full border-2 border-white shadow-[4px_4px_6px_rgba(0,0,0,0.85)]",
@@ -3201,7 +3764,7 @@ const BcfpStandard9 = forwardRef<BcfpStandard9Ref, BcfpStandard9Props>(
 
                     {/* Right Subcolumn: image13 aligned to bottom */}
                     <div className="w-1/2 flex flex-col justify-end">
-                      <div className="w-full h-[500px] relative">
+                      <div className="w-full h-[540px] relative z-30">
                         {renderImageSlot(
                           "image13",
                           "w-full h-full border-2 border-white shadow-[4px_4px_6px_rgba(0,0,0,0.85)]",
