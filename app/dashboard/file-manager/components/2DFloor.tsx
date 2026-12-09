@@ -1887,7 +1887,7 @@ const Service: React.FC<
           </p>
           <div className="flex justify-center w-full">
             <div className="w-full md:w-[700px] pt-4 md:pt-6 overflow-x-auto">
-              <SquareFootage currentOrder={orderData || undefined} />
+              <SquareFootage currentOrder={orderData || undefined} currentService={bookingToUse} />
             </div>
           </div>
           {userType !== "agent" && (

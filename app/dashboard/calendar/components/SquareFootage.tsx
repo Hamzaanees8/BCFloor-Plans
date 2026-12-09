@@ -6,6 +6,7 @@ import { GetSquareFootageTitles, SquareFootageTitles, defaultTitles } from './Sq
 
 interface SquareFootageProps {
     currentOrder: Order | undefined;
+    currentService?: any;
 }
 
 /** Format a number with commas: 1741 → "1,741" */
@@ -115,7 +116,7 @@ function buildSquareFootageText(
     return parts.join('\n');
 }
 
-function SquareFootage({ currentOrder }: SquareFootageProps) {
+function SquareFootage({ currentOrder, currentService }: SquareFootageProps) {
     const { userType } = useAppContext();
     const [copied, setCopied] = useState(false);
     const [titles, setTitles] = useState<SquareFootageTitles>(defaultTitles);
@@ -125,26 +126,75 @@ function SquareFootage({ currentOrder }: SquareFootageProps) {
         GetSquareFootageTitles().then(setTitles);
     }, []);
 
-    const isCalculated = areas.length > 0;
+    const floorPlanServices = useMemo(() => {
+        return (currentOrder?.services || []).filter((s: any) =>
+            s.service?.category?.name?.toLowerCase().includes("floor plan") ||
+            s.service?.category?.name?.toLowerCase().includes("floorplan") ||
+            s.service?.name?.toLowerCase().includes("floor plan") ||
+            s.service?.name?.toLowerCase().includes("floorplan")
+        );
+    }, [currentOrder?.services]);
+
+    const floorPlanService = useMemo(() => {
+        if (currentService) return currentService;
+        return floorPlanServices.find((s: any) => s.payment_status === "PAID")
+            || floorPlanServices.find((s: any) => s.is_completed)
+            || floorPlanServices[0];
+    }, [floorPlanServices, currentService]);
+
+    const isPaidForFloorPlan = useMemo(() => {
+        if (currentOrder?.payment_status === "PAID" || Boolean((currentOrder as any)?.release_media_before_payment)) {
+            return true;
+        }
+        if (floorPlanServices.some((s: any) =>
+            s.payment_status === "PAID" ||
+            s.media_access === true ||
+            s.service?.media_access === true
+        )) {
+            return true;
+        }
+        if (currentService) {
+            return (
+                currentService.payment_status === "PAID" ||
+                currentService.media_access === true ||
+                currentService.service?.media_access === true
+            );
+        }
+        return false;
+    }, [currentOrder, floorPlanServices, currentService]);
+
+    const isServiceNotReady = useMemo(() => {
+        if (userType !== 'agent') return false;
+        if (isPaidForFloorPlan) return false;
+        if (floorPlanService) {
+            return !floorPlanService.is_completed;
+        }
+        return false;
+    }, [userType, isPaidForFloorPlan, floorPlanService]);
+
+    const areasRestrictedByServer = Boolean((currentOrder as any)?.areas_restricted);
 
     const isRestricted = useMemo(() => {
+        if (isServiceNotReady) return false;
         if (userType !== 'agent') return false;
-        
-        // Find if there's a floor plan service
-        const floorPlanService = currentOrder?.services?.find((s: any) => 
-            s.service?.category?.name?.toLowerCase().includes("floor plan") || 
-            s.service?.name?.toLowerCase().includes("floor plan")
-        );
-
-        if (floorPlanService) {
-            const isPaid = floorPlanService.payment_status === "PAID" || currentOrder?.payment_status === "PAID";
-            return !isPaid;
-        }
-
-        if (currentOrder?.payment_status === "PAID") return false;
-        
+        if (isPaidForFloorPlan) return false;
+        if (areasRestrictedByServer) return true;
+        if (floorPlanService) return true;
         return false;
-    }, [currentOrder, userType]);
+    }, [isServiceNotReady, userType, isPaidForFloorPlan, areasRestrictedByServer, floorPlanService]);
+
+    const restrictedTotal = useMemo(() => {
+        if (areas.length > 0) {
+            const finishedAndSubtotal = areas
+                .filter(a => a.type === 'Finished' || a.type === 'Subtotal')
+                .reduce((sum, a) => sum + (a.footage || 0), 0);
+            if (finishedAndSubtotal > 0) return finishedAndSubtotal;
+            return areas.reduce((sum, a) => sum + (a.footage || 0), 0);
+        }
+        return Number((currentOrder as any)?.total_square_footage ?? currentOrder?.property?.square_footage ?? 0);
+    }, [currentOrder, areas]);
+
+    const isCalculated = !isServiceNotReady && (areas.length > 0 || (isRestricted && (areasRestrictedByServer || restrictedTotal > 0)));
 
     /** Plain-text copy-ready string, rebuilt only when data changes */
     const formattedText = useMemo(() => {
@@ -174,17 +224,17 @@ function SquareFootage({ currentOrder }: SquareFootageProps) {
                     <p className="text-[15px] italic">Square footage has not been calculated/uploaded yet.</p>
                 </div>
             ) : isRestricted ? (
-                <div className="flex flex-col gap-4 p-2">
+                <div className="flex flex-col gap-3 p-2">
                     <div className="flex items-center justify-between p-4 bg-white rounded-md border border-gray-200 shadow-sm">
-                        <span className="font-semibold text-[15px] text-[#424242]">Square Footage:</span>
-                        <span className="font-bold text-[13px] text-amber-700 bg-amber-50 px-2.5 py-1 rounded border border-amber-200">
-                            🔒 Protected until payment
+                        <span className="font-semibold text-[15px] text-[#424242]">Total Square Footage:</span>
+                        <span className="font-bold text-[16px] text-[#424242]">
+                            {formatNumber(restrictedTotal)} sq. ft.
                         </span>
                     </div>
-                    <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-md flex items-start gap-2.5 text-amber-800">
-                        <span className="text-[16px] shrink-0 mt-0.5">ℹ️</span>
-                        <p className="text-[13px] font-medium leading-relaxed">
-                            Payment is required to view full square footage breakdown and floor plan measurements.
+                    <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-md flex items-start gap-2 text-amber-800">
+                        <span className="text-[15px] shrink-0 mt-0.5">ℹ️</span>
+                        <p className="text-[13px] font-medium leading-snug">
+                            Please pay for the service to view the full square footage breakdown.
                         </p>
                     </div>
                 </div>

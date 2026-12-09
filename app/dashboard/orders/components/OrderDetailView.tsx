@@ -107,6 +107,12 @@ export default function OrderDetailView({ open, onClose, orderId, serviceId, ord
     const [coAgent, setCoAgent] = useState<CoAgent[]>([]);
     const [area, setArea] = useState<Area[]>([]);
     const [updateInvoice, setUpdateInvoice] = useState(false);
+
+    useEffect(() => {
+        if (userType === 'vendor') {
+            setUpdateInvoice(true);
+        }
+    }, [userType]);
     const [showConfirmation, setShowConfirmation] = useState(false);
     const [agentChecked, setAgentChecked] = useState(false);
     const [vendorChecked, setVendorChecked] = useState(false);
@@ -498,7 +504,7 @@ export default function OrderDetailView({ open, onClose, orderId, serviceId, ord
                 slots: slotsPayload,
                 areas: area,
                 is_add_service: isAddServiceVal,
-                update_invoice: updateInvoice ? 1 : 0
+                update_invoice: userType === 'vendor' ? 1 : (updateInvoice ? 1 : 0)
             };
 
             const updatedPayload = { ...payload, _method: 'PUT' };

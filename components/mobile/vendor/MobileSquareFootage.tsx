@@ -301,7 +301,7 @@ export default function MobileSquareFootage({ orderId: propOrderId }: MobileSqua
           order.uuid,
           {
             areas: newAreas,
-            update_invoice: 0,
+            update_invoice: 1,
             _method: 'PUT',
           } as any,
           token

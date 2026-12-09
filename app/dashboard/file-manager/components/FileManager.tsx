@@ -2168,15 +2168,30 @@ const FileManager = () => {
 
     // Find the dedicated single-service invoice for this specific booked service if it exists,
     // so we use its specific tax rate rather than the main invoice's combined/blended tax rate.
+    const matchesServiceItem = (inv: any) =>
+      inv.items?.some(
+        (it: any) =>
+          it.order_service_id === currentBookedService?.id ||
+          it.order_service?.uuid === currentBookedService?.uuid ||
+          (it.description &&
+            currentBookedService?.service?.name &&
+            it.description.toLowerCase().trim() ===
+              currentBookedService.service.name.toLowerCase().trim()),
+      );
+
     const serviceDedicatedInvoice = currentBookedService
-      ? invoices.find((inv) => {
-          const isSingle = (!inv.notes?.toLowerCase().includes("consolidated") || inv.items?.length <= 2);
-          return isSingle && inv.items?.some((it: any) => 
-            it.order_service_id === currentBookedService.id || 
-            it.order_service?.uuid === currentBookedService.uuid ||
-            (it.description && currentBookedService.service?.name && it.description.toLowerCase().trim() === currentBookedService.service.name.toLowerCase().trim())
-          );
-        })
+      ? invoices.find(
+          (inv) =>
+            (inv.notes?.toLowerCase().includes("service invoice") ||
+              inv.items?.length === 1) &&
+            !inv.notes?.toLowerCase().includes("consolidated") &&
+            matchesServiceItem(inv),
+        ) ||
+        invoices.find(
+          (inv) =>
+            !inv.notes?.toLowerCase().includes("consolidated") &&
+            matchesServiceItem(inv),
+        )
       : null;
 
     const effectiveInvoiceForTax = serviceDedicatedInvoice || userTargetInvoice || invoices[0];

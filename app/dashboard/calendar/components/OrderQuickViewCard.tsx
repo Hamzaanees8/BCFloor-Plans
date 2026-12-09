@@ -290,7 +290,7 @@ export default function OrderQuickViewCard({
 {userType === "admin" ? (
               <Link
                 className="hover:underline"
-                href={`/ashboard/vendors/create/${OrderVendor?.uuid}`}
+                href={`/dashboard/vendors/create/${OrderVendor?.uuid}`}
               >
                 {OrderVendor?.first_name} {OrderVendor?.last_name}
               </Link>
