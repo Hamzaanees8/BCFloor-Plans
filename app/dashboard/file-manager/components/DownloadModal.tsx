@@ -10,7 +10,19 @@ import { Button } from '@/components/ui/button';
 import { X } from 'lucide-react';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useGlobalDownload } from '@/context/GlobalDownloadContext';
-import { GetMediaSettings } from '@/app/dashboard/global-settings/global-settings';
+import { GetMediaSettings, PhotoCropMode } from '@/app/dashboard/global-settings/global-settings';
+
+const getCropModeShortLabel = (mode?: PhotoCropMode): string => {
+  switch (mode) {
+    case 'fit':
+      return 'Aspect Fit';
+    case 'moderate_crop':
+      return 'Smart Crop';
+    case 'center_crop':
+    default:
+      return 'Centered & Cropped';
+  }
+};
 
 type LocalFile = {
   file: File;
@@ -70,9 +82,9 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles })
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [selectedSizes, setSelectedSizes] = useState<Record<string, 'small' | 'large' | 'mls' | 'original'>>({});
   const [dimensions, setDimensions] = useState<{
-    mls?: { width: number; height: number };
-    large?: { width: number; height: number };
-    small?: { width: number; height: number };
+    mls?: { width: number; height: number; crop_mode?: PhotoCropMode };
+    large?: { width: number; height: number; crop_mode?: PhotoCropMode };
+    small?: { width: number; height: number; crop_mode?: PhotoCropMode };
   }>({});
   const { startDownload } = useGlobalDownload();
 
@@ -241,7 +253,14 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles })
         <div className="flex-1 overflow-y-auto pr-2 sidebar-scroll mt-4">
           {/* Global Size Selector */}
           <div className="bg-white p-4 rounded-lg shadow-sm border border-[#E4E4E4] mb-4">
-            <p className={`text-[14px] font-semibold ${userType}-text mb-3 uppercase tracking-wider`}>Select size for all</p>
+            <p className={`text-[14px] font-semibold ${userType}-text mb-1 uppercase tracking-wider`}>Select size for all</p>
+            {(['mls', 'large', 'small'] as const).some((k) => (dimensions[k]?.crop_mode ?? 'center_crop') !== 'fit') && (
+              <p className="text-[11px] text-gray-500 mb-3">
+                {(['mls', 'large', 'small'] as const).every((k) => (dimensions[k]?.crop_mode ?? 'center_crop') !== 'fit')
+                  ? 'Please note: Resized photos will be centered and cropped. Original quality is stored for 30 days (4K print quality thereafter).'
+                  : 'Please note: Resized photos follow your organization’s per-size crop settings. Original quality is stored for 30 days (4K print quality thereafter).'}
+              </p>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <Button
                 onClick={() => handleGlobalSizeSelect('original')}
@@ -251,7 +270,7 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles })
                     : `bg-[#F8F8F8] border-[#BBBBBB] text-[#666666] hover:border-${userType}-border hover-${userType}-bg hover:text-white`}`}
               >
                 <span>Original Quality</span>
-                <span className="text-[10px] opacity-75 font-normal">Full Resolution</span>
+                <span className="text-[10px] opacity-75 font-normal">Full Res (30d) / 4K</span>
               </Button>
               <Button
                 onClick={() => handleGlobalSizeSelect('mls')}
@@ -261,7 +280,7 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles })
                     : `bg-[#F8F8F8] border-[#BBBBBB] text-[#666666] hover:border-${userType}-border hover-${userType}-bg hover:text-white`}`}
               >
                 <span>MLS</span>
-                <span className="text-[10px] opacity-75 font-normal">{dimensions.mls?.width || 2048}×{dimensions.mls?.height || 1536} px</span>
+                <span className="text-[10px] opacity-75 font-normal">{dimensions.mls?.width || 2048}×{dimensions.mls?.height || 1536} · {getCropModeShortLabel(dimensions.mls?.crop_mode)}</span>
               </Button>
               <Button
                 onClick={() => handleGlobalSizeSelect('large')}
@@ -271,7 +290,7 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles })
                     : `bg-[#F8F8F8] border-[#BBBBBB] text-[#666666] hover:border-${userType}-border hover-${userType}-bg hover:text-white`}`}
               >
                 <span>Large</span>
-                <span className="text-[10px] opacity-75 font-normal">{dimensions.large?.width || 1920}×{dimensions.large?.height || 1280} px</span>
+                <span className="text-[10px] opacity-75 font-normal">{dimensions.large?.width || 1920}×{dimensions.large?.height || 1280} · {getCropModeShortLabel(dimensions.large?.crop_mode)}</span>
               </Button>
               <Button
                 onClick={() => handleGlobalSizeSelect('small')}
@@ -281,7 +300,7 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles })
                     : `bg-[#F8F8F8] border-[#BBBBBB] text-[#666666] hover:border-${userType}-border hover-${userType}-bg hover:text-white`}`}
               >
                 <span>Small</span>
-                <span className="text-[10px] opacity-75 font-normal">{dimensions.small?.width || 800}×{dimensions.small?.height || 533} px</span>
+                <span className="text-[10px] opacity-75 font-normal">{dimensions.small?.width || 800}×{dimensions.small?.height || 533} · {getCropModeShortLabel(dimensions.small?.crop_mode)}</span>
               </Button>
             </div>
           </div>

@@ -136,6 +136,10 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
         const token = localStorage.getItem("token");
         const userType = localStorage.getItem("userType");
         if (!token || !userType) {
+            const intendedUrl = `${window.location.pathname}${window.location.search}`;
+            if (intendedUrl.startsWith("/dashboard/")) {
+                sessionStorage.setItem("postLoginRedirect", intendedUrl);
+            }
             router.replace("/login");
         } else {
             setIsCheckingAuth(false);

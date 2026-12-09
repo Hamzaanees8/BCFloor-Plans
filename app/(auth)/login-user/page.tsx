@@ -61,7 +61,6 @@ function LoginUser() {
 
             console.log('Login successful:', response);
             toast.success('Login successfully')
-            router.push('/dashboard/calendar');
             localStorage.setItem('token', response.data.token);
             setIsLoading(false)
             const userObj = response.data.user as any;
@@ -72,6 +71,15 @@ function LoginUser() {
             setUserType(resolvedType);
             localStorage.setItem('userType', resolvedType);
             localStorage.setItem('userInfo', JSON.stringify(response.data.user));
+            const savedRedirect = sessionStorage.getItem('postLoginRedirect');
+            sessionStorage.removeItem('postLoginRedirect');
+            const targetRoute =
+                savedRedirect &&
+                savedRedirect.startsWith('/dashboard/') &&
+                !savedRedirect.startsWith('//')
+                    ? savedRedirect
+                    : '/dashboard/calendar';
+            router.push(targetRoute);
         } catch (error: unknown) {
             if (error instanceof Error) {
                 setIsLoading(false)

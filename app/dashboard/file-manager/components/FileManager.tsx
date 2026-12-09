@@ -367,6 +367,11 @@ const FileManager = () => {
   }, [activeTab, activeServiceIndex]);
 
   const { userType } = useAppContext();
+  const isAgentRole =
+    userType === "agent" ||
+    userType === "agent_admin" ||
+    userType === "co_agent" ||
+    userType === "assistant";
   const isAdmin =
     userType === "admin" ||
     userType === "superadmin" ||
@@ -719,8 +724,14 @@ const FileManager = () => {
   }, [orderId, orderData?.id, orderData?.uuid]);
 
   const hasInitializedTab = useRef(false);
+  const hasInitializedAgentDownloadTab = useRef(false);
 
   useEffect(() => {
+    if (!userType) return;
+    if (isAgentRole) {
+      hasInitializedTab.current = true;
+      return;
+    }
     if (
       !hasInitializedTab.current &&
       groupedServices.size > 0 &&
@@ -735,7 +746,22 @@ const FileManager = () => {
       }
       hasInitializedTab.current = true;
     }
-  }, [groupedServices, searchParams, activeTab]);
+  }, [groupedServices, searchParams, activeTab, userType, isAgentRole]);
+
+  useEffect(() => {
+    if (!userType || !isAgentRole || hasInitializedAgentDownloadTab.current) {
+      return;
+    }
+    setActiveTab("download");
+    if (searchParams?.get("serviceId")) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete("serviceId");
+      const qs = params.toString();
+      router.replace(qs ? `?${qs}` : window.location.pathname);
+      return;
+    }
+    hasInitializedAgentDownloadTab.current = true;
+  }, [userType, isAgentRole, searchParams, router]);
 
   const [showInvoicesModal, setShowInvoicesModal] = useState(false);
   const [selectedBillingServiceUuid, setSelectedBillingServiceUuid] = useState<string | null>(null);
@@ -1396,6 +1422,8 @@ const FileManager = () => {
   }, [orderId]);
 
   useEffect(() => {
+    if (!userType) return;
+    if (isAgentRole && !hasInitializedAgentDownloadTab.current) return;
     if (serviceIdFromURL) {
       if (activeTab === "tour" || activeTab === "CreateFeatureSheet") return;
       const matchedOrderService = orderData?.services?.find(
@@ -1425,7 +1453,7 @@ const FileManager = () => {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serviceIdFromURL, orderData?.services, servicesData]);
+  }, [serviceIdFromURL, orderData?.services, servicesData, userType, isAgentRole]);
 
   useEffect(() => {
     setApprovalSelectedUuids(new Set());
@@ -3617,45 +3645,59 @@ const FileManager = () => {
         </Dialog>
         {/* Left: org badge + title */}
         <div className="flex items-center gap-x-1 md:gap-x-4 min-w-0 flex-1">
-          {!isListing && (
-            <div
-              className={`flex items-center gap-x-2 ${userType}-bg shrink-0 transition-all duration-300 ${
-                isScrolled ? "px-3 py-1" : "p-3 md:p-4"
-              } hidden md:flex`}
-              style={{
-                width: isScrolled ? undefined : "200px",
-                minWidth: isScrolled ? "120px" : "160px",
-              }}
-            >
-              <Avatar
-                className={`transition-all duration-300 shrink-0 ${isScrolled ? "h-6 w-6" : "h-8 w-8"}`}
+          {!isListing && (() => {
+            const loggedInFirstName =
+              currentUser?.first_name || currentUser?.data?.first_name || "";
+            const loggedInLastName =
+              currentUser?.last_name || currentUser?.data?.last_name || "";
+            const loggedInFullName =
+              `${loggedInFirstName} ${loggedInLastName}`.trim() ||
+              currentUser?.name ||
+              currentUser?.data?.name ||
+              "";
+            const loggedInAvatar =
+              currentUser?.avatar_url ||
+              currentUser?.data?.avatar_url ||
+              "https://github.com/shadcn.png";
+            const loggedInInitials =
+              `${loggedInFirstName?.[0] || ""}${loggedInLastName?.[0] || ""}`.toUpperCase() ||
+              "CN";
+
+            return (
+              <div
+                className={`flex items-center gap-x-2 ${userType}-bg shrink-0 transition-all duration-300 ${
+                  isScrolled ? "px-3 py-1" : "p-3 md:p-4"
+                } hidden md:flex`}
+                style={{
+                  width: isScrolled ? undefined : "200px",
+                  minWidth: isScrolled ? "120px" : "160px",
+                }}
               >
-                <AvatarImage src="https://github.com/shadcn.png" />
-                <AvatarFallback>CN</AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 overflow-hidden">
-                <p
-                  className={`font-normal text-white font-alexandria leading-4 truncate transition-all duration-300 ${
-                    isScrolled ? "text-[11px]" : "text-[13px]"
-                  }`}
+                <Avatar
+                  className={`transition-all duration-300 shrink-0 ${isScrolled ? "h-6 w-6" : "h-8 w-8"}`}
                 >
-                  {orgName}
-                </p>
-                <p
-                  className={`font-normal text-white font-alexandria leading-4 truncate transition-all duration-300 ${
-                    isScrolled ? "text-[10px]" : "text-[11px]"
-                  }`}
-                >
-                  {(() => {
-                    const vendor = activeSlot?.vendor || orderData?.vendor;
-                    return vendor
-                      ? `${vendor.first_name} ${vendor.last_name}`
-                      : "Taylor Tayburn";
-                  })()}
-                </p>
+                  <AvatarImage src={loggedInAvatar} />
+                  <AvatarFallback>{loggedInInitials}</AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 overflow-hidden">
+                  <p
+                    className={`font-normal text-white font-alexandria leading-4 truncate transition-all duration-300 ${
+                      isScrolled ? "text-[11px]" : "text-[13px]"
+                    }`}
+                  >
+                    {orgName}
+                  </p>
+                  <p
+                    className={`font-normal text-white font-alexandria leading-4 truncate transition-all duration-300 ${
+                      isScrolled ? "text-[10px]" : "text-[11px]"
+                    }`}
+                  >
+                    {loggedInFullName}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
           <p
             className={`font-[400] truncate ${userType}-text transition-all duration-300 ${
               isScrolled

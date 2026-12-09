@@ -9,7 +9,7 @@ import {
 
 import { useAppContext } from "@/app/context/AppContext";
 import { Input } from "./ui/input";
-import { CreateMediaSettings, GetMediaSettings, GetTourDefaultSettings, SaveTourDefaultSettings } from "@/app/dashboard/global-settings/global-settings";
+import { CreateMediaSettings, GetMediaSettings, GetTourDefaultSettings, PhotoCropMode, SaveTourDefaultSettings } from "@/app/dashboard/global-settings/global-settings";
 import { AgentAudio, GetOrganizationAudios } from "@/app/dashboard/agents/agent-audio";
 import { toast } from "sonner";
 import { Switch } from "./ui/switch";
@@ -38,6 +38,10 @@ type SizeType = {
     height: number;
 };
 
+type PhotoSizeType = SizeType & {
+    crop_mode: PhotoCropMode;
+};
+
 type VideoSizesType = {
     original: SizeType;
     small: SizeType;
@@ -46,10 +50,9 @@ type VideoSizesType = {
 };
 
 type PhotoSizesType = {
-    original: SizeType;
-    small: SizeType;
-    large: SizeType;
-    mls: SizeType;
+    small: PhotoSizeType;
+    large: PhotoSizeType;
+    mls: PhotoSizeType;
 };
 
 export interface RenewalPlan {
@@ -116,10 +119,9 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
         mls: { width: 0, height: 0 }
     });
     const [photoSizes, setPhotoSizes] = useState<PhotoSizesType>({
-        original: { width: 0, height: 0 },
-        small: { width: 0, height: 0 },
-        large: { width: 0, height: 0 },
-        mls: { width: 0, height: 0 }
+        small: { width: 640, height: 480, crop_mode: 'center_crop' },
+        large: { width: 3000, height: 3000, crop_mode: 'center_crop' },
+        mls: { width: 2048, height: 1536, crop_mode: 'center_crop' }
     });
 
     const [tourDefaults, setTourDefaults] = useState<TourDefaultsType>({
@@ -173,7 +175,26 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
 
             if (mediaData && mediaData.value) {
                 const mediaSettings = mediaData.value;
-                if (mediaSettings.photos) setPhotoSizes(mediaSettings.photos);
+                if (mediaSettings.photos) {
+                    const p = mediaSettings.photos;
+                    setPhotoSizes({
+                        small: {
+                            width: p.small?.width ?? 640,
+                            height: p.small?.height ?? 480,
+                            crop_mode: p.small?.crop_mode ?? 'center_crop',
+                        },
+                        large: {
+                            width: p.large?.width ?? 3000,
+                            height: p.large?.height ?? 3000,
+                            crop_mode: p.large?.crop_mode ?? 'center_crop',
+                        },
+                        mls: {
+                            width: p.mls?.width ?? 2048,
+                            height: p.mls?.height ?? 1536,
+                            crop_mode: p.mls?.crop_mode ?? 'center_crop',
+                        },
+                    });
+                }
                 if (mediaSettings.videos) setVideoSizes(mediaSettings.videos);
                 // Note: tour_defaults might still be in media_settings for legacy reasons, 
                 // but we prefer the dedicated GetTourDefaultSettings call below.
@@ -244,6 +265,16 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
             [type]: {
                 ...prev[type],
                 [dimension]: value
+            }
+        }));
+    };
+
+    const handlePhotoCropModeChange = (type: keyof PhotoSizesType, cropMode: PhotoCropMode) => {
+        setPhotoSizes(prev => ({
+            ...prev,
+            [type]: {
+                ...prev[type],
+                crop_mode: cropMode
             }
         }));
     };
@@ -402,9 +433,13 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
         }
 
         try {
-            // Save photo and video sizes
+            // Save photo and video sizes (original photos are never resized)
             await CreateMediaSettings({
-                photos: photoSizes,
+                photos: {
+                    small: photoSizes.small,
+                    large: photoSizes.large,
+                    mls: photoSizes.mls,
+                },
                 videos: videoSizes
             });
 
@@ -547,12 +582,17 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                                     />
                                 </div>
 
-                                <div className="flex items-center justify-between">
-                                    <Label className="text-[#666666] font-semibold">Letterbox Correction</Label>
+                                <div className="flex items-center justify-between gap-4">
+                                    <div className="space-y-0.5">
+                                        <Label className="text-[#666666] font-semibold">Letterbox Correction</Label>
+                                        <p className="text-[12px] text-gray-500">
+                                            Controls how photos fit inside tour &amp; gallery preview frames. Does not affect downloaded or MLS-synced file sizes.
+                                        </p>
+                                    </div>
                                     <Switch
                                         checked={tourDefaults.letterbox_correction}
                                         onCheckedChange={(val) => handleTourDefaultChange('letterbox_correction', val)}
-                                        className="data-[state=unchecked]:bg-[#E06D5E] data-[state=checked]:bg-[#6BAE41]"
+                                        className="data-[state=unchecked]:bg-[#E06D5E] data-[state=checked]:bg-[#6BAE41] shrink-0"
                                     />
                                 </div>
                             </div>
@@ -1061,36 +1101,67 @@ const GlobalTourSetting = React.forwardRef<{ save: () => Promise<void> }, object
                     <AccordionContent className="w-full pb-0 font-alexandria">
                         <div className="mb-6">
                             <h3 className="text-[14px] text-[#666666] font-[700] mb-3 px-4 h-[54px] bg-[#E4E4E4] flex items-center">PHOTOS</h3>
-                            <div className="w-full flex justify-center ">
-                                <div className="w-[500px] grid grid-cols-1 gap-4 px-4">
-                                    {Object.entries(photoSizes).map(([key, size]) => (
-                                        <div key={key} className="flex items-center justify-between p-3 bg-gray-50 rounded-md">
-                                            <span className="text-[#666666] min-w-[120px]">
-                                                {key === 'mls' ? 'MLS' : key.charAt(0).toUpperCase() + key.slice(1)} Photo Slips:
-                                            </span>
-                                            <div className="flex items-center gap-2">
-                                                <div className="relative">
-                                                    <Input
-                                                        type="number"
-                                                        value={size.width}
-                                                        onChange={(e) => handlePhotoSizeChange(key as keyof PhotoSizesType, 'width', parseInt(e.target.value) || 0)}
-                                                        className='h-[42px] w-[120px] text-[#666666] bg-[#EEEEEE] border-[1px] border-[#BBBBBB] mt-[12px]'
-                                                    />
-                                                    <span className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-500 pointer-events-none">px</span>
-                                                </div>
-                                                <span className="text-gray-500">X</span>
-                                                <div className="relative">
-                                                    <Input
-                                                        type="number"
-                                                        value={size.height}
-                                                        onChange={(e) => handlePhotoSizeChange(key as keyof PhotoSizesType, 'height', parseInt(e.target.value) || 0)}
-                                                        className='h-[42px] w-[120px] text-[#666666] bg-[#EEEEEE] border-[1px] border-[#BBBBBB] mt-[12px]'
-                                                    />
-                                                    <span className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-500 pointer-events-none">px</span>
+                            <div className="w-full flex flex-col items-center px-4">
+                                <div className="w-full max-w-[760px] grid grid-cols-1 gap-4">
+                                    {(['small', 'large', 'mls'] as const).map((key) => {
+                                        const size = photoSizes[key];
+                                        return (
+                                            <div key={key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-gray-50 rounded-md border border-gray-200">
+                                                <span className="text-[#666666] font-medium min-w-[130px]">
+                                                    {key === 'mls' ? 'MLS' : key.charAt(0).toUpperCase() + key.slice(1)} Photo Slips:
+                                                </span>
+                                                <div className="flex flex-wrap items-center gap-3">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className="relative">
+                                                            <Input
+                                                                type="number"
+                                                                min={1}
+                                                                value={size.width}
+                                                                onChange={(e) => handlePhotoSizeChange(key, 'width', parseInt(e.target.value) || 0)}
+                                                                className='h-[42px] w-[110px] pr-8 text-[#666666] bg-[#EEEEEE] border-[1px] border-[#BBBBBB]'
+                                                            />
+                                                            <span className="absolute right-2.5 top-1/2 transform -translate-y-1/2 text-gray-500 text-xs pointer-events-none">px</span>
+                                                        </div>
+                                                        <span className="text-gray-500">X</span>
+                                                        <div className="relative">
+                                                            <Input
+                                                                type="number"
+                                                                min={1}
+                                                                value={size.height}
+                                                                onChange={(e) => handlePhotoSizeChange(key, 'height', parseInt(e.target.value) || 0)}
+                                                                className='h-[42px] w-[110px] pr-8 text-[#666666] bg-[#EEEEEE] border-[1px] border-[#BBBBBB]'
+                                                            />
+                                                            <span className="absolute right-2.5 top-1/2 transform -translate-y-1/2 text-gray-500 text-xs pointer-events-none">px</span>
+                                                        </div>
+                                                    </div>
+                                                    <Select
+                                                        value={size.crop_mode || 'center_crop'}
+                                                        onValueChange={(val: PhotoCropMode) => handlePhotoCropModeChange(key, val)}
+                                                    >
+                                                        <SelectTrigger className="w-[195px] h-[42px] bg-[#EEEEEE] border-[#BBBBBB] text-[#666666] text-xs font-medium">
+                                                            <SelectValue placeholder="Resize Mode" />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            <SelectItem value="center_crop">Center &amp; Crop (Exact Size)</SelectItem>
+                                                            <SelectItem value="moderate_crop">Moderate Crop (Smart)</SelectItem>
+                                                            <SelectItem value="fit">Keep Aspect Ratio (No Crop)</SelectItem>
+                                                        </SelectContent>
+                                                    </Select>
                                                 </div>
                                             </div>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
+                                    <div className="p-3.5 rounded-md bg-blue-50/70 border border-blue-200 text-xs text-gray-600 space-y-1">
+                                        <p className="font-medium text-gray-700">
+                                            Please note: Resized photos will be centered and cropped when Center &amp; Crop or Moderate Crop is selected.
+                                        </p>
+                                        <p>
+                                            Original photos are never resized and are stored for 30 days; after 30 days, a high-quality 4K version is kept for future resizing and downloads.
+                                        </p>
+                                        <p>
+                                            MLS FTP uploads automatically enforce Fraser Valley (Paragon) requirements (640&times;480 min, 3072&times;2304 max, JPEG &le; 15MB).
+                                        </p>
+                                    </div>
                                 </div>
                             </div>
                         </div>

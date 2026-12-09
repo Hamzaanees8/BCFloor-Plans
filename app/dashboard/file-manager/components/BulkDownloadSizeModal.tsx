@@ -9,9 +9,21 @@ import {
 import { Button } from '@/components/ui/button';
 import { useAppContext } from '@/app/context/AppContext';
 import { X } from 'lucide-react';
-import { GetMediaSettings } from '@/app/dashboard/global-settings/global-settings';
+import { GetMediaSettings, PhotoCropMode } from '@/app/dashboard/global-settings/global-settings';
 
 export type DownloadSize = 'small' | 'large' | 'mls' | 'original';
+
+const getCropModeLabel = (mode?: PhotoCropMode): string => {
+    switch (mode) {
+        case 'fit':
+            return 'Aspect Ratio Preserved';
+        case 'moderate_crop':
+            return 'Smart Crop';
+        case 'center_crop':
+        default:
+            return 'Centered & Cropped';
+    }
+};
 
 interface BulkDownloadSizeModalProps {
     isOpen: boolean;
@@ -28,9 +40,9 @@ const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
 }) => {
     const { userType } = useAppContext();
     const [dimensions, setDimensions] = useState<{
-        mls?: { width: number; height: number };
-        large?: { width: number; height: number };
-        small?: { width: number; height: number };
+        mls?: { width: number; height: number; crop_mode?: PhotoCropMode };
+        large?: { width: number; height: number; crop_mode?: PhotoCropMode };
+        small?: { width: number; height: number; crop_mode?: PhotoCropMode };
     }>({});
 
     useEffect(() => {
@@ -45,25 +57,32 @@ const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
         }
     }, [isOpen]);
 
+    const hasCroppedSizes = (['mls', 'large', 'small'] as const).some(
+        (k) => (dimensions[k]?.crop_mode ?? 'center_crop') !== 'fit'
+    );
+    const allCroppedSizes = (['mls', 'large', 'small'] as const).every(
+        (k) => (dimensions[k]?.crop_mode ?? 'center_crop') !== 'fit'
+    );
+
     const sizes: { label: string; subLabel: string; value: DownloadSize }[] = [
         {
             label: 'Original Quality',
-            subLabel: 'Original Upload Resolution & Format',
+            subLabel: 'Original resolution (stored for 30 days; 4K print quality thereafter)',
             value: 'original'
         },
         {
             label: 'MLS',
-            subLabel: `${dimensions.mls?.width || 2048} × ${dimensions.mls?.height || 1536} px (Standard JPEG)`,
+            subLabel: `${dimensions.mls?.width || 2048} × ${dimensions.mls?.height || 1536} px (JPEG · ${getCropModeLabel(dimensions.mls?.crop_mode)})`,
             value: 'mls'
         },
         {
             label: 'Large',
-            subLabel: `${dimensions.large?.width || 1920} × ${dimensions.large?.height || 1280} px`,
+            subLabel: `${dimensions.large?.width || 1920} × ${dimensions.large?.height || 1280} px (${getCropModeLabel(dimensions.large?.crop_mode)})`,
             value: 'large'
         },
         {
             label: 'Small',
-            subLabel: `${dimensions.small?.width || 800} × ${dimensions.small?.height || 533} px`,
+            subLabel: `${dimensions.small?.width || 800} × ${dimensions.small?.height || 533} px (${getCropModeLabel(dimensions.small?.crop_mode)})`,
             value: 'small'
         },
     ];
@@ -89,6 +108,13 @@ const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
                     <p className="text-[14px] text-[#666666] mb-1 font-medium">
                         Choose the quality/size for your download. This selection will apply to all files in this batch.
                     </p>
+                    {hasCroppedSizes && (
+                        <p className="text-[12px] text-[#4290E9] bg-blue-50 border border-blue-200 rounded px-3 py-2">
+                            {allCroppedSizes
+                                ? 'Please note: Resized photos will be centered and cropped.'
+                                : 'Please note: Resized photos follow your organization’s per-size crop settings.'}
+                        </p>
+                    )}
                     {sizes.map((size) => (
                         <Button
                             key={size.value}

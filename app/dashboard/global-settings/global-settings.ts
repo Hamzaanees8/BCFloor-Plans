@@ -569,12 +569,14 @@ export interface TourSettingPayload {
   is_percentage?: boolean;
 }
 
+export type PhotoCropMode = 'center_crop' | 'moderate_crop' | 'fit';
+
 export interface MediaSettingsPayload {
   photos: {
-    original: { width: number; height: number };
-    small: { width: number; height: number };
-    large: { width: number; height: number };
-    mls: { width: number; height: number };
+    original?: { width: number; height: number };
+    small: { width: number; height: number; crop_mode?: PhotoCropMode };
+    large: { width: number; height: number; crop_mode?: PhotoCropMode };
+    mls: { width: number; height: number; crop_mode?: PhotoCropMode };
   };
   videos: {
     original: { width: number; height: number };
