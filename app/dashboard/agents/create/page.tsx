@@ -883,10 +883,12 @@ const AgentForm = () => {
   };
 
   //const [cards, setCards] = useState<PaymentCard[]>([]);
-  const { isDirty, setIsDirty } = useUnsaved();
+  const { isDirty, setIsDirty, confirmNavigation } = useUnsaved();
   const [activeTab, setActiveTab] = useState("details");
   const tourAppearanceRef = useRef<TourAppearanceTabHandle | null>(null);
   const [isSavingTourAppearance, setIsSavingTourAppearance] = useState(false);
+  const [isTourAppearanceDirty, setIsTourAppearanceDirty] = useState(false);
+  const prevTourDirtyRef = useRef(false);
 
   useUnsavedChangesWarning(isDirty);
   const isPopulatingData = useRef(true);
@@ -895,6 +897,39 @@ const AgentForm = () => {
   useEffect(() => {
     setIsDirty(false);
   }, [setIsDirty]);
+
+  useEffect(() => {
+    if (isTourAppearanceDirty) {
+      setIsDirty(true, {
+        title: "Unsaved Tour Settings",
+        description:
+          "You have unsaved changes in Tour Settings. Would you like to save them before leaving?",
+        confirmLabel: "Discard Changes",
+        cancelLabel: "Stay",
+        onSave: async () => {
+          const saved = await tourAppearanceRef.current?.save();
+          if (!saved) {
+            throw new Error("Failed to save tour appearance");
+          }
+        },
+      });
+    } else if (prevTourDirtyRef.current) {
+      setIsDirty(false);
+    }
+    prevTourDirtyRef.current = isTourAppearanceDirty;
+  }, [isTourAppearanceDirty, setIsDirty]);
+
+  const handleTabChange = (nextTab: string) => {
+    if (nextTab === activeTab) return;
+    if (activeTab === "tour_settings" && isTourAppearanceDirty) {
+      confirmNavigation(() => {
+        setIsTourAppearanceDirty(false);
+        setActiveTab(nextTab);
+      });
+      return;
+    }
+    setActiveTab(nextTab);
+  };
 
   const handleReset = () => {
     setPassword("");
@@ -1986,7 +2021,7 @@ const AgentForm = () => {
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab("details")}
+            onClick={() => handleTabChange("details")}
             className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[110px] md:w-[180px] h-[35px]
                         ${
                           activeTab === "details"
@@ -2000,7 +2035,7 @@ const AgentForm = () => {
             <>
               <button
                 type="button"
-                onClick={() => setActiveTab("sub_accounts")}
+                onClick={() => handleTabChange("sub_accounts")}
                 className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[110px] md:w-[180px] h-[35px]
                           ${
                             activeTab === "sub_accounts"
@@ -2012,7 +2047,7 @@ const AgentForm = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab("co_agents")}
+                onClick={() => handleTabChange("co_agents")}
                 className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[110px] md:w-[180px] h-[35px]
                           ${
                             activeTab === "co_agents"
@@ -2027,7 +2062,7 @@ const AgentForm = () => {
           {(userType === "agent" || Boolean(userId)) && (
             <button
               type="button"
-              onClick={() => setActiveTab("tour_settings")}
+              onClick={() => handleTabChange("tour_settings")}
               className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[130px] md:w-[180px] h-[35px]
                         ${
                           activeTab === "tour_settings"
@@ -3753,6 +3788,7 @@ const AgentForm = () => {
             agentName={`${firstName} ${lastName}`.trim() || undefined}
             companyName={companyName || undefined}
             onSavingChange={setIsSavingTourAppearance}
+            onDirtyChange={setIsTourAppearanceDirty}
           />
         )}
     </div>

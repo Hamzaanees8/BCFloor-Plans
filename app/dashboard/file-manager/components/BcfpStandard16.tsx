@@ -760,6 +760,7 @@ const BcfpStandard16 = forwardRef<BcfpStandard16Ref, BcfpStandard16Props>(
 
     // Initial sync from context on mount
     useEffect(() => {
+      let resolvedAgentLogo: string | null = null;
       if (orderData) {
         if (orderData.property) {
           if (orderData.property.listing_price)
@@ -890,6 +891,33 @@ const BcfpStandard16 = forwardRef<BcfpStandard16Ref, BcfpStandard16Props>(
           if (agent.primary_phone) setNumber(agent.primary_phone);
           if (agent.company_name) setPropertyName(agent.company_name);
         }
+
+        const agentObj = orderData.agent as any;
+        const rawAgentLogo =
+          agentObj?.company_logo_url ||
+          agentObj?.company_logo ||
+          agentObj?.logo_url ||
+          agentObj?.logo ||
+          (orderData as any)?.property?.realtor_logo ||
+          (orderData as any)?.realtor_logo ||
+          (orderData as any)?.organization?.company_logo_url ||
+          (orderData as any)?.organization?.logo_url ||
+          (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          agentObj?.avatar_url ||
+          null;
+        const agentLogo =
+          typeof rawAgentLogo === "string"
+            ? rawAgentLogo
+            : typeof rawAgentLogo?.url === "string"
+              ? rawAgentLogo.url
+              : null;
+        resolvedAgentLogo = agentLogo;
+        if (agentLogo) {
+          setImages((prev) => ({
+            ...prev,
+            image1: prev.image1 || agentLogo,
+          }));
+        }
       }
       if (formData) {
         if (formData.byLawRestrictions)
@@ -954,11 +982,26 @@ const BcfpStandard16 = forwardRef<BcfpStandard16Ref, BcfpStandard16Props>(
         if ((formData as any).emailLabel !== undefined) setEmailLabel((formData as any).emailLabel);
         if ((formData as any).mlsLabel !== undefined) setMlsLabel((formData as any).mlsLabel);
         if ((formData as any).disclaimerText !== undefined) setDisclaimerText((formData as any).disclaimerText);
-        if (formData.images)
-          setImages((prev) => ({
-            ...prev,
-            ...(formData.images as typeof images),
-          }));
+        if (formData.images) {
+          const loadedImages = formData.images as typeof images;
+          const deletedSet = new Set<string>(
+            (formData as any).deletedImageSlots || deletedImageSlots || [],
+          );
+          setImages((prev) => {
+            const next = { ...prev };
+            (Object.keys(loadedImages) as Array<keyof typeof images>).forEach(
+              (k) => {
+                if (loadedImages[k]) {
+                  next[k] = loadedImages[k];
+                }
+              },
+            );
+            if (!deletedSet.has("image1") && !next.image1 && resolvedAgentLogo) {
+              next.image1 = resolvedAgentLogo;
+            }
+            return next;
+          });
+        }
         if (formData.imageScales)
           setScale((prev) => ({
             ...prev,

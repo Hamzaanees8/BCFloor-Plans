@@ -326,7 +326,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                             allDay: false, // Force false to show in time grid
                             vendor_id: vendor.uuid,
                             vendor_name: `${vendor.first_name} ${vendor.last_name}`,
-                            color_id: Number(vendor?.company?.vendor_id ?? 0),
+                            color_id: Number(vendor?.company?.vendor_id) || Number(vendor?.id) || 0,
                             resourceId: vendor.uuid,
                             isExternal: true,
                         };
@@ -528,7 +528,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                             end,
                             vendor_id: vendor.uuid,
                             vendor_name: `${vendor.first_name} ${vendor.last_name}`,
-                            color_id: Number(vendor?.company?.vendor_id ?? 0),
+                            color_id: Number(vendor?.company?.vendor_id) || Number(vendor?.id) || 0,
                             uuid: brk.uuid,
                             address: brk.address,
                             resourceId: vendor.uuid
@@ -718,21 +718,27 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                             className={`h-full w-full flex flex-col justify-center cursor-pointer ${isBreak ? 'striped-background' : ''}`}
                             style={{ overflow: 'hidden' }}
                         >
-                            {isExternal ? (
-                                <div className='flex flex-col h-full justify-center px-1.5 bg-purple-50/90 text-purple-900'>
-                                    <div className="flex items-center gap-1">
-                                        <CalendarIcon className="w-3 h-3 shrink-0 text-purple-600" />
-                                        <span className={`truncate leading-tight font-medium ${isShortDuration ? 'text-[9px]' : 'text-[11px]'}`}>
-                                            {event.title}
-                                        </span>
+                            {isExternal ? (() => {
+                                const extColors = getExternalHSLColorFromID(event.color_id ?? 0);
+                                return (
+                                    <div
+                                        className='flex flex-col h-full justify-center px-1.5'
+                                        style={{ color: extColors.text }}
+                                    >
+                                        <div className="flex items-center gap-1">
+                                            <CalendarIcon className="w-3 h-3 shrink-0" style={{ color: extColors.accent }} />
+                                            <span className={`truncate leading-tight font-medium ${isShortDuration ? 'text-[9px]' : 'text-[11px]'}`}>
+                                                {event.title}
+                                            </span>
+                                        </div>
+                                        {!isShortDuration && (
+                                            <span className="truncate leading-tight text-[10px]" style={{ color: extColors.text, opacity: 0.8 }}>
+                                                {dayjs(event.start).format("hh:mm A")} - {dayjs(event.end).format("hh:mm A")}
+                                            </span>
+                                        )}
                                     </div>
-                                    {!isShortDuration && (
-                                        <span className="truncate leading-tight text-[10px] text-purple-700/80">
-                                            {dayjs(event.start).format("hh:mm A")} - {dayjs(event.end).format("hh:mm A")}
-                                        </span>
-                                    )}
-                                </div>
-                            ) : isBreak ? (
+                                );
+                            })() : isBreak ? (
                                 <div className='flex flex-col h-full justify-center px-1 bg-white/60'>
                                     <div className="flex items-center gap-1">
                                         {event.vendor_name === 'Break' ? <Coffee className="w-3 h-3" /> : <Plane className="w-3 h-3" />}
@@ -779,17 +785,29 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                         </div>
                     </TooltipTrigger>
                     <TooltipContent className="z-[9999] p-3 max-w-[300px] min-w-[250px] bg-white border border-gray-200 shadow-xl rounded-md">
-                        {isExternal ? (
-                            <div className="flex flex-col gap-1.5 text-sm text-black">
-                                <p className='font-bold text-purple-800 border-b pb-1'>Google Calendar Event</p>
-                                {event.vendor_name && (
-                                    <div><span className="font-semibold text-gray-700">Vendor:</span> {event.vendor_name}</div>
-                                )}
-                                <div><span className="font-semibold text-gray-700">Title:</span> {event.title}</div>
-                                <div><span className="font-semibold text-gray-700">Start:</span> {dayjs(event.start).format("MMM D, YYYY hh:mm A")}</div>
-                                <div><span className="font-semibold text-gray-700">End:</span> {dayjs(event.end).format("MMM D, YYYY hh:mm A")}</div>
-                            </div>
-                        ) : isBreak ? (
+                        {isExternal ? (() => {
+                            const extColors = getExternalHSLColorFromID(event.color_id ?? 0);
+                            return (
+                                <div className="flex flex-col gap-1.5 text-sm text-black">
+                                    <p className='font-bold border-b pb-1' style={{ color: extColors.accent }}>Google Calendar Event</p>
+                                    {event.vendor_name && (
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-semibold text-gray-700">Vendor:</span>
+                                            <div className="flex items-center gap-1">
+                                                <div
+                                                    className="w-3 h-3 rounded-full shrink-0 border border-gray-400"
+                                                    style={{ backgroundColor: getHSLColorFromID(Number(event.color_id)).bg }}
+                                                />
+                                                <span>{event.vendor_name}</span>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <div><span className="font-semibold text-gray-700">Title:</span> {event.title}</div>
+                                    <div><span className="font-semibold text-gray-700">Start:</span> {dayjs(event.start).format("MMM D, YYYY hh:mm A")}</div>
+                                    <div><span className="font-semibold text-gray-700">End:</span> {dayjs(event.end).format("MMM D, YYYY hh:mm A")}</div>
+                                </div>
+                            );
+                        })() : isBreak ? (
                             <div className="flex flex-col gap-1.5 text-sm text-black">
                                 {event.vendor_name === 'Break' ? (
                                     <p className='font-bold text-gray-800 border-b pb-1'>Lunch Break</p>
@@ -1121,6 +1139,17 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
         };
     }
 
+    function getExternalHSLColorFromID(id: number): { bg: string; border: string; text: string; accent: string; dot: string } {
+        const hue = (id * 137.508) % 360;
+        return {
+            bg: `hsl(${hue}, 68%, 87%)`,
+            border: `hsl(${hue}, 75%, 38%)`,
+            text: `hsl(${hue}, 70%, 20%)`,
+            accent: `hsl(${hue}, 80%, 38%)`,
+            dot: `hsl(${hue}, 55%, 70%)`,
+        };
+    }
+
     const handleAddBreak = (event: CalendarEvent) => {
         setCustomEvents((prev) => [...prev, event]);
         setSelectedBreakEvent(null);
@@ -1354,7 +1383,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                             end: dayjs(`${brk.start_date}T${brk.end_time}`).toDate(),
                             vendor_id: vendor.uuid,
                             vendor_name: `${vendor.first_name} ${vendor.last_name}`,
-                            color_id: Number(vendor?.company?.vendor_id ?? 0),
+                            color_id: Number(vendor?.company?.vendor_id) || Number(vendor?.id) || 0,
                             uuid: brk.uuid
                         });
                     }
@@ -1451,18 +1480,21 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <div className={`text-xs p-1 truncate w-full ${isBreak ? 'striped-background' : ''}`}>
-                            {isExternal ? (
-                                <div className="flex items-center w-full bg-purple-50/90 px-1 rounded-sm text-purple-900">
-                                    <div className="w-1.5 h-1.5 bg-purple-500 rounded-full mr-1.5 flex-shrink-0"></div>
-                                    <div className="flex items-center gap-1 min-w-0">
-                                        <CalendarIcon className="w-3 h-3 flex-shrink-0 text-purple-600" />
-                                        <span className="truncate font-medium">
-                                            {displayTime && <span className="mr-1 opacity-80">{displayTime}</span>}
-                                            {event.title}
-                                        </span>
+                            {isExternal ? (() => {
+                                const extColors = getExternalHSLColorFromID(event.color_id ?? 0);
+                                return (
+                                    <div className="flex items-center w-full px-1 rounded-sm" style={{ color: extColors.text }}>
+                                        <div className="w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0" style={{ backgroundColor: extColors.accent }}></div>
+                                        <div className="flex items-center gap-1 min-w-0">
+                                            <CalendarIcon className="w-3 h-3 flex-shrink-0" style={{ color: extColors.accent }} />
+                                            <span className="truncate font-medium">
+                                                {displayTime && <span className="mr-1 opacity-80">{displayTime}</span>}
+                                                {event.title}
+                                            </span>
+                                        </div>
                                     </div>
-                                </div>
-                            ) : isBreak ? (
+                                );
+                            })() : isBreak ? (
                                 <div className="flex items-center w-full bg-white/60 px-1 rounded-sm">
                                     <div className="w-1.5 h-1.5 bg-orange-400 rounded-full mr-1.5 flex-shrink-0"></div>
                                     <div className="flex items-center gap-1 min-w-0">
@@ -1482,17 +1514,29 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                         </div>
                     </TooltipTrigger>
                     <TooltipContent className="z-[9999] p-3 max-w-[300px] min-w-[250px] bg-white border border-gray-200 shadow-xl rounded-md">
-                        {isExternal ? (
-                            <div className="flex flex-col gap-1.5 text-sm text-black">
-                                <p className='font-bold text-purple-800 border-b pb-1'>Google Calendar Event</p>
-                                {event.vendor_name && (
-                                    <div><span className="font-semibold text-gray-700">Vendor:</span> {event.vendor_name}</div>
-                                )}
-                                <div><span className="font-semibold text-gray-700">Title:</span> {event.title}</div>
-                                <div><span className="font-semibold text-gray-700">Start:</span> {dayjs(event.start).format("MMM D, YYYY hh:mm A")}</div>
-                                <div><span className="font-semibold text-gray-700">End:</span> {dayjs(event.end).format("MMM D, YYYY hh:mm A")}</div>
-                            </div>
-                        ) : isBreak ? (
+                        {isExternal ? (() => {
+                            const extColors = getExternalHSLColorFromID(event.color_id ?? 0);
+                            return (
+                                <div className="flex flex-col gap-1.5 text-sm text-black">
+                                    <p className='font-bold border-b pb-1' style={{ color: extColors.accent }}>Google Calendar Event</p>
+                                    {event.vendor_name && (
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-semibold text-gray-700">Vendor:</span>
+                                            <div className="flex items-center gap-1">
+                                                <div
+                                                    className="w-3 h-3 rounded-full shrink-0 border border-gray-400"
+                                                    style={{ backgroundColor: getHSLColorFromID(Number(event.color_id)).bg }}
+                                                />
+                                                <span>{event.vendor_name}</span>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <div><span className="font-semibold text-gray-700">Title:</span> {event.title}</div>
+                                    <div><span className="font-semibold text-gray-700">Start:</span> {dayjs(event.start).format("MMM D, YYYY hh:mm A")}</div>
+                                    <div><span className="font-semibold text-gray-700">End:</span> {dayjs(event.end).format("MMM D, YYYY hh:mm A")}</div>
+                                </div>
+                            );
+                        })() : isBreak ? (
                             <div className="flex flex-col gap-1.5 text-sm text-black">
                                 {event.vendor_name === 'Break' ? (
                                     <p className='font-bold text-gray-800 border-b pb-1'>Lunch Break</p>
@@ -1565,13 +1609,16 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
 
     const getCalendarEventProps = (event: CalendarEvent) => {
         if (event.isExternal) {
+            const extColors = getExternalHSLColorFromID(event.color_id ?? 0);
             return {
                 className: 'external-google-event',
                 style: {
-                    backgroundColor: '#F3E8FF',
-                    color: '#4C1D95',
-                    border: '1px solid #C084FC',
-                },
+                    backgroundColor: extColors.bg,
+                    backgroundImage: `radial-gradient(${extColors.dot} 1.25px, transparent 1.25px)`,
+                    backgroundSize: '7px 7px',
+                    color: extColors.text,
+                    '--ext-border-color': extColors.border,
+                } as React.CSSProperties,
             };
         }
         const colors = getHSLColorFromID(event.color_id ?? 0);

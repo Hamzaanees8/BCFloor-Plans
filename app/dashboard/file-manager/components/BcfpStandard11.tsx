@@ -901,6 +901,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
           (orderData as any)?.organization?.company_logo_url ||
           (orderData as any)?.organization?.logo_url ||
           (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          (agent as any)?.company_logos_urls?.[0] ||
           (agent as any)?.avatar_url ||
           null;
         const agentLogo =
@@ -992,9 +993,14 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
           setProcessingSlots((formData as any).processingSlots);
         }
         if (formData.images) {
+          const nonEmptyFormImages = Object.fromEntries(
+            Object.entries(
+              formData.images as Record<string, string | null>,
+            ).filter(([, v]) => Boolean(v)),
+          );
           setImages((prev) => ({
             ...prev,
-            ...(formData.images as typeof images),
+            ...nonEmptyFormImages,
           }));
         }
         if (formData.imageScales) {
@@ -1192,7 +1198,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
             value: leftDetailFields[0]?.value || "",
             style: {
               ...leftDetailFields[0]?.style,
-              fontSize: leftDetailFields[0]?.style?.fontSize || "8px",
+              fontSize: leftDetailFields[0]?.style?.fontSize || "12px",
             },
           },
           expandedDetail2Title: leftDetailFields[1]?.title || "Maint. Fees",
@@ -1200,7 +1206,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
             value: leftDetailFields[1]?.value || "",
             style: {
               ...leftDetailFields[1]?.style,
-              fontSize: leftDetailFields[1]?.style?.fontSize || "8px",
+              fontSize: leftDetailFields[1]?.style?.fontSize || "12px",
             },
           },
           expandedDetail3Title:
@@ -1209,7 +1215,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
             value: leftDetailFields[2]?.value || "",
             style: {
               ...leftDetailFields[2]?.style,
-              fontSize: leftDetailFields[2]?.style?.fontSize || "8px",
+              fontSize: leftDetailFields[2]?.style?.fontSize || "12px",
             },
           },
           expandedDetail4Title:
@@ -1218,33 +1224,45 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
             value: leftDetailFields[3]?.value || "",
             style: {
               ...leftDetailFields[3]?.style,
-              fontSize: leftDetailFields[3]?.style?.fontSize || "8px",
+              fontSize: leftDetailFields[3]?.style?.fontSize || "12px",
             },
           },
           keyHighlightLabel: "Site Influences",
-          keyHighlights: rightDetailFields[0]?.value
-            ? rightDetailFields[0].value.split("\n").filter(Boolean)
-            : [],
+          keyHighlights: (() => {
+            const raw = rightDetailFields[0]?.value as any;
+            if (Array.isArray(raw)) {
+              return raw
+                .map((v) => (typeof v === "string" ? v : v?.value || ""))
+                .filter(Boolean);
+            }
+            const str =
+              typeof raw === "string"
+                ? raw
+                : raw?.value
+                  ? String(raw.value)
+                  : String(raw || "");
+            return str ? str.split("\n").filter(Boolean) : [];
+          })(),
           otherDetails: {
             amenities: {
               value: rightDetailFields[1]?.value || "",
               style: {
                 ...rightDetailFields[1]?.style,
-                fontSize: rightDetailFields[1]?.style?.fontSize || "8px",
+                fontSize: rightDetailFields[1]?.style?.fontSize || "12px",
               },
             },
             view: {
               value: rightDetailFields[2]?.value || "",
               style: {
                 ...rightDetailFields[2]?.style,
-                fontSize: rightDetailFields[2]?.style?.fontSize || "8px",
+                fontSize: rightDetailFields[2]?.style?.fontSize || "12px",
               },
             },
             mlsNumber: {
               value: rightDetailFields[3]?.value || "",
               style: {
                 ...rightDetailFields[3]?.style,
-                fontSize: rightDetailFields[3]?.style?.fontSize || "8px",
+                fontSize: rightDetailFields[3]?.style?.fontSize || "12px",
               },
             },
             bedroom: {
@@ -1559,8 +1577,16 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
         }
 
         // Restore detail fields
+        const normalizeDetailField = (f: any): DetailField => ({
+          ...f,
+          title: s(f?.title),
+          value: Array.isArray(f?.value)
+            ? f.value.map((v: any) => s(v)).join("\n")
+            : s(f?.value),
+        });
+
         if (od.leftDetailFields && Array.isArray(od.leftDetailFields)) {
-          setLeftDetailFields(od.leftDetailFields);
+          setLeftDetailFields(od.leftDetailFields.map(normalizeDetailField));
         } else {
           const left: DetailField[] = [...DEFAULT_LEFT_DETAIL_FIELDS];
           if (c.expandedDetail1Description)
@@ -1575,7 +1601,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
         }
 
         if (od.rightDetailFields && Array.isArray(od.rightDetailFields)) {
-          setRightDetailFields(od.rightDetailFields);
+          setRightDetailFields(od.rightDetailFields.map(normalizeDetailField));
         } else {
           const right: DetailField[] = [...DEFAULT_RIGHT_DETAIL_FIELDS];
           if (c.keyHighlights) {
@@ -1628,6 +1654,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
           (orderData as any)?.organization?.company_logo_url ||
           (orderData as any)?.organization?.logo_url ||
           (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          (orderData?.agent as any)?.company_logos_urls?.[0] ||
           (orderData?.agent as any)?.avatar_url ||
           null;
         const defaultAgentLogo =
@@ -1822,7 +1849,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
               {/* ───────────────────────────────────────────────────────────── */}
               {/* PAGE 4 (Left Half)                                            */}
               {/* ───────────────────────────────────────────────────────────── */}
-              <div className="w-1/2 flex flex-col justify-between relative pr-2">
+              <div className="w-1/2 flex flex-col justify-between relative">
                 {/* Top Curve SVG & Contact Header */}
                 <div
                   className="relative z-10"
@@ -1898,7 +1925,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
                     data-image-slot="true"
                     data-slot-type="logo"
                     data-logo-slot="true"
-                    className={`absolute top-[28px] right-[32px] z-20 group cursor-pointer w-[155px] h-[90px] overflow-hidden rounded-sm flex items-center justify-center p-0 transition-all ${
+                    className={`absolute top-[28px] right-[32px] z-20 group cursor-pointer w-[155px] h-[90px] overflow-hidden flex items-center justify-center p-0 transition-all ${
                       (imageSettings.image1?.showWhiteBg ?? true)
                         ? "bg-white"
                         : "bg-transparent"
@@ -2568,7 +2595,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
               {/* ───────────────────────────────────────────────────────────── */}
               {/* PAGE 1 (Right Half - Cover)                                   */}
               {/* ───────────────────────────────────────────────────────────── */}
-              <div className="w-1/2 flex flex-col justify-between relative pl-2">
+              <div className="w-1/2 flex flex-col justify-between relative">
                 {/* Combined Top 4 Strip Images + Overlapping Agent Logo + Main Hero Photo + Specs Bar */}
                 <div className="relative w-full mt-10">
                   {/* Top 4 Images Grid - 2-3px white border each */}
@@ -2805,7 +2832,7 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
                     data-image-slot="true"
                     data-slot-type="logo"
                     data-logo-slot="true"
-                    className={`absolute top-[155px] -translate-y-1/2 -translate-x-1/2 z-30 group cursor-pointer w-[155px] h-[90px] rounded-sm flex items-center justify-center p-0 overflow-hidden transition-all ${
+                    className={`absolute top-[155px] -translate-y-1/2 -translate-x-1/2 z-30 group cursor-pointer w-[155px] h-[90px] flex items-center justify-center p-0 overflow-hidden transition-all ${
                       (imageSettings.image3?.showWhiteBg ?? true)
                         ? "bg-white"
                         : "bg-transparent"
@@ -4269,7 +4296,6 @@ const BcfpStandard11 = forwardRef<BcfpStandard11Ref, BcfpStandard11Props>(
               <div className="w-1/2 flex gap-4 relative h-full py-[30px] pr-[30px]">
                 {/* Full-bleed light gray background panel for right section */}
                 <div
-                  data-html2canvas-ignore="false"
                   className="absolute pointer-events-none z-0"
                   style={{
                     backgroundColor: "rgba(255, 255, 255, 0.5)",

@@ -721,6 +721,7 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
 
     // ── Auto-populate from orderData & Sync on mount ──────────────────────────
     useEffect(() => {
+      let resolvedAgentLogo: string | null = null;
       if (orderData) {
         const prop = orderData.property;
         const agent = orderData.agent;
@@ -904,6 +905,7 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
             : typeof rawAgentLogo?.url === "string"
               ? rawAgentLogo.url
               : null;
+        resolvedAgentLogo = agentLogo;
         if (agentLogo) {
           setImages((prev) => ({
             ...prev,
@@ -979,10 +981,27 @@ const BcfpStandard3 = forwardRef<BcfpStandard3Ref, BcfpStandard3Props>(
         }
 
         if (formData.images) {
-          setImages((prev) => ({
-            ...prev,
-            ...(formData.images as typeof images),
-          }));
+          const loadedImages = formData.images as typeof images;
+          const deletedSet = new Set<string>(
+            (formData as any).deletedImageSlots || deletedImageSlots || [],
+          );
+          setImages((prev) => {
+            const next = { ...prev };
+            (Object.keys(loadedImages) as Array<keyof typeof images>).forEach(
+              (k) => {
+                if (loadedImages[k]) {
+                  next[k] = loadedImages[k];
+                }
+              },
+            );
+            if (!deletedSet.has("image2") && !next.image2 && resolvedAgentLogo) {
+              next.image2 = resolvedAgentLogo;
+            }
+            if (!deletedSet.has("image3") && !next.image3 && resolvedAgentLogo) {
+              next.image3 = resolvedAgentLogo;
+            }
+            return next;
+          });
         }
         if (formData.imageScales) {
           setScale((prev) => ({

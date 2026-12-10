@@ -66,11 +66,13 @@ interface TourAppearanceTabProps {
   agentName?: string;
   companyName?: string;
   onSavingChange?: (saving: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export interface TourAppearanceTabHandle {
-  save: () => Promise<void>;
+  save: () => Promise<boolean>;
   reset: () => void;
+  isDirty: () => boolean;
 }
 
 const PREVIEW_TABS = [
@@ -163,10 +165,12 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
       agentName = "Charlotte Harris",
       companyName = "ParkView Homes Realty",
       onSavingChange,
+      onDirtyChange,
     },
     ref
   ) {
   const [appearance, setAppearance] = useState<TourAppearanceSettings>(DEFAULT_TOUR_APPEARANCE);
+  const [savedAppearance, setSavedAppearance] = useState<TourAppearanceSettings>(DEFAULT_TOUR_APPEARANCE);
   const [orgDefaults, setOrgDefaults] = useState<TourAppearanceSettings>(DEFAULT_TOUR_APPEARANCE);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -204,6 +208,7 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
 
         setOrgDefaults(resolvedOrgDefaults);
         setAppearance(resolvedEffective);
+        setSavedAppearance(resolvedEffective);
       } catch (err) {
         console.error("Failed to load tour appearance:", err);
         toast.error("Could not load tour appearance settings. Using defaults.");
@@ -244,12 +249,12 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
     toast.success("Reset to organization/default tour colors. Click Save to apply.");
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     const hexRegex = /^#[0-9A-Fa-f]{6}$/;
     for (const { key, label } of COLOR_FIELDS) {
       if (!hexRegex.test(appearance[key])) {
         toast.error(`${label} must be a valid 6-digit hex color (e.g. #4290E9).`);
-        return;
+        return false;
       }
     }
 
@@ -278,24 +283,52 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
         throw new Error(res.data?.message || "Failed to save tour appearance");
       }
       const updated = res.data?.data?.effective_tour_appearance;
-      if (updated) {
-        setAppearance(sanitizeAppearance(updated, orgDefaults));
-      }
+      const nextSaved = updated
+        ? sanitizeAppearance(updated, orgDefaults)
+        : payload;
+      setAppearance(nextSaved);
+      setSavedAppearance(nextSaved);
       toast.success("Public tour appearance saved successfully!");
+      return true;
     } catch (err: any) {
       console.error("Failed to save tour appearance:", err);
       const msg =
         err?.response?.data?.message || "Failed to save tour appearance settings.";
       toast.error(msg);
+      return false;
     } finally {
       setSaving(false);
       onSavingChange?.(false);
     }
   };
 
+  const isDirty =
+    !loading &&
+    (appearance.pageBg !== savedAppearance.pageBg ||
+      appearance.pageText !== savedAppearance.pageText ||
+      appearance.sidebarBg !== savedAppearance.sidebarBg ||
+      appearance.sidebarText !== savedAppearance.sidebarText ||
+      appearance.sidebarHoverBg !== savedAppearance.sidebarHoverBg ||
+      appearance.sidebarHoverText !== savedAppearance.sidebarHoverText ||
+      appearance.activeColor !== savedAppearance.activeColor ||
+      appearance.pageTabColor !== savedAppearance.pageTabColor ||
+      appearance.logo !== savedAppearance.logo ||
+      appearance.logoWidth !== savedAppearance.logoWidth);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
   useImperativeHandle(ref, () => ({
     save: handleSave,
     reset: handleReset,
+    isDirty: () => isDirty,
   }));
 
   const activeTabBg = appearance.activeColor || appearance.pageTabColor;

@@ -734,6 +734,7 @@ const BcfpStandard15 = forwardRef<BcfpStandard15Ref, BcfpStandard15Props>(
 
     // ── 10. Initial Order Data Sync & Context Restoration ──────────────────────
     useEffect(() => {
+      let resolvedAgentLogo: string | null = null;
       if (orderData) {
         if (orderData.property) {
           if (orderData.property.listing_price)
@@ -875,19 +876,33 @@ const BcfpStandard15 = forwardRef<BcfpStandard15Ref, BcfpStandard15Props>(
           if (agent.email) setEmail(agent.email);
           if (agent.primary_phone) setNumber(agent.primary_phone);
           if (agent.company_name) setPropertyName(agent.company_name);
+        }
 
-          const agentLogo =
-            (agent as any)?.company_logo_url ||
-            (agent as any)?.logo_url ||
-            (agent as any)?.avatar_url ||
-            (agent as any)?.logo ||
-            null;
-          if (agentLogo) {
-            setImages((prev) => ({
-              ...prev,
-              image2: prev.image2 || agentLogo,
-            }));
-          }
+        const agentObj = orderData.agent as any;
+        const rawAgentLogo =
+          agentObj?.company_logo_url ||
+          agentObj?.company_logo ||
+          agentObj?.logo_url ||
+          agentObj?.logo ||
+          (orderData as any)?.property?.realtor_logo ||
+          (orderData as any)?.realtor_logo ||
+          (orderData as any)?.organization?.company_logo_url ||
+          (orderData as any)?.organization?.logo_url ||
+          (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          agentObj?.avatar_url ||
+          null;
+        const agentLogo =
+          typeof rawAgentLogo === "string"
+            ? rawAgentLogo
+            : typeof rawAgentLogo?.url === "string"
+              ? rawAgentLogo.url
+              : null;
+        resolvedAgentLogo = agentLogo;
+        if (agentLogo) {
+          setImages((prev) => ({
+            ...prev,
+            image2: prev.image2 || agentLogo,
+          }));
         }
       }
 
@@ -944,11 +959,26 @@ const BcfpStandard15 = forwardRef<BcfpStandard15Ref, BcfpStandard15Props>(
         if (formData.roadLabelAfter) setRoadLabelAfter(formData.roadLabelAfter);
         if (formData.disclaimerText) setDisclaimerText(formData.disclaimerText);
 
-        if (formData.images)
-          setImages((prev) => ({
-            ...prev,
-            ...(formData.images as typeof images),
-          }));
+        if (formData.images) {
+          const loadedImages = formData.images as typeof images;
+          const deletedSet = new Set<string>(
+            (formData as any).deletedImageSlots || deletedImageSlots || [],
+          );
+          setImages((prev) => {
+            const next = { ...prev };
+            (Object.keys(loadedImages) as Array<keyof typeof images>).forEach(
+              (k) => {
+                if (loadedImages[k]) {
+                  next[k] = loadedImages[k];
+                }
+              },
+            );
+            if (!deletedSet.has("image2") && !next.image2 && resolvedAgentLogo) {
+              next.image2 = resolvedAgentLogo;
+            }
+            return next;
+          });
+        }
         if (formData.imageScales)
           setScale((prev) => ({
             ...prev,

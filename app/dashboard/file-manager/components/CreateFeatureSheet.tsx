@@ -1263,6 +1263,75 @@ const CreateFeatureSheet = forwardRef<
         prop?.description?.trim() ||
         "Exquisite contemporary home crafted with meticulous attention to detail. Featuring an expansive open floor plan, soaring ceilings, chef-inspired kitchen with premium quartz island, and seamless indoor-outdoor living.";
 
+      const filesApiUrl = process.env.NEXT_PUBLIC_FILES_API_URL || "";
+      const tourImageUrls: string[] = Array.isArray(filesData?.files)
+        ? filesData.files
+            .filter((f: any) => {
+              if (!f || f.is_deleted) return false;
+              const typeStr = String(f.type || "").toLowerCase();
+              const nameStr = String(f.name || f.file_path || "");
+              return (
+                typeStr === "photo" ||
+                typeStr.startsWith("image/") ||
+                /\.(jpg|jpeg|png|webp|gif|bmp|avif)$/i.test(nameStr)
+              );
+            })
+            .map(
+              (f: any) =>
+                f.variant_urls?.print ||
+                f.variant_urls?.landing ||
+                f.thumbnail_url ||
+                f.url ||
+                (f.file_path && filesApiUrl
+                  ? `${filesApiUrl}/${f.file_path}`
+                  : null),
+            )
+            .filter((u: any): u is string => typeof u === "string" && u.length > 0)
+        : [];
+
+      const hasAgentLogo = Boolean(
+        (agent as any)?.company_logo_url ||
+          (agent as any)?.company_logo ||
+          (agent as any)?.logo_url ||
+          (agent as any)?.logo ||
+          (orderData as any)?.property?.realtor_logo ||
+          (orderData as any)?.realtor_logo ||
+          (orderData as any)?.organization?.company_logo_url ||
+          (orderData as any)?.organization?.logo_url ||
+          (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          (agent as any)?.avatar_url,
+      );
+
+      const logoSlotsForTemplate =
+        selectedTemplate === "BCFPStandard11" && hasAgentLogo
+          ? new Set(["image1", "image3"])
+          : new Set<string>();
+
+      const autoFilledImageMap: Record<string, string> = {};
+      const autoFilledImagesPayload: Array<{
+        id: number;
+        uuid: string;
+        slot: string;
+        url: string;
+      }> = [];
+
+      if (tourImageUrls.length > 0) {
+        let photoIdx = 0;
+        for (let i = 1; i <= 20; i++) {
+          const slot = `image${i}`;
+          if (logoSlotsForTemplate.has(slot)) continue;
+          const url = tourImageUrls[photoIdx % tourImageUrls.length];
+          autoFilledImageMap[slot] = url;
+          autoFilledImagesPayload.push({
+            id: i,
+            uuid: `autofill-${slot}`,
+            slot,
+            url,
+          });
+          photoIdx++;
+        }
+      }
+
       const testPayload: any = {
         id: 0,
         uuid: selectedSheetUuid || "test-uuid",
@@ -1403,7 +1472,7 @@ const CreateFeatureSheet = forwardRef<
             ],
           },
         },
-        images: [],
+        images: autoFilledImagesPayload,
       };
 
       // 1. Update active component
@@ -1448,6 +1517,9 @@ const CreateFeatureSheet = forwardRef<
         roadLabelAfter: parsedStreetName,
         disclaimerText:
           "All information deemed reliable but not guaranteed and should be independently verified. All properties are subject to prior sale, change or withdrawal. Neither listing broker(s) nor BC Floor Plans shall be responsible for any typographical errors, misinformation, misprints and shall be held totally harmless.",
+        ...(Object.keys(autoFilledImageMap).length > 0
+          ? { images: autoFilledImageMap }
+          : {}),
       });
 
       setHasUnsavedChanges(true);

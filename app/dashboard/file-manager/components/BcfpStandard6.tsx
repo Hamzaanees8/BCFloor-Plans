@@ -873,6 +873,7 @@ const BcfpStandard6 = forwardRef<BcfpStandard6Ref, BcfpStandard6Props>(
 
     // Auto-populate from orderData and context
     useEffect(() => {
+      let resolvedAgentLogo: string | null = null;
       if (orderData && !hasImportedPayloadRef.current) {
         const prop = orderData.property;
         const agent = orderData.agent;
@@ -1041,6 +1042,7 @@ const BcfpStandard6 = forwardRef<BcfpStandard6Ref, BcfpStandard6Props>(
             : typeof rawAgentLogo?.url === "string"
               ? rawAgentLogo.url
               : null;
+        resolvedAgentLogo = agentLogo;
         if (agentLogo) {
           setImages((prev) => ({
             ...prev,
@@ -1115,12 +1117,28 @@ const BcfpStandard6 = forwardRef<BcfpStandard6Ref, BcfpStandard6Props>(
 
         if (formData.images) {
           const loadedImages = formData.images as typeof images;
+          const deletedSet = new Set<string>(
+            (formData as any).deletedImageSlots || deletedImageSlots || [],
+          );
           const logoUrl = loadedImages.image7 || loadedImages.image16 || null;
-          setImages((prev) => ({
-            ...prev,
-            ...loadedImages,
-            ...(logoUrl ? { image7: logoUrl, image16: logoUrl } : {}),
-          }));
+          setImages((prev) => {
+            const next = { ...prev };
+            (Object.keys(loadedImages) as Array<keyof typeof images>).forEach(
+              (k) => {
+                if (loadedImages[k]) {
+                  next[k] = loadedImages[k];
+                }
+              },
+            );
+            const effectiveLogo = logoUrl || resolvedAgentLogo;
+            if (!deletedSet.has("image7") && !next.image7 && effectiveLogo) {
+              next.image7 = effectiveLogo;
+            }
+            if (!deletedSet.has("image16") && !next.image16 && effectiveLogo) {
+              next.image16 = effectiveLogo;
+            }
+            return next;
+          });
         }
         if (formData.imageScales) {
           const loadedScales = formData.imageScales as typeof scale;

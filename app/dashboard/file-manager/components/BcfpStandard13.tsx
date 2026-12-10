@@ -446,6 +446,7 @@ const BcfpStandard13 = forwardRef<BcfpStandard13Ref, BcfpStandard13Props>(
 
     // ── 8. Context Sync & Mounting Effects ────────────────────────────────────
     useEffect(() => {
+      let resolvedAgentLogo: string | null = null;
       if (orderData) {
         if (orderData.property) {
           if (orderData.property.listing_price)
@@ -560,6 +561,33 @@ const BcfpStandard13 = forwardRef<BcfpStandard13Ref, BcfpStandard13Props>(
           if (agent.primary_phone) setNumber(agent.primary_phone);
           if (agent.company_name) setPropertyName(agent.company_name);
         }
+
+        const agentObj = orderData.agent as any;
+        const rawAgentLogo =
+          agentObj?.company_logo_url ||
+          agentObj?.company_logo ||
+          agentObj?.logo_url ||
+          agentObj?.logo ||
+          (orderData as any)?.property?.realtor_logo ||
+          (orderData as any)?.realtor_logo ||
+          (orderData as any)?.organization?.company_logo_url ||
+          (orderData as any)?.organization?.logo_url ||
+          (orderData as any)?.organization?.company_logos_urls?.[0] ||
+          agentObj?.avatar_url ||
+          null;
+        const agentLogo =
+          typeof rawAgentLogo === "string"
+            ? rawAgentLogo
+            : typeof rawAgentLogo?.url === "string"
+              ? rawAgentLogo.url
+              : null;
+        resolvedAgentLogo = agentLogo;
+        if (agentLogo) {
+          setImages((prev) => ({
+            ...prev,
+            image6: prev.image6 || agentLogo,
+          }));
+        }
       }
 
       if (formData) {
@@ -614,10 +642,24 @@ const BcfpStandard13 = forwardRef<BcfpStandard13Ref, BcfpStandard13Props>(
         if (formData.builtYear) setBuiltYear(formData.builtYear);
 
         if (formData.images) {
-          setImages((prev) => ({
-            ...prev,
-            ...(formData.images as typeof images),
-          }));
+          const loadedImages = formData.images as typeof images;
+          const deletedSet = new Set<string>(
+            (formData as any).deletedImageSlots || deletedImageSlots || [],
+          );
+          setImages((prev) => {
+            const next = { ...prev };
+            (Object.keys(loadedImages) as Array<keyof typeof images>).forEach(
+              (k) => {
+                if (loadedImages[k]) {
+                  next[k] = loadedImages[k];
+                }
+              },
+            );
+            if (!deletedSet.has("image6") && !next.image6 && resolvedAgentLogo) {
+              next.image6 = resolvedAgentLogo;
+            }
+            return next;
+          });
         }
         if (formData.imageScales) {
           setScale((prev) => ({
@@ -2862,7 +2904,7 @@ const BcfpStandard13 = forwardRef<BcfpStandard13Ref, BcfpStandard13Props>(
                                     scale={scale.image6}
                                     position={position.image6}
                                     rotation={rotation.image6}
-                                    objectFit="cover"
+                                    objectFit="contain"
                                     isProcessing={processingSlots.image6}
                                   />
                                 </div>
