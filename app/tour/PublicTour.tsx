@@ -96,7 +96,18 @@ const PublicTour = () => {
     return agent.logo_url || agent.company_logo_url || agent.avatar_url;
   };
 
-  const watermarkLogo = getAgentLogo();
+  const savedRealtorBranding = (orderData as any)?.tours?.[0]?.slide_show
+    ?.realtor_branding;
+  const hasSavedRealtorBranding = savedRealtorBranding !== undefined &&
+    savedRealtorBranding !== null;
+  const isRealtorBrandingEnabled = hasSavedRealtorBranding
+    ? savedRealtorBranding === true ||
+      savedRealtorBranding === 1 ||
+      savedRealtorBranding === "1" ||
+      savedRealtorBranding === "true"
+    : isBranded;
+  const watermarkLogo =
+    isBranded && isRealtorBrandingEnabled ? getAgentLogo() : undefined;
 
   useEffect(() => {
     setVisitorId(getVisitorId());
@@ -132,7 +143,11 @@ const PublicTour = () => {
 
   useEffect(() => {
     if (orderData && !hasSetInitialAudioState) {
-      setIsAudioPlaying(true);
+      const effectiveSettings =
+        (orderData as any)?.tours?.[0]?.effective_tour_settings ||
+        (orderData as any)?.effective_tour_settings;
+      const musicEnabled = effectiveSettings?.music_enabled ?? true;
+      setIsAudioPlaying(Boolean(musicEnabled));
       setHasSetInitialAudioState(true);
     }
   }, [orderData, hasSetInitialAudioState]);
@@ -329,7 +344,17 @@ const PublicTour = () => {
   }, [videoFiles, mainVideo, API_URL]);
 
   // Track audio
-  const audioFileName = orderData?.tours?.[0]?.slide_show?.background_audio;
+  const effectiveTourSettings =
+    (orderData as any)?.tours?.[0]?.effective_tour_settings ||
+    (orderData as any)?.effective_tour_settings;
+  const savedBackgroundAudio =
+    orderData?.tours?.[0]?.slide_show?.background_audio;
+  const audioFileName =
+    effectiveTourSettings?.music_enabled === false
+      ? "none"
+      : savedBackgroundAudio && savedBackgroundAudio !== "none"
+        ? savedBackgroundAudio
+        : effectiveTourSettings?.default_song;
   useEffect(() => {
     let active = true;
     let createdUrl: string | undefined;

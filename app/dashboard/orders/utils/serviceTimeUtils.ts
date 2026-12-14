@@ -436,3 +436,94 @@ export function getMinRequiredDuration(params: {
     }
     return requiredDuration;
 }
+
+export interface AgentSlotDurationValidation {
+    isValid: boolean;
+    reason?: 'under_min' | 'cannot_shorten_special' | 'cannot_lengthen_special';
+    minRequiredDuration: number;
+    expectedSpecialDuration?: number;
+}
+
+/**
+ * Validates whether an agent's selected slot duration is allowed.
+ * - Admins have no duration restriction beyond selecting at least one slot.
+ * - On edit, if the originally booked slot was customized by an admin
+ *   (bookedDuration !== requiredDuration or hasBookedOverride), the agent:
+ *   - Can keep it unchanged (currentDuration === bookedDuration) without error.
+ *   - Cannot shorten it (currentDuration < bookedDuration) or lengthen it (currentDuration > bookedDuration).
+ * - Otherwise, standard minimum duration applies (currentDuration >= requiredDuration).
+ */
+export function validateAgentSlotDuration(params: {
+    currentDuration: number;
+    requiredDuration: number;
+    bookedDuration?: number;
+    hasBookedOverride?: boolean;
+    isEdit: boolean;
+    isAdmin: boolean;
+    hasSelectedSlots: boolean;
+}): AgentSlotDurationValidation {
+    const {
+        currentDuration,
+        requiredDuration,
+        bookedDuration = 0,
+        hasBookedOverride = false,
+        isEdit,
+        isAdmin,
+        hasSelectedSlots,
+    } = params;
+
+    if (isAdmin) {
+        return { isValid: hasSelectedSlots, minRequiredDuration: 0 };
+    }
+
+    const isSpecialAdminSlot =
+        isEdit &&
+        bookedDuration > 0 &&
+        (hasBookedOverride || (requiredDuration > 0 && bookedDuration !== requiredDuration));
+
+    if (isSpecialAdminSlot) {
+        if (!hasSelectedSlots) {
+            return {
+                isValid: false,
+                reason: 'under_min',
+                minRequiredDuration: bookedDuration,
+                expectedSpecialDuration: bookedDuration,
+            };
+        }
+        if (currentDuration < bookedDuration) {
+            return {
+                isValid: false,
+                reason: 'cannot_shorten_special',
+                minRequiredDuration: bookedDuration,
+                expectedSpecialDuration: bookedDuration,
+            };
+        }
+        if (currentDuration > bookedDuration) {
+            return {
+                isValid: false,
+                reason: 'cannot_lengthen_special',
+                minRequiredDuration: bookedDuration,
+                expectedSpecialDuration: bookedDuration,
+            };
+        }
+        return { isValid: true, minRequiredDuration: bookedDuration };
+    }
+
+    const minRequiredDuration = getMinRequiredDuration({
+        requiredDuration,
+        bookedDuration,
+        isEdit,
+        isAdmin,
+    });
+
+    const isValid =
+        minRequiredDuration > 0
+            ? currentDuration >= minRequiredDuration
+            : hasSelectedSlots;
+
+    return {
+        isValid,
+        reason: isValid ? undefined : 'under_min',
+        minRequiredDuration,
+    };
+}

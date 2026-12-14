@@ -8,6 +8,7 @@ import React, {
 import { createPortal } from "react-dom";
 import CopyableFileName from "./CopyableFileName";
 import FilePreviewModal from "./FilePreviewModal";
+import SendToClientButton from "./SendToClientButton";
 import { naturalSortFiles } from "../utils/naturalSort";
 import {
   Check,
@@ -23,7 +24,6 @@ import {
   Trash2,
   UserCheck,
   Undo2,
-  Send,
 } from "lucide-react";
 import { DownloadIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
@@ -46,10 +46,7 @@ import {
 } from "../FileManagerContext";
 import { toast } from "sonner";
 import { Order, OrderService } from "../../orders/page";
-import {
-  DownloadFile,
-  HideMediaFiles,
-} from "../file-manager";
+import { DownloadFile, HideMediaFiles } from "../file-manager";
 import { S3UploadService } from "@/lib/upload/s3-service";
 import ManualPayment from "./ManualPayment";
 import { useAppContext } from "@/app/context/AppContext";
@@ -144,10 +141,12 @@ function FileTab1({
     mediaCacheVersion,
     isPackageUpgrading,
   } = useFileManagerContext();
-  const [downloadingFiles, setDownloadingFiles] = useState<Record<string, boolean>>({});
+  const [downloadingFiles, setDownloadingFiles] = useState<
+    Record<string, boolean>
+  >({});
   const isAlwaysSort = Boolean(
     tourSettings?.always_enable_sorting ??
-      tourDefaultSettings?.always_enable_sorting,
+    tourDefaultSettings?.always_enable_sorting,
   );
   const isReorderActive = fileManagerMode === "reorder" && !isAlwaysSort;
   // Letterbox Correction (global tour setting): ON → object-contain (original ratio + black bars), OFF → object-cover (fill card)
@@ -467,8 +466,9 @@ function FileTab1({
     // This prevents service-level drag from corrupting globally-assigned numbers.
 
     // Collect the service's uploaded files and calculate normalized slots
-    const serviceUploadedFiles = (filesData?.files ?? [])
-      .filter((f) => f.service?.uuid === currentService?.uuid && !f.is_hidden);
+    const serviceUploadedFiles = (filesData?.files ?? []).filter(
+      (f) => f.service?.uuid === currentService?.uuid && !f.is_hidden,
+    );
     const uploadedSlots = getNormalizedServiceSlots(serviceUploadedFiles);
 
     // Highest existing slot — new local files get appended after this
@@ -533,7 +533,11 @@ function FileTab1({
   };
 
   const handleDropFiles = (droppedFiles: File[]) => {
-    if (effectiveUserType === "agent" || userType === "agent" || isServiceCancelled) {
+    if (
+      effectiveUserType === "agent" ||
+      userType === "agent" ||
+      isServiceCancelled
+    ) {
       if (isServiceCancelled) {
         toast.error("Cannot upload files to a cancelled service.");
       }
@@ -871,7 +875,9 @@ function FileTab1({
               </>
             ) : (
               <>
-                {file.is_processing && (!file.variant_urls || Object.keys(file.variant_urls).length === 0) ? (
+                {file.is_processing &&
+                (!file.variant_urls ||
+                  Object.keys(file.variant_urls).length === 0) ? (
                   <div className="w-full h-full flex flex-col gap-2 items-center justify-center bg-gray-200 animate-pulse">
                     <Loader2 className="w-5 h-5 animate-spin text-gray-500" />
                     <p className="text-gray-500 font-medium text-xs">
@@ -1007,7 +1013,8 @@ function FileTab1({
                   )
                 ) : (
                   (() => {
-                    const thumbUrl = file.thumbnail_url || file.variant_urls?.thumb;
+                    const thumbUrl =
+                      file.thumbnail_url || file.variant_urls?.thumb;
                     const cacheBustedThumb = thumbUrl
                       ? `${thumbUrl}${thumbUrl.includes("?") ? "&" : "?"}v=${mediaCacheVersion}`
                       : "";
@@ -1617,18 +1624,28 @@ function FileTab1({
                           width: imagesPerRow >= 6 ? "18px" : "24px",
                           height: imagesPerRow >= 6 ? "18px" : "24px",
                         }}
-                        aria-label={downloadingFiles[file.uuid] ? "Downloading media..." : "Download Media"}
+                        aria-label={
+                          downloadingFiles[file.uuid]
+                            ? "Downloading media..."
+                            : "Download Media"
+                        }
                       >
                         {downloadingFiles[file.uuid] ? (
                           <Loader2 className="animate-spin text-[#6BAE41] w-full h-full" />
                         ) : (
-                          <DownloadIcon width="100%" height="100%" fill="#6BAE41" />
+                          <DownloadIcon
+                            width="100%"
+                            height="100%"
+                            fill="#6BAE41"
+                          />
                         )}
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="top">
                       <p className="text-xs font-medium">
-                        {downloadingFiles[file.uuid] ? "Downloading..." : "Download Media"}
+                        {downloadingFiles[file.uuid]
+                          ? "Downloading..."
+                          : "Download Media"}
                       </p>
                     </TooltipContent>
                   </Tooltip>
@@ -1644,11 +1661,17 @@ function FileTab1({
                         }}
                         aria-label="Service not paid yet"
                       >
-                        <DownloadIcon width="100%" height="100%" fill="#6BAE41" />
+                        <DownloadIcon
+                          width="100%"
+                          height="100%"
+                          fill="#6BAE41"
+                        />
                       </span>
                     </TooltipTrigger>
                     <TooltipContent side="top">
-                      <p className="text-xs font-medium">Service not paid yet</p>
+                      <p className="text-xs font-medium">
+                        Service not paid yet
+                      </p>
                     </TooltipContent>
                   </Tooltip>
                 )}
@@ -2095,7 +2118,11 @@ function FileTab1({
                       ? "h-[24px] w-[70px] text-[10px]"
                       : "h-[26px] w-[80px] text-[10px] md:h-[32px] md:w-[130px] md:text-[12px]"
                   } px-1 md:px-4`}
-                  title={isServiceCancelled ? "Cannot upload files to a cancelled service" : undefined}
+                  title={
+                    isServiceCancelled
+                      ? "Cannot upload files to a cancelled service"
+                      : undefined
+                  }
                 >
                   Add File
                 </Button>
@@ -2269,17 +2296,13 @@ function FileTab1({
                 userType === "assistant" ||
                 (userType === "vendor" && !reviewFilesEnabled)) &&
               onSendToClient && (
-                <Button
+                <SendToClientButton
                   onClick={onSendToClient}
-                  className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
-                    isScrolled
-                      ? "h-[24px] min-w-[100px] w-fit px-2 text-[10px]"
-                      : "h-[26px] min-w-[120px] text-[10px] md:h-[32px] md:min-w-[140px] w-fit px-2 md:px-4 md:text-[12px]"
-                  }`}
-                >
-                  <Send className="mr-1.5 h-3.5 w-3.5" />
-                  Send To Client
-                </Button>
+                  orderData={orderData}
+                  currentService={currentService}
+                  currentBookedService={currentBookedService}
+                  isScrolled={isScrolled}
+                />
               )}
 
             {effectiveUserType === "admin" && (
@@ -2298,20 +2321,23 @@ function FileTab1({
                     ).toFixed(2)}
                   </p>
                   <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                    {gstRate
-                      ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                      : isPackageUpgrading ? (
-                          <Skeleton className="h-3 w-12 inline-block align-middle" />
-                        ) : (
-                          `${bookingToUse?.option?.quantity || 0} Photos`
-                        )}
+                    {gstRate ? (
+                      `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                    ) : isPackageUpgrading ? (
+                      <Skeleton className="h-3 w-12 inline-block align-middle" />
+                    ) : (
+                      `${bookingToUse?.option?.quantity || 0} Photos`
+                    )}
                   </p>
                 </div>
                 <Button
                   onClick={async () => {
                     setIsOpeningInvoice(true);
                     try {
-                      await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
+                      await onOpenInvoice?.(
+                        currentService?.name,
+                        bookingToUse?.uuid,
+                      );
                     } finally {
                       setIsOpeningInvoice(false);
                     }
@@ -2335,12 +2361,14 @@ function FileTab1({
                   {isOpeningInvoice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : bookingToUse?.payment_status === "REFUNDED" ||
-                  orderData?.payment_status === "REFUNDED"
-                    ? "REFUNDED"
-                    : bookingToUse?.payment_status == "PAID" ||
-                        orderData?.payment_status === "PAID"
-                      ? "PAID"
-                      : "UNPAID"}
+                    orderData?.payment_status === "REFUNDED" ? (
+                    "REFUNDED"
+                  ) : bookingToUse?.payment_status == "PAID" ||
+                    orderData?.payment_status === "PAID" ? (
+                    "PAID"
+                  ) : (
+                    "UNPAID"
+                  )}
                 </Button>
               </div>
             )}
@@ -2366,13 +2394,13 @@ function FileTab1({
                     ).toFixed(2)}
                   </p>
                   <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                    {gstRate
-                      ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                      : isPackageUpgrading ? (
-                          <Skeleton className="h-3 w-12 inline-block align-middle" />
-                        ) : (
-                          `${bookingToUse?.option?.quantity || 0} Photos`
-                        )}
+                    {gstRate ? (
+                      `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                    ) : isPackageUpgrading ? (
+                      <Skeleton className="h-3 w-12 inline-block align-middle" />
+                    ) : (
+                      `${bookingToUse?.option?.quantity || 0} Photos`
+                    )}
                   </p>
                 </div>
                 <Button
@@ -2398,12 +2426,22 @@ function FileTab1({
                     }
                     setIsOpeningInvoice(true);
                     try {
-                      await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
+                      await onOpenInvoice?.(
+                        currentService?.name,
+                        bookingToUse?.uuid,
+                      );
                     } finally {
                       setIsOpeningInvoice(false);
                     }
                   }}
-                  disabled={isOpeningInvoice || (!bookingToUse?.is_completed && bookingToUse?.payment_status !== "PAID" && orderData?.payment_status !== "PAID" && bookingToUse?.payment_status !== "REFUNDED" && orderData?.payment_status !== "REFUNDED")}
+                  disabled={
+                    isOpeningInvoice ||
+                    (!bookingToUse?.is_completed &&
+                      bookingToUse?.payment_status !== "PAID" &&
+                      orderData?.payment_status !== "PAID" &&
+                      bookingToUse?.payment_status !== "REFUNDED" &&
+                      orderData?.payment_status !== "REFUNDED")
+                  }
                   className={`h-[24px] min-w-[60px] text-[10px] md:h-[32px] md:min-w-[100px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white rounded-md font-semibold
                                         ${
                                           bookingToUse?.payment_status ===
@@ -2432,19 +2470,20 @@ function FileTab1({
                   {isOpeningInvoice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : bookingToUse?.payment_status === "REFUNDED" ||
-                  orderData?.payment_status === "REFUNDED"
-                    ? "Refunded"
-                    : bookingToUse?.payment_status == "PAID" ||
-                        orderData?.payment_status === "PAID"
-                      ? "Paid"
-                      : !bookingToUse?.is_completed
-                        ? "In Progress"
-                        : currentServiceFiles.some(
-                              (f) =>
-                                Boolean(f.is_agent_approved || f.is_complimentary),
-                            )
-                          ? "Awaiting Payment"
-                          : "Pay to Download"}
+                    orderData?.payment_status === "REFUNDED" ? (
+                    "Refunded"
+                  ) : bookingToUse?.payment_status == "PAID" ||
+                    orderData?.payment_status === "PAID" ? (
+                    "Paid"
+                  ) : !bookingToUse?.is_completed ? (
+                    "In Progress"
+                  ) : currentServiceFiles.some((f) =>
+                      Boolean(f.is_agent_approved || f.is_complimentary),
+                    ) ? (
+                    "Awaiting Payment"
+                  ) : (
+                    "Pay to Download"
+                  )}
                 </Button>
               </div>
             )}
@@ -2613,13 +2652,16 @@ function FileTab1({
               let paidExtraCount = 0;
               if (invoices && Array.isArray(invoices)) {
                 const extraPerInvoice = invoices
-                  .filter((inv: any) => (inv.status || "").toLowerCase() === "paid")
+                  .filter(
+                    (inv: any) => (inv.status || "").toLowerCase() === "paid",
+                  )
                   .map((inv: any) => {
                     let invCount = 0;
                     (inv.items || []).forEach((item: any) => {
                       const isThisService =
                         (bookingToUse?.id &&
-                          Number(item.order_service_id) === Number(bookingToUse.id)) ||
+                          Number(item.order_service_id) ===
+                            Number(bookingToUse.id)) ||
                         (currentService?.name &&
                           item.description
                             ?.toLowerCase()
@@ -2636,12 +2678,18 @@ function FileTab1({
                           .toLowerCase()
                           .includes("discount");
                       if (isThisService && isExtraItem && !isDiscount) {
-                        invCount = Math.max(invCount, Number(item.quantity) || 0);
+                        invCount = Math.max(
+                          invCount,
+                          Number(item.quantity) || 0,
+                        );
                       }
                     });
                     return invCount;
                   });
-                paidExtraCount = extraPerInvoice.length > 0 ? Math.max(...extraPerInvoice, 0) : 0;
+                paidExtraCount =
+                  extraPerInvoice.length > 0
+                    ? Math.max(...extraPerInvoice, 0)
+                    : 0;
               }
 
               const hasUnpaidExtraInvoice = Boolean(
@@ -2695,8 +2743,7 @@ function FileTab1({
                 ? parseFloat(String(nextOption.amount || "0"))
                 : 0;
               const diffAmount = nextAmount - currentAmount;
-              const unitPrice =
-                baseLimit > 0 ? currentAmount / baseLimit : 0;
+              const unitPrice = baseLimit > 0 ? currentAmount / baseLimit : 0;
               const extraCharge = unpaidExcess * unitPrice;
 
               return (
@@ -2718,7 +2765,9 @@ function FileTab1({
                     <span
                       className={`text-[11px] md:text-[12px] mt-1 ${isOverLimit ? "text-[#E06D5E] font-medium" : "text-[#7D7D7D]"}`}
                     >
-                      {isOverLimit ? `Selected (+${unpaidExcess} extra)` : "Selected"}
+                      {isOverLimit
+                        ? `Selected (+${unpaidExcess} extra)`
+                        : "Selected"}
                     </span>
                   </div>
                   <div className="flex flex-col items-center">
@@ -2742,8 +2791,8 @@ function FileTab1({
                       effectiveUserType === "agent" &&
                       (bookingToUse?.media_access === false ||
                         (bookingToUse?.service as any)?.media_access === false)
-                    ) && (
-                      isPackageUpgrading ? (
+                    ) &&
+                      (isPackageUpgrading ? (
                         <Skeleton className="h-[30px] md:h-[36px] w-[100px] md:w-[130px] rounded mb-1" />
                       ) : (
                         <Button
@@ -2753,8 +2802,7 @@ function FileTab1({
                         >
                           Upgrade Plan
                         </Button>
-                      )
-                    )}
+                      ))}
                     {isOverLimit && (
                       <div className="text-right text-[10px] md:text-[11px] text-[#666666] leading-[1.3] mt-0.5">
                         <div>
@@ -2877,8 +2925,8 @@ function FileTab1({
                 );
               })()}
             </div>
-            {userType !== "vendor" && (
-              isPackageUpgrading ? (
+            {userType !== "vendor" &&
+              (isPackageUpgrading ? (
                 <Skeleton className="h-[28px] md:h-[32px] w-[130px] md:w-[160px] rounded" />
               ) : (
                 <Button
@@ -2887,8 +2935,7 @@ function FileTab1({
                 >
                   Upgrade photo package
                 </Button>
-              )
-            )}
+              ))}
           </div>
         </div>
       )}
@@ -2926,7 +2973,11 @@ function FileTab1({
             items={fileItems}
             onItemsChange={handleFileItemsChange}
             onDropFiles={handleDropFiles}
-            onClickUpload={effectiveUserType === "agent" || isServiceCancelled ? undefined : handleFileInputClick}
+            onClickUpload={
+              effectiveUserType === "agent" || isServiceCancelled
+                ? undefined
+                : handleFileInputClick
+            }
             renderItem={renderFileItem}
             disabled={isSaving}
             userTypeOverride={effectiveUserType}
@@ -2985,16 +3036,17 @@ function FileTab1({
                 : (editingFile as Files).subtype
               : null
           }
-          isPaid={
-            Boolean(
-              orderData?.release_media_before_payment ||
-              bookingToUse?.payment_status === "PAID" ||
-              orderData?.payment_status === "PAID" ||
-              (bookingToUse as any)?.media_access === true ||
-              (bookingToUse?.service as any)?.media_access === true ||
-              (editingFile && !("file" in editingFile) && ((editingFile as Files).is_complimentary || (editingFile as Files).is_paid))
-            )
-          }
+          isPaid={Boolean(
+            orderData?.release_media_before_payment ||
+            bookingToUse?.payment_status === "PAID" ||
+            orderData?.payment_status === "PAID" ||
+            (bookingToUse as any)?.media_access === true ||
+            (bookingToUse?.service as any)?.media_access === true ||
+            (editingFile &&
+              !("file" in editingFile) &&
+              ((editingFile as Files).is_complimentary ||
+                (editingFile as Files).is_paid)),
+          )}
           isAgentApproved={
             editingFile && !("file" in editingFile)
               ? (editingFile as Files).is_agent_approved

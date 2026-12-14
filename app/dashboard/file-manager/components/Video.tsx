@@ -7,8 +7,9 @@ import React, {
 } from "react";
 import CopyableFileName from "./CopyableFileName";
 import FilePreviewModal from "./FilePreviewModal";
+import SendToClientButton from "./SendToClientButton";
 import { naturalSortFiles } from "../utils/naturalSort";
-import { Check, PlayCircle, Loader2, Eye, EyeOff, Trash2, Send } from "lucide-react";
+import { Check, PlayCircle, Loader2, Eye, EyeOff, Trash2 } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
@@ -33,11 +34,7 @@ import AgentNotificationModal from "./AgentNotificationModal";
 import DownloadModal from "./DownloadModal";
 import PhotoPreviewModal from "./PhotoPreviewModal";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  DownloadFile,
-  HideMediaFiles,
-  GetFilesData,
-} from "../file-manager";
+import { DownloadFile, HideMediaFiles, GetFilesData } from "../file-manager";
 import { S3UploadService } from "@/lib/upload/s3-service";
 import { OptimizedImagePreview } from "./OptimizedPreview";
 import { DualModeFileManager } from "./dual-mode/DualModeFileManager";
@@ -162,10 +159,12 @@ function Video({
     isSaving,
     isPackageUpgrading,
   } = useFileManagerContext();
-  const [downloadingFiles, setDownloadingFiles] = useState<Record<string, boolean>>({});
+  const [downloadingFiles, setDownloadingFiles] = useState<
+    Record<string, boolean>
+  >({});
   const isAlwaysSort = Boolean(
     tourSettings?.always_enable_sorting ??
-      tourDefaultSettings?.always_enable_sorting,
+    tourDefaultSettings?.always_enable_sorting,
   );
   const isReorderActive = fileManagerMode === "reorder" && !isAlwaysSort;
   // Letterbox Correction (global tour setting): ON → object-contain (original ratio + black bars), OFF → object-cover (fill card)
@@ -1273,18 +1272,28 @@ function Video({
                           width: imagesPerRow >= 6 ? "18px" : "24px",
                           height: imagesPerRow >= 6 ? "18px" : "24px",
                         }}
-                        aria-label={downloadingFiles[file.uuid] ? "Downloading video..." : "Download Video"}
+                        aria-label={
+                          downloadingFiles[file.uuid]
+                            ? "Downloading video..."
+                            : "Download Video"
+                        }
                       >
                         {downloadingFiles[file.uuid] ? (
                           <Loader2 className="animate-spin text-[#6BAE41] w-full h-full" />
                         ) : (
-                          <DownloadIcon width="100%" height="100%" fill="#6BAE41" />
+                          <DownloadIcon
+                            width="100%"
+                            height="100%"
+                            fill="#6BAE41"
+                          />
                         )}
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="top">
                       <p className="text-xs font-medium">
-                        {downloadingFiles[file.uuid] ? "Downloading..." : "Download Video"}
+                        {downloadingFiles[file.uuid]
+                          ? "Downloading..."
+                          : "Download Video"}
                       </p>
                     </TooltipContent>
                   </Tooltip>
@@ -1299,11 +1308,17 @@ function Video({
                         }}
                         aria-label="Service not paid yet"
                       >
-                        <DownloadIcon width="100%" height="100%" fill="#6BAE41" />
+                        <DownloadIcon
+                          width="100%"
+                          height="100%"
+                          fill="#6BAE41"
+                        />
                       </span>
                     </TooltipTrigger>
                     <TooltipContent side="top">
-                      <p className="text-xs font-medium">Service not paid yet</p>
+                      <p className="text-xs font-medium">
+                        Service not paid yet
+                      </p>
                     </TooltipContent>
                   </Tooltip>
                 )}
@@ -1489,7 +1504,11 @@ function Video({
                     ? "h-[24px] w-[70px] text-[10px]"
                     : "h-[26px] w-[80px] text-[10px] md:h-[32px] md:w-[130px] md:text-[12px]"
                 } px-1 md:px-4`}
-                title={isServiceCancelled ? "Cannot upload files to a cancelled service" : undefined}
+                title={
+                  isServiceCancelled
+                    ? "Cannot upload files to a cancelled service"
+                    : undefined
+                }
               >
                 Add File
               </Button>
@@ -1628,17 +1647,14 @@ function Video({
               userType === "assistant" ||
               (userType === "vendor" && !reviewFilesEnabled)) &&
             onSendToClient && (
-              <Button
+              <SendToClientButton
                 onClick={onSendToClient}
-                className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
-                  isScrolled
-                    ? "h-[28px] min-w-[120px] w-fit px-2 text-[11px]"
-                    : "h-[32px] min-w-[150px] w-fit px-4 text-[12px]"
-                }`}
-              >
-                <Send className="mr-1.5 h-3.5 w-3.5" />
-                Send To Client
-              </Button>
+                orderData={orderData}
+                currentService={currentService}
+                currentBookedService={currentBookedService}
+                isScrolled={isScrolled}
+                compact
+              />
             )}
 
           <AgentNotificationModal
@@ -1663,13 +1679,13 @@ function Video({
                   ).toFixed(2)}
                 </p>
                 <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                  {gstRate
-                    ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                    : isPackageUpgrading ? (
-                        <Skeleton className="h-3 w-10 inline-block align-middle" />
-                      ) : (
-                        `${bookingToUse?.option?.quantity || 1} Files`
-                      )}
+                  {gstRate ? (
+                    `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                  ) : isPackageUpgrading ? (
+                    <Skeleton className="h-3 w-10 inline-block align-middle" />
+                  ) : (
+                    `${bookingToUse?.option?.quantity || 1} Files`
+                  )}
                 </p>
               </div>
               <Button
@@ -1703,7 +1719,14 @@ function Video({
                     setIsOpeningInvoice(false);
                   }
                 }}
-                disabled={isOpeningInvoice || (!bookingToUse?.is_completed && bookingToUse?.payment_status !== "PAID" && orderData?.payment_status !== "PAID" && bookingToUse?.payment_status !== "REFUNDED" && orderData?.payment_status !== "REFUNDED")}
+                disabled={
+                  isOpeningInvoice ||
+                  (!bookingToUse?.is_completed &&
+                    bookingToUse?.payment_status !== "PAID" &&
+                    orderData?.payment_status !== "PAID" &&
+                    bookingToUse?.payment_status !== "REFUNDED" &&
+                    orderData?.payment_status !== "REFUNDED")
+                }
                 className={`h-[24px] min-w-[60px] text-[10px] md:h-[32px] md:min-w-[100px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white rounded-md font-semibold
                                     ${
                                       bookingToUse?.payment_status ===
@@ -1730,18 +1753,20 @@ function Video({
                 {isOpeningInvoice ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : bookingToUse?.payment_status === "REFUNDED" ||
-                orderData?.payment_status === "REFUNDED"
-                  ? "Refunded"
-                  : bookingToUse?.payment_status == "PAID" ||
-                      orderData?.payment_status === "PAID"
-                    ? "Paid"
-                    : !bookingToUse?.is_completed
-                      ? "In Progress"
-                      : currentServiceFiles.some((f) =>
-                            Boolean(f.is_agent_approved || f.is_complimentary),
-                          )
-                        ? "Awaiting Payment"
-                        : "Pay to Download"}
+                  orderData?.payment_status === "REFUNDED" ? (
+                  "Refunded"
+                ) : bookingToUse?.payment_status == "PAID" ||
+                  orderData?.payment_status === "PAID" ? (
+                  "Paid"
+                ) : !bookingToUse?.is_completed ? (
+                  "In Progress"
+                ) : currentServiceFiles.some((f) =>
+                    Boolean(f.is_agent_approved || f.is_complimentary),
+                  ) ? (
+                  "Awaiting Payment"
+                ) : (
+                  "Pay to Download"
+                )}
               </Button>
             </div>
           ) : userType === "admin" ? (
@@ -1795,12 +1820,14 @@ function Video({
                 {isOpeningInvoice ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : bookingToUse?.payment_status === "REFUNDED" ||
-                orderData?.payment_status === "REFUNDED"
-                  ? "REFUNDED"
-                  : bookingToUse?.payment_status == "PAID" ||
-                      orderData?.payment_status === "PAID"
-                    ? "PAID"
-                    : "UNPAID"}
+                  orderData?.payment_status === "REFUNDED" ? (
+                  "REFUNDED"
+                ) : bookingToUse?.payment_status == "PAID" ||
+                  orderData?.payment_status === "PAID" ? (
+                  "PAID"
+                ) : (
+                  "UNPAID"
+                )}
               </Button>
             </div>
           ) : null}
@@ -1902,7 +1929,11 @@ function Video({
             items={fileItems}
             onItemsChange={handleFileItemsChange}
             onDropFiles={handleDropFiles}
-            onClickUpload={userType === "agent" || isServiceCancelled ? undefined : handleFileInputClick}
+            onClickUpload={
+              userType === "agent" || isServiceCancelled
+                ? undefined
+                : handleFileInputClick
+            }
             renderItem={renderFileItem}
             disabled={isSaving}
             userTypeOverride={userType}
@@ -1956,16 +1987,17 @@ function Video({
                   "Video"
               : ""
           }
-          isPaid={
-            Boolean(
-              orderData?.release_media_before_payment ||
-              bookingToUse?.payment_status === "PAID" ||
-              orderData?.payment_status === "PAID" ||
-              (bookingToUse as any)?.media_access === true ||
-              (bookingToUse?.service as any)?.media_access === true ||
-              (editingFile && !("file" in editingFile) && ((editingFile as Files).is_complimentary || (editingFile as Files).is_paid))
-            )
-          }
+          isPaid={Boolean(
+            orderData?.release_media_before_payment ||
+            bookingToUse?.payment_status === "PAID" ||
+            orderData?.payment_status === "PAID" ||
+            (bookingToUse as any)?.media_access === true ||
+            (bookingToUse?.service as any)?.media_access === true ||
+            (editingFile &&
+              !("file" in editingFile) &&
+              ((editingFile as Files).is_complimentary ||
+                (editingFile as Files).is_paid)),
+          )}
           isAgentApproved={
             editingFile && !("file" in editingFile)
               ? (editingFile as Files).is_agent_approved

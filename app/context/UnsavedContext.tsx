@@ -2,7 +2,7 @@
 
 import UnsavedChangesDialog from "@/components/UnsavedChangesDialog";
 import { usePathname } from "next/navigation";
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 type ConfirmOptions = {
   title?: string;
@@ -27,6 +27,7 @@ const UnsavedContext = createContext<UnsavedContextType>({
 
 export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => {
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
   const pathname = usePathname();
 
   // dialog state
@@ -38,24 +39,26 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
   // This prevents stale dirty state from a previous page triggering
   // the warning on a freshly navigated-to page.
   useEffect(() => {
+    isDirtyRef.current = false;
     setIsDirty(false);
     optionsRef.current = {};
     setOpen(false);
     nextActionRef.current = null;
   }, [pathname]);
 
-  const setIsDirtyWithOpts = (v: boolean, opts?: ConfirmOptions) => {
+  const setIsDirtyWithOpts = useCallback((v: boolean, opts?: ConfirmOptions) => {
+    isDirtyRef.current = v;
     setIsDirty(v);
     if (v && opts) {
       optionsRef.current = opts;
     } else if (!v) {
       optionsRef.current = {};
     }
-  };
+  }, []);
 
   // Called by components who want navigation confirmation
-  const confirmNavigation = (action: () => void, opts?: ConfirmOptions) => {
-    if (!isDirty) {
+  const confirmNavigation = useCallback((action: () => void, opts?: ConfirmOptions) => {
+    if (!isDirtyRef.current) {
       action();
       return;
     }
@@ -76,17 +79,23 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
       cancelLabel: finalCancelLabel,
     };
     setOpen(true);
-  };
+  }, []);
 
-  const handleConfirm = () => {
+  const handleConfirm = useCallback(() => {
     // user chose to discard & proceed
+    isDirtyRef.current = false;
     setIsDirty(false); // clear dirty state
     optionsRef.current = {}; // clear options
     setOpen(false);
     const action = nextActionRef.current;
     nextActionRef.current = null;
     if (action) action();
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({ isDirty, setIsDirty: setIsDirtyWithOpts, confirmNavigation }),
+    [isDirty, setIsDirtyWithOpts, confirmNavigation]
+  );
 
   useEffect(() => {
     const onBefore = (e: BeforeUnloadEvent) => {
@@ -99,7 +108,7 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
   }, [isDirty]);
 
   return (
-    <UnsavedContext.Provider value={{ isDirty, setIsDirty: setIsDirtyWithOpts, confirmNavigation }}>
+    <UnsavedContext.Provider value={contextValue}>
       {children}
       {/* Dialog mounted globally so it can be triggered from anywhere */}
       <UnsavedChangesDialog

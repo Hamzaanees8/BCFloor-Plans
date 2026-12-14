@@ -392,6 +392,7 @@ const FileManager = () => {
     delay,
     transition,
     selectedAudioTrack,
+    autoPlay,
     filesData,
     setFilesData,
     setTransition,
@@ -416,6 +417,7 @@ const FileManager = () => {
     setApprovalSelectedUuids,
     heroType,
     setHeroType,
+    realtorBranding,
     heroVideoUuid,
     setHeroVideoUuid,
     panAdjust,
@@ -563,25 +565,48 @@ const FileManager = () => {
     await handleSave(approvedFiles);
   };
 
-  const handleSendToClientSuccess = () => {
+  const handleSendToClientSuccess = (delivery?: any) => {
     const deliveredService = sendToClientService ?? activeService;
-    if (deliveredService && orderData?.services) {
-      setOrderData((prev: any) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          services: prev.services.map((s: any) => {
-            if (
-              s.service?.uuid === deliveredService.uuid ||
-              s.service_id === deliveredService.id
-            ) {
-              return { ...s, is_completed: true };
-            }
-            return s;
-          }),
-        };
-      });
-    }
+    setOrderData((prev: any) => {
+      if (!prev) return prev;
+      const prevMeta =
+        typeof prev.meta === "string"
+          ? (() => {
+              try {
+                return JSON.parse(prev.meta);
+              } catch {
+                return {};
+              }
+            })()
+          : prev.meta || {};
+      const prevHistory = Array.isArray(prevMeta.media_delivery_history)
+        ? prevMeta.media_delivery_history
+        : [];
+      const nextMeta = delivery
+        ? {
+            ...prevMeta,
+            media_delivery_history: [...prevHistory, delivery],
+            last_media_sent_to_client: delivery,
+          }
+        : prevMeta;
+
+      return {
+        ...prev,
+        meta: nextMeta,
+        services:
+          deliveredService && Array.isArray(prev.services)
+            ? prev.services.map((s: any) => {
+                if (
+                  s.service?.uuid === deliveredService.uuid ||
+                  s.service_id === deliveredService.id
+                ) {
+                  return { ...s, is_completed: true };
+                }
+                return s;
+              })
+            : prev.services,
+      };
+    });
     handleRefreshAll();
   };
 
@@ -2255,10 +2280,15 @@ const FileManager = () => {
       currentBookedService?.status === "cancelled" ||
       (currentBookedService?.service as any)?.status === "cancelled";
 
+    const isDesignAndPrint =
+      category?.toLowerCase() === "print" ||
+      ((activeService as any)?.type || (currentBookedService?.service as any)?.type || "").toLowerCase() === "design_and_print";
+
     const isMediaBlockedForAgent =
       userType === "agent" &&
       (isServiceCancelled ||
-        (!orderData?.release_media_before_payment &&
+        (!isDesignAndPrint &&
+          !orderData?.release_media_before_payment &&
           (currentBookedService?.media_access === false ||
             (currentBookedService?.service as any)?.media_access === false)));
 
@@ -2513,8 +2543,18 @@ const FileManager = () => {
         console.error("Failed to fetch tour settings", err);
       }
       try {
-        const orgUuid = (orderData as any)?.organization_uuid || (orderData as any)?.organization?.uuid || organization?.uuid;
-        const defaultSettingsRes = await GetTourDefaultSettings(orgUuid);
+        const effectiveFromOrder = (orderData as any)?.effective_tour_settings;
+        if (effectiveFromOrder) {
+          setTourDefaultSettings(effectiveFromOrder);
+          return;
+        }
+        const orgUuid =
+          (orderData as any)?.organization_uuid ||
+          (orderData as any)?.organization?.uuid ||
+          organization?.uuid;
+        const agentUuid =
+          (orderData as any)?.agent?.uuid || (orderData as any)?.agent_uuid;
+        const defaultSettingsRes = await GetTourDefaultSettings(orgUuid, agentUuid);
         if (defaultSettingsRes?.value) {
           setTourDefaultSettings(defaultSettingsRes.value);
         }
@@ -2524,7 +2564,37 @@ const FileManager = () => {
     }
     fetchTourSettings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [orderData?.uuid, (orderData as any)?.agent?.uuid]);
+
+  useEffect(() => {
+    const rawSlideShow =
+      (filesData as any)?.slide_show ||
+      (orderData as any)?.tours?.[0]?.slide_show;
+    let savedSlideShow = rawSlideShow;
+    if (typeof rawSlideShow === "string") {
+      try {
+        savedSlideShow = JSON.parse(rawSlideShow);
+      } catch {
+        savedSlideShow = null;
+      }
+    }
+
+    if (savedSlideShow?.hero_type) return;
+
+    const defaultHeroType = tourDefaultSettings?.hero_type;
+    if (
+      defaultHeroType === "slideshow" ||
+      defaultHeroType === "single_photo" ||
+      defaultHeroType === "video"
+    ) {
+      setHeroType(defaultHeroType);
+    }
+  }, [
+    filesData,
+    orderData,
+    tourDefaultSettings?.hero_type,
+    setHeroType,
+  ]);
 
   useEffect(() => {
     async function fetchFilesData() {
@@ -2795,6 +2865,8 @@ const FileManager = () => {
         isUpdate: !!filesData,
         heroType,
         heroVideoUuid,
+        autoPlay,
+        realtorBranding: Boolean(realtorBranding),
         panAdjust,
       });
 
@@ -2883,8 +2955,10 @@ const FileManager = () => {
       delay,
       transition,
       selectedAudioTrack,
+      autoPlay,
       heroType,
       heroVideoUuid,
+      realtorBranding,
       panAdjust,
       setSelectedFiles,
       setFloorFiles,
@@ -4268,6 +4342,34 @@ const FileManager = () => {
                   const isPaid =
                     orderData?.payment_status === "PAID" ||
                     booking.payment_status === "PAID";
+                  const svcType = String(
+                    (booking.service as any)?.type || "",
+                  ).toLowerCase();
+                  const svcCat = String(
+                    (booking.service as any)?.category?.name || "",
+                  ).toLowerCase();
+                  const svcName = String(
+                    booking.service?.name || "",
+                  ).toLowerCase();
+                  const hasAttachedFeatureSheet = Boolean(
+                    (booking as any).feature_sheet_id ||
+                      (booking as any).feature_sheet_uuid ||
+                      (booking as any).feature_sheet ||
+                      (booking as any).featureSheet,
+                  );
+                  const isDIYFeatureSheetService =
+                    svcType === "flyer" ||
+                    svcType === "tabloid" ||
+                    svcCat === "feature sheets" ||
+                    svcCat === "feature_sheets" ||
+                    svcName === "feature sheets";
+                  const isDIYFeatureSheetBooking =
+                    isDIYFeatureSheetService && hasAttachedFeatureSheet;
+                  const isBookingInProgress =
+                    userType === "agent" &&
+                    (isDIYFeatureSheetService
+                      ? !hasAttachedFeatureSheet
+                      : !booking.is_completed);
 
                   return (
                     <div
@@ -4323,7 +4425,7 @@ const FileManager = () => {
                             >
                               View
                             </button>
-                          ) : !booking.is_completed && userType === "agent" ? (
+                          ) : isBookingInProgress ? (
                             <button
                               disabled
                               className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#9E9E9E] text-white opacity-80 cursor-not-allowed"
@@ -4335,31 +4437,34 @@ const FileManager = () => {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const serviceFiles = (filesData?.files || []).filter(
-                                  (f: any) =>
-                                    !f.is_hidden &&
-                                    (f.is_admin_approved === true || f.is_complimentary === true) &&
-                                    (f.service_id === booking.service_id ||
-                                      f.service?.id === booking.service_id ||
-                                      (booking.service?.uuid && f.service?.uuid === booking.service.uuid)),
-                                );
-                                const hasServiceFiles = serviceFiles.length > 0;
-                                const hasSelectedMedia = serviceFiles.some((f: any) =>
-                                  Boolean(f.is_agent_approved || f.is_complimentary),
-                                );
-                                if (userType === "agent" && hasServiceFiles && !hasSelectedMedia) {
-                                  setSelectMediaTarget({
-                                    serviceUuid: booking.service?.uuid,
-                                    serviceName: booking.service?.name,
-                                  });
-                                  return;
+                                if (!isDIYFeatureSheetBooking) {
+                                  const serviceFiles = (filesData?.files || []).filter(
+                                    (f: any) =>
+                                      !f.is_hidden &&
+                                      (f.is_admin_approved === true || f.is_complimentary === true) &&
+                                      (f.service_id === booking.service_id ||
+                                        f.service?.id === booking.service_id ||
+                                        (booking.service?.uuid && f.service?.uuid === booking.service.uuid)),
+                                  );
+                                  const hasServiceFiles = serviceFiles.length > 0;
+                                  const hasSelectedMedia = serviceFiles.some((f: any) =>
+                                    Boolean(f.is_agent_approved || f.is_complimentary),
+                                  );
+                                  if (userType === "agent" && hasServiceFiles && !hasSelectedMedia) {
+                                    setSelectMediaTarget({
+                                      serviceUuid: booking.service?.uuid,
+                                      serviceName: booking.service?.name,
+                                    });
+                                    return;
+                                  }
                                 }
                                 handleOpenInvoice(booking.service?.name, booking.uuid);
                               }}
                               className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#DC9600] text-white hover:bg-[#b87d00] transition-colors"
                             >
                               {userType === "agent"
-                                ? (filesData?.files || []).some(
+                                ? isDIYFeatureSheetBooking ||
+                                  (filesData?.files || []).some(
                                     (f: any) =>
                                       !f.is_hidden &&
                                       (f.is_admin_approved === true || f.is_complimentary === true) &&

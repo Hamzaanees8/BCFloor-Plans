@@ -637,17 +637,22 @@ export const resolveServicePrice = (params: {
     }
   }
 
-  // 3. Flat price fallback from booked option
-  if (orderService.option && orderService.option.amount) {
+  // 3. Raw booked amount on the order service (matches backend Invoice & OrderTotal)
+  if (
+    orderService.amount !== undefined &&
+    orderService.amount !== null &&
+    orderService.amount !== "" &&
+    parseFloat(orderService.amount) > 0
+  ) {
     return applyPackageDiscount(
-      parseFloat(orderService.option.amount) * splitMultiplier,
+      parseFloat(orderService.amount) * splitMultiplier,
     );
   }
 
-  // 4. Raw amount fallback
-  if (orderService.amount) {
+  // 4. Flat price fallback from booked option
+  if (orderService.option && orderService.option.amount) {
     return applyPackageDiscount(
-      parseFloat(orderService.amount) * splitMultiplier,
+      parseFloat(orderService.option.amount) * splitMultiplier,
     );
   }
 

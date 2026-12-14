@@ -42,6 +42,26 @@ import { Files } from "../FileManagerContext";
 import { Button } from "@/components/ui/button";
 import { GetFilesData } from "../file-manager";
 
+const TRANSITION_OPTIONS = [
+  { label: "Ken Burns", value: "kenburns" },
+  { label: "Fade In", value: "fade-in" },
+  { label: "Slide Right-Left", value: "slide-right-left" },
+  { label: "Slide Left-Right", value: "slide-left-right" },
+  { label: "Slide Top-Bottom", value: "slide-top-bottom" },
+  { label: "Slide Bottom-Top", value: "slide-bottom-top" },
+  { label: "Reveal Left-Right", value: "reveal-left-right" },
+  { label: "Rotate Bottom-Left", value: "rotate-bottom-left" },
+  { label: "Rotate Bottom-Right", value: "rotate-bottom-right" },
+  { label: "Rotate Left-Bottom", value: "rotate-left-bottom" },
+  { label: "Rotate Left-Top", value: "rotate-left-top" },
+  { label: "Fade Move Left", value: "fade-move-left" },
+  { label: "Fade Move Right", value: "fade-move-right" },
+  { label: "Fade Across Right", value: "fade-across-right" },
+  { label: "Fade Across Left", value: "fade-across-left" },
+  { label: "Zoom Fast", value: "zoom-fast" },
+  { label: "Zoom Slow", value: "zoom-slow" },
+];
+
 function TourPicture({ orderData }: { orderData: Order | null }) {
   const { userType } = useAppContext();
   const isVendor = userType === "vendor";
@@ -56,6 +76,8 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
     setAudioUrl,
     selectedAudioTrack,
     setSelectedAudioTrack,
+    autoPlay,
+    setAutoPlay,
     filesData,
     setFilesData,
     links,
@@ -67,6 +89,8 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
     tourDefaultSettings,
     heroType,
     setHeroType,
+    realtorBranding,
+    setRealtorBranding,
     heroVideoUuid,
     setHeroVideoUuid,
     panAdjust,
@@ -75,8 +99,6 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
 
   const { startUpload } = useGlobalFileUpload();
 
-  const [autoPlay, setAutoPlay] = useState<boolean>(true);
-  const [branding, setBranding] = useState<string>("none");
   const [agentAudios, setAgentAudios] = useState<AgentAudio[]>([]);
   const [loadingAudios, setLoadingAudios] = useState<boolean>(false);
   const [isReorderMode, setIsReorderMode] = useState<boolean>(false);
@@ -150,25 +172,58 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
   }, [selectedAudioTrack, audioUrl, setAudioUrl]);
 
   React.useEffect(() => {
-    // Determine the source of truth for settings:
-    // If per-tour settings exist, use them. Otherwise, fall back to org defaults.
-    const settings = tourSettings && Object.keys(tourSettings).length > 0 ? tourSettings : tourDefaultSettings;
-
-    if (settings) {
-      if (settings.autoplay_enabled !== undefined && typeof settings.autoplay_enabled === 'boolean') {
-        setAutoPlay(settings.autoplay_enabled);
-      }
-      if (settings.transition_effect && Array.isArray(settings.transition_effect) && settings.transition_effect.length > 0) {
-        if (!settings.transition_effect.includes(transition)) {
-          setTransition(settings.transition_effect[0]);
-        }
-      }
-      const isAlways = Boolean(tourSettings?.always_enable_sorting ?? tourDefaultSettings?.always_enable_sorting);
-      if (isAlways && !isVendor) {
-        setIsReorderMode(true);
+    // Determine the source of truth for default settings:
+    // Prefer resolved agent/org effective defaults (tourDefaultSettings), falling back to global tourSettings.
+    const rawSlideShow = (filesData as any)?.slide_show;
+    const slideShow =
+      typeof rawSlideShow === "string"
+        ? (() => {
+            try {
+              return JSON.parse(rawSlideShow);
+            } catch {
+              return null;
+            }
+          })()
+        : rawSlideShow;
+    const autoPlayConfigured =
+      slideShow?.auto_play_configured === true ||
+      slideShow?.auto_play_configured === 1 ||
+      slideShow?.auto_play_configured === "1" ||
+      slideShow?.auto_play_configured === "true";
+    if (autoPlayConfigured) {
+      setAutoPlay(
+        slideShow.auto_play === true ||
+          slideShow.auto_play === 1 ||
+          slideShow.auto_play === "1" ||
+          slideShow.auto_play === "true",
+      );
+    } else {
+      const effectiveAutoplay =
+        tourDefaultSettings?.autoplay_enabled ?? tourSettings?.autoplay_enabled;
+      if (typeof effectiveAutoplay === "boolean") {
+        setAutoPlay(effectiveAutoplay);
       }
     }
-  }, [tourSettings, tourDefaultSettings]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const preferredTransition =
+      (Array.isArray(tourDefaultSettings?.transition_effect) &&
+      tourDefaultSettings.transition_effect.length > 0
+        ? tourDefaultSettings.transition_effect[0]
+        : undefined) ??
+      (Array.isArray(tourSettings?.transition_effect) &&
+      tourSettings.transition_effect.length > 0
+        ? tourSettings.transition_effect[0]
+        : undefined);
+
+    if (preferredTransition && !slideShow?.transitions) {
+      setTransition(preferredTransition);
+    }
+
+    const isAlways = Boolean(tourSettings?.always_enable_sorting ?? tourDefaultSettings?.always_enable_sorting);
+    if (isAlways && !isVendor) {
+      setIsReorderMode(true);
+    }
+  }, [tourSettings, tourDefaultSettings, filesData, setAutoPlay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     // If no audio is currently selected (or it's "none") and we have an org default audio, auto-select it.
@@ -333,6 +388,8 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
           successMessage: "Images sorted successfully.",
           heroType,
           heroVideoUuid,
+          autoPlay,
+          realtorBranding: Boolean(realtorBranding),
           panAdjust,
         });
 
@@ -386,6 +443,8 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
       tourDefaultSettings,
       heroType,
       heroVideoUuid,
+      autoPlay,
+      realtorBranding,
       panAdjust,
     ]
   );
@@ -647,27 +706,11 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
                         <SelectValue placeholder="Select Animation Effect" />
                       </SelectTrigger>
                       <SelectContent>
-                        {tourSettings?.transition_effect && Array.isArray(tourSettings.transition_effect) && tourSettings.transition_effect.length > 0 ? (
-                          tourSettings.transition_effect.map((t: string) => (
-                            <SelectItem key={t} value={t}>
-                              {t.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-                            </SelectItem>
-                          ))
-                        ) : (
-                          <>
-                            <SelectItem value="fade-in">Fade In</SelectItem>
-                            <SelectItem value="slide-right-left">Slide Right to Left</SelectItem>
-                            <SelectItem value="slide-left-right">Slide Left to Right</SelectItem>
-                            <SelectItem value="slide-top-bottom">Slide Top to Bottom</SelectItem>
-                            <SelectItem value="slide-bottom-top">Slide Bottom to Top</SelectItem>
-                            <SelectItem value="reveal-left-right">Reveal Left to Right</SelectItem>
-                            <SelectItem value="rotate-bottom-left">Rotate Bottom Left</SelectItem>
-                            <SelectItem value="rotate-bottom-right">Rotate Bottom Right</SelectItem>
-                            <SelectItem value="rotate-left-bottom">Rotate Left Bottom</SelectItem>
-                            <SelectItem value="rotate-left-top">Rotate Left Top</SelectItem>
-                            <SelectItem value="kenburns">Ken Burns</SelectItem>
-                          </>
-                        )}
+                        {TRANSITION_OPTIONS.map(({ label, value }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -810,7 +853,12 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
                 <div className="grid grid-cols-2 gap-[16px]">
                   <div className="col-span-2">
                     <label htmlFor="">Video Overlay</label>
-                    <Select value={branding} onValueChange={setBranding}>
+                    <Select
+                      value={realtorBranding ? "realtor" : "none"}
+                      onValueChange={(value) =>
+                        setRealtorBranding(value === "realtor")
+                      }
+                    >
                       <SelectTrigger className="w-full h-[42px] bg-[#EEEEEE] mt-[12px] border border-[#BBBBBB]">
                         <SelectValue placeholder="Select Branding Option" />
                       </SelectTrigger>
@@ -1023,11 +1071,24 @@ function TourPicture({ orderData }: { orderData: Order | null }) {
                   transition={transition}
                   audioUrl={audioUrl}
                   api_images={globalSortedPhotos}
-                  watermarkUrl={
-                    branding === "realtor" && orderData?.agent?.company_logo_url
-                      ? `${orderData.agent.company_logo_url}`
-                      : undefined
-                  }
+                  watermarkWidth={(orderData as any)?.tours?.[0]?.effective_tour_appearance?.logoWidth}
+                  watermarkUrl={(() => {
+                    if (!realtorBranding) return undefined;
+                    const customTourLogo =
+                      (orderData as any)?.tours?.[0]?.effective_tour_appearance?.logo ||
+                      (orderData as any)?.effective_tour_appearance?.logo;
+                    if (customTourLogo) return customTourLogo;
+                    const agent: any = orderData?.agent;
+                    if (!agent) return undefined;
+                    const primaryLogo =
+                      agent.company_logos_urls?.find((l: any) => l.type === "primary_logo") ||
+                      agent.company_logos?.find((l: any) => l.type === "primary_logo");
+                    if (primaryLogo && (primaryLogo.url || primaryLogo.path)) {
+                      const logoPath = primaryLogo.url || primaryLogo.path;
+                      return logoPath.startsWith("http") ? logoPath : `${API_URL}/${logoPath}`;
+                    }
+                    return agent.logo_url || agent.company_logo_url || agent.avatar_url || undefined;
+                  })()}
                   propIsPlaying={autoPlay}
                   propSetIsPlaying={setAutoPlay}
                   className="w-full h-full"

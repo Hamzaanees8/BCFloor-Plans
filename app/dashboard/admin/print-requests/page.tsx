@@ -23,7 +23,8 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Printer, Eye, CheckCheck, Loader2 } from "lucide-react";
+import { Printer, Eye, CheckCheck, Loader2, Download, FileText } from "lucide-react";
+import { DownloadFile } from "@/app/dashboard/file-manager/file-manager";
 import { useIsMobile } from "@/hooks/use-mobile";
 import MobilePrintRequestsList from "@/components/mobile/admin/MobilePrintRequestsList";
 import PrintRequestDetailModal from "./components/PrintRequestDetailModal";
@@ -224,6 +225,40 @@ const Page = () => {
       });
   }, [printRequests, searchAgent, searchAddress, statusFilter, readFilter, sortBy, isAdmin]);
 
+  const handleDownloadApprovedPdf = async (
+    tourFile: NonNullable<PrintRequest["tour_file"]>,
+    e?: React.MouseEvent
+  ) => {
+    e?.stopPropagation();
+    const fileName = tourFile.name || "Approved_Print.pdf";
+    try {
+      const token = localStorage.getItem("token");
+      if (token && tourFile.uuid) {
+        const res = await DownloadFile(token, tourFile.uuid);
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => window.URL.revokeObjectURL(url), 1500);
+        return;
+      }
+      if (tourFile.url) {
+        window.open(tourFile.url, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      console.error("Failed to download approved PDF:", err);
+      if (tourFile.url) {
+        window.open(tourFile.url, "_blank", "noopener,noreferrer");
+      } else {
+        toast.error("Failed to download PDF");
+      }
+    }
+  };
+
   const handleStatusChange = async (uuid: string, newStatus: string) => {
     if (!isAdmin) return;
     try {
@@ -319,12 +354,49 @@ const Page = () => {
     },
     {
       id: "feature_sheet",
-      header: "TEMPLATE",
+      header: "TEMPLATE / PDF",
       cell: ({ row }) => {
         const featureSheet = row.original.feature_sheet;
+        const tourFile = row.original.tour_file;
         const templateKey = featureSheet?.template_key || "N/A";
         const orderId = featureSheet?.order_id || row.original.order_uuid;
         const sheetUuid = featureSheet?.uuid;
+
+        if (tourFile) {
+          return (
+            <div className="flex flex-col text-[#666666] gap-1 max-w-[200px]">
+              <span
+                className="font-medium text-[#424242] truncate flex items-center gap-1"
+                title={tourFile.name || "Approved Print PDF"}
+              >
+                <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="truncate">{tourFile.name || "Design & Print PDF"}</span>
+              </span>
+              <div className="flex items-center gap-3">
+                {tourFile.url && (
+                  <a
+                    href={tourFile.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs font-medium"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Eye className="w-3 h-3" />
+                    View
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => handleDownloadApprovedPdf(tourFile, e)}
+                  className="inline-flex items-center gap-1 text-emerald-700 hover:underline text-xs font-medium cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  Download
+                </button>
+              </div>
+            </div>
+          );
+        }
 
         return (
           <div className="flex flex-col text-[#666666]">

@@ -33,7 +33,7 @@ import { Button } from "@/components/ui/button";
 import { GetOne, GetVendorEarnings, GetMyEarnings } from "../vendors/vendors";
 import { useRouter } from "next/navigation";
 import { batchCalculateTravelCosts } from "@/lib/batchTravelCalculator";
-import { vendorBillingService, VendorInvoice } from "./VendorBillingService";
+import { vendorBillingService, VendorInvoice, PendingItem } from "./VendorBillingService";
 import {
   Dialog,
   DialogContent,
@@ -326,6 +326,9 @@ const Page = () => {
   const [vendorTotalEarnings, setVendorTotalEarnings] = useState<
     Map<string | number, number>
   >(new Map());
+  const [vendorPendingItemsMap, setVendorPendingItemsMap] = useState<
+    Map<string | number, Map<string, PendingItem>>
+  >(new Map());
   const [searchQuery, setSearchQuery] = useState("");
   const { isSuperAdmin } = useUser();
   const [organizations, setOrganizations] = useState<any[]>([]);
@@ -598,6 +601,33 @@ const Page = () => {
             s.delete(vg.vendorId);
             return s;
           });
+        }
+      }
+
+      // Lazy-load pending item calculations (payable sqft, per-sqft rates) for admin accordion
+      if (
+        userType !== "vendor" &&
+        vg.vendor?.uuid &&
+        !vendorPendingItemsMap.has(vg.vendorId)
+      ) {
+        try {
+          const token = localStorage.getItem("token") || "";
+          const pendingRes = await vendorBillingService.getPendingItems(
+            vg.vendor.uuid,
+            token,
+            { include_all: 1 },
+          );
+          const itemMap = new Map<string, PendingItem>();
+          (pendingRes?.items || []).forEach((item) => {
+            if (item.service?.uuid) {
+              itemMap.set(item.service.uuid, item);
+            }
+          });
+          setVendorPendingItemsMap((prev) =>
+            new Map(prev).set(vg.vendorId, itemMap),
+          );
+        } catch (e) {
+          console.error("Failed to load pending items for vendor:", e);
         }
       }
     }
@@ -2631,10 +2661,29 @@ const Page = () => {
                                           <>
                                             {paginatedOrders.map(
                                               (order: VendorOrder) => {
+                                                const vendorPendingLookup =
+                                                  vendorPendingItemsMap.get(
+                                                    vg.vendorId,
+                                                  );
                                                 const orderTotal =
                                                   order.services.reduce(
-                                                    (t, s) =>
-                                                      t + Number(s.amount ?? 0),
+                                                    (t, s) => {
+                                                      const pItem = s.uuid
+                                                        ? vendorPendingLookup?.get(
+                                                            s.uuid,
+                                                          )
+                                                        : undefined;
+                                                      const amt =
+                                                        pItem?.vendor_pay_amount !==
+                                                        undefined
+                                                          ? Number(
+                                                              pItem.vendor_pay_amount,
+                                                            )
+                                                          : Number(
+                                                              s.amount ?? 0,
+                                                            );
+                                                      return t + amt;
+                                                    },
                                                     0,
                                                   );
                                                 const orderTravelTotal =
@@ -2863,17 +2912,42 @@ const Page = () => {
                                                                       </button>
                                                                     )}
                                                                   </div>
-                                                                  <p className="text-xs text-gray-500 mt-1">
-                                                                    Price: $
-                                                                    {Number(
-                                                                      svc.amount ??
-                                                                        0,
-                                                                    ).toFixed(
-                                                                      2,
-                                                                    )}
-                                                                    {svcTime &&
-                                                                      ` · Time: ${svcTime}`}
-                                                                  </p>
+                                                                  {(() => {
+                                                                    const pItem = svc.uuid
+                                                                      ? vendorPendingItemsMap
+                                                                          .get(vg.vendorId)
+                                                                          ?.get(svc.uuid)
+                                                                      : undefined;
+                                                                    const displayPrice =
+                                                                      pItem?.vendor_pay_amount !== undefined
+                                                                        ? Number(pItem.vendor_pay_amount)
+                                                                        : Number(svc.amount ?? 0);
+                                                                    return (
+                                                                      <>
+                                                                        <p className="text-xs text-gray-500 mt-1">
+                                                                          Price: ${displayPrice.toFixed(2)}
+                                                                          {svcTime && ` · Time: ${svcTime}`}
+                                                                        </p>
+                                                                        {pItem?.pay_type === "per_sq_ft" && (
+                                                                          <p className="text-[11px] text-gray-500 mt-0.5">
+                                                                            Property:{" "}
+                                                                            {Number(pItem.property_sq_ft ?? 0).toLocaleString()} sq ft
+                                                                            {" · "}
+                                                                            Payable:{" "}
+                                                                            {Number(pItem.payable_sq_ft ?? 0).toLocaleString()} sq ft
+                                                                            {pItem.min_price_applied
+                                                                              ? ` (Min $${Number(pItem.min_price ?? 0).toFixed(2)} applied)`
+                                                                              : pItem.sq_ft_rate
+                                                                                ? ` @ $${Number(pItem.sq_ft_rate).toFixed(4)}/sq ft`
+                                                                                : ""}
+                                                                            {pItem.allowance_enabled &&
+                                                                              Number(pItem.other_areas_sq_ft ?? 0) > 0 &&
+                                                                              ` · Other Areas: ${Number(pItem.other_areas_sq_ft).toLocaleString()} sq ft (Free limit: ${Number(pItem.free_allowance_limit ?? 0).toLocaleString()} sq ft)`}
+                                                                          </p>
+                                                                        )}
+                                                                      </>
+                                                                    );
+                                                                  })()}
                                                                 </div>
                                                               </div>
                                                               {svcTravel ? (

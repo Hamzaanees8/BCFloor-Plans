@@ -12,6 +12,7 @@ interface CustomSlideshowProps {
   transition?: string;
   api_images?: Files[]
   watermarkUrl?: string;
+  watermarkWidth?: string;
   onSlideChange?: (index: number) => void;
   currentIndex?: number;
   externalAudioControl?: boolean;
@@ -62,6 +63,8 @@ const CustomSlideshow: React.FC<CustomSlideshowProps> = ({
   bgClass = "bg-black",
   objectFit = "cover",
   panAdjust = true,
+  watermarkUrl,
+  watermarkWidth,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [lastIndex, setLastIndex] = useState<number | null>(null);
@@ -90,6 +93,11 @@ const CustomSlideshow: React.FC<CustomSlideshowProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const API_URL = process.env.NEXT_PUBLIC_FILES_API_URL;
+  const parsedWatermarkWidth = Number(watermarkWidth);
+  const resolvedWatermarkWidth =
+    Number.isFinite(parsedWatermarkWidth) && parsedWatermarkWidth > 0
+      ? Math.min(Math.max(parsedWatermarkWidth, 20), 200)
+      : 140;
 
   const allImages = React.useMemo(() => {
     const localImages = (images || []).map((img, idx) => ({
@@ -439,15 +447,14 @@ const CustomSlideshow: React.FC<CustomSlideshowProps> = ({
           </div>
         );
       })}
-      {/* Client requested to remove bottom-right branding watermark; commented out in case they want it back later
-      {_watermarkUrl && (
+      {watermarkUrl && (
         <img
-          src={_watermarkUrl}
-          alt="Watermark"
-          className="absolute bottom-10 right-36 w-24 h-auto opacity-60 pointer-events-none select-none z-[999]"
+          src={watermarkUrl}
+          alt="Agent Logo"
+          className="absolute top-5 right-5 max-h-[60px] w-auto h-auto object-contain opacity-85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] pointer-events-none select-none z-[90]"
+          style={{ width: `${resolvedWatermarkWidth}px`, maxWidth: "100%" }}
         />
       )}
-      */}
 
       {/* Play/Pause Button */}
       <div

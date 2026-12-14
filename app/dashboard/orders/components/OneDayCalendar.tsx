@@ -254,6 +254,7 @@ export interface ValidStartSlotResult {
   proposedSlotsMap: Map<string, { start: string; end: string }[]>;
   travelSlotsSet: Set<string>;
   freeWorkingSlotsSet: Set<string>;
+  bookableSlotsSet?: Set<string>;
 }
 
 export function parseToPropertyTimezone(
@@ -927,6 +928,18 @@ export function getVendorValidStartSlots(
     }
   }
 
+  const buildBookableSlotsSet = (starts: Slots[]) => {
+    const bookable = new Set<string>();
+    starts.forEach((s) => {
+      bookable.add(s.start);
+      const proposed = proposedSlotsMap.get(s.start);
+      proposed?.forEach((p) => {
+        bookable.add(p.start);
+      });
+    });
+    return bookable;
+  };
+
   // Handle Next Booking Slot Only rule
   if (
     shouldEnforceRule &&
@@ -961,6 +974,7 @@ export function getVendorValidStartSlots(
         proposedSlotsMap,
         travelSlotsSet,
         freeWorkingSlotsSet,
+        bookableSlotsSet: buildBookableSlotsSet(filteredStartSlots),
       };
     }
   }
@@ -970,6 +984,7 @@ export function getVendorValidStartSlots(
     proposedSlotsMap,
     travelSlotsSet,
     freeWorkingSlotsSet,
+    bookableSlotsSet: buildBookableSlotsSet(validStartSlots),
   };
 }
 
@@ -2649,7 +2664,8 @@ export default function OneDayCalendar({
     const isSpecialService = isFloorPlan || isMatterport;
 
     const allowBookingThroughLunch =
-      portalSettings?.allow_booking_through_lunch ?? false;
+      userType === "admin" &&
+      (portalSettings?.allow_booking_through_lunch ?? false);
 
     filteredVendors.forEach((vendor) => {
       const vendorId = vendor.uuid ?? "";
@@ -2683,7 +2699,7 @@ export default function OneDayCalendar({
           ],
         };
 
-        const { startSlots, travelSlotsSet: vendorTravelSlots, freeWorkingSlotsSet } =
+        const { startSlots, travelSlotsSet: vendorTravelSlots, freeWorkingSlotsSet, bookableSlotsSet } =
           getVendorValidStartSlots(
             vendor,
             currentDate,
@@ -2703,7 +2719,12 @@ export default function OneDayCalendar({
             destinationAddress,
           );
 
-        freeWorkingSlotsSet?.forEach((startISO) => {
+        const effectiveFreeSlots =
+          userType === "admin"
+            ? freeWorkingSlotsSet
+            : (bookableSlotsSet ?? freeWorkingSlotsSet);
+
+        effectiveFreeSlots?.forEach((startISO) => {
           if (!freeWorkingVendorsMap.has(startISO))
             freeWorkingVendorsMap.set(startISO, []);
           freeWorkingVendorsMap.get(startISO)!.push(vendorId);
@@ -2739,7 +2760,7 @@ export default function OneDayCalendar({
           targetTimezone,
         );
 
-        const { startSlots, travelSlotsSet: vendorTravelSlots, freeWorkingSlotsSet } =
+        const { startSlots, travelSlotsSet: vendorTravelSlots, freeWorkingSlotsSet, bookableSlotsSet } =
           getVendorValidStartSlots(
             vendor,
             currentDate,
@@ -2759,7 +2780,12 @@ export default function OneDayCalendar({
             destinationAddress,
           );
 
-        freeWorkingSlotsSet?.forEach((startISO) => {
+        const effectiveFreeSlots =
+          userType === "admin"
+            ? freeWorkingSlotsSet
+            : (bookableSlotsSet ?? freeWorkingSlotsSet);
+
+        effectiveFreeSlots?.forEach((startISO) => {
           if (!freeWorkingVendorsMap.has(startISO))
             freeWorkingVendorsMap.set(startISO, []);
           freeWorkingVendorsMap.get(startISO)!.push(vendorId);
@@ -3185,7 +3211,9 @@ export default function OneDayCalendar({
         servicesData,
       );
       const isSpecialService = isFloorPlan || isMatterport;
-      const allowLunch = portalSettings?.allow_booking_through_lunch ?? false;
+      const allowLunch =
+        userType === "admin" &&
+        (portalSettings?.allow_booking_through_lunch ?? false);
 
       const otherServiceSlots = selectedSlots.filter(
         (s: Slot) => s.service_id !== service.uuid && s.date === targetDate,
@@ -3285,6 +3313,7 @@ export default function OneDayCalendar({
       servicesData,
       service,
       portalSettings?.allow_booking_through_lunch,
+      userType,
       selectedSlots,
       scheduleOverride,
       propertyTimezone,
@@ -3387,7 +3416,8 @@ export default function OneDayCalendar({
       );
       const isSpecialServiceClick = isFloorPlanClick || isMatterportClick;
       const allowBookingThroughLunch =
-        portalSettings?.allow_booking_through_lunch ?? false;
+        userType === "admin" &&
+        (portalSettings?.allow_booking_through_lunch ?? false);
 
       vendorsData.forEach((vendor) => {
         if (!vendor.uuid || !selectedVendors.includes(vendor.uuid)) return;
@@ -3509,6 +3539,7 @@ export default function OneDayCalendar({
       servicesData,
       service,
       portalSettings?.allow_booking_through_lunch,
+      userType,
       vendorsData,
       selectedVendors,
       scheduleOverride,
@@ -3561,7 +3592,8 @@ export default function OneDayCalendar({
     }
 
     const allowBookingThroughLunch =
-      portalSettings?.allow_booking_through_lunch ?? false;
+      userType === "admin" &&
+      (portalSettings?.allow_booking_through_lunch ?? false);
 
     if (userType === "admin" && allowBookingThroughLunch) {
       const currentAssignedVendorId =
@@ -3838,7 +3870,8 @@ export default function OneDayCalendar({
     }
 
     const allowBookingThroughLunch =
-      portalSettings?.allow_booking_through_lunch ?? false;
+      userType === "admin" &&
+      (portalSettings?.allow_booking_through_lunch ?? false);
 
     // For Admin: Vendor Break is only clickable/overridable when allow_booking_through_lunch is enabled in Portal Settings
     if (isAdmin && isVendorBreak && !allowBookingThroughLunch) {
@@ -4380,7 +4413,8 @@ export default function OneDayCalendar({
   ) => {
     const isAdmin = userType === "admin";
     const allowBookingThroughLunch =
-      portalSettings?.allow_booking_through_lunch ?? false;
+      userType === "admin" &&
+      (portalSettings?.allow_booking_through_lunch ?? false);
 
     if (
       isAdmin &&
@@ -5185,8 +5219,9 @@ export default function OneDayCalendar({
                             const isSpecialServiceModal =
                               isFloorPlanModal || isMatterportModal;
                             const allowBookingThroughLunchModal =
-                              portalSettings?.allow_booking_through_lunch ??
-                              false;
+                              userType === "admin" &&
+                              (portalSettings?.allow_booking_through_lunch ??
+                                false);
 
                             const vendorHasNextBookingFlag =
                               isNextBookingSlotOnlyEnabled(vendor);

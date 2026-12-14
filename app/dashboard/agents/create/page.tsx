@@ -84,7 +84,9 @@ import CoAgentsTab from "../components/CoAgentsTab";
 import TourAppearanceTab, {
   TourAppearanceTabHandle,
 } from "../components/TourAppearanceTab";
-import { AudioLibrary } from "../components/AudioLibrary";
+import AgentTourSettingsTab, {
+  AgentTourSettingsTabHandle,
+} from "../components/AgentTourSettingsTab";
 import { Listings } from "@/lib/types";
 import Link from "next/link";
 import { useS3Upload } from "@/hooks/useS3Upload";
@@ -288,11 +290,8 @@ const AgentForm = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState<string>("");
-  const [isTourMediaEnabled, setIsTourMediaEnabled] = useState<boolean>(true);
   const [pendingMp3Files, setPendingMp3Files] = useState<File[]>([]);
   const [selectedMp3, setSelectedMp3] = useState<string>(""); // Now stores UUID for custom audios
-  const mp3FileInputRef = useRef<HTMLInputElement>(null);
-  const [agentAudios, setAgentAudios] = useState<AgentAudio[]>([]);
   const [isCalendarConnected, setIsCalendarConnected] = useState(false);
   const [availableCalendars, setAvailableCalendars] = useState<
     { id: string; summary: string; primary: boolean }[]
@@ -301,7 +300,7 @@ const AgentForm = () => {
   const [isCalendarLoading, setIsCalendarLoading] = useState(false);
   const [calendarEmail, setCalendarEmail] = useState("");
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
-  const [audioToDelete, setAudioToDelete] = useState<string | null>(null);
+  const [audioToDelete] = useState<string | null>(null);
   const [showAgain, setShowAgain] = useState(true);
   const [updatingTourUuids, setUpdatingTourUuids] = useState<
     Record<string, boolean>
@@ -751,111 +750,75 @@ const AgentForm = () => {
     entityId: userId || "", // Will be updated dynamically for new agents
   });
 
-  const [availableMp3s, setAvailableMp3s] = useState<
-    { id: string; name: string; url: string }[]
-  >([]);
+  // const handleMp3Upload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  //   const files = Array.from(e.target.files || []);
+  //   if (files.length > 0) {
+  //     const validFiles: File[] = [];
 
-  // Fetch agent audios from currentUser profile data (only files uploaded by agent)
-  useEffect(() => {
-    if (currentUser?.audio_files && Array.isArray(currentUser.audio_files)) {
-      // Filter only active files or show all files present in the audio_files relation
-      const customFiles = currentUser.audio_files.filter(
-        (a) => a.is_active !== false,
-      );
-      setAgentAudios(customFiles);
-      // Add custom audios to the dropdown list
-      const customAudios = customFiles.map((audio: AgentAudio) => ({
-        id: audio.uuid,
-        name: audio.name,
-        url: audio.audio_url || audio.file_url || "",
-      }));
-      setAvailableMp3s((prev) => {
-        // Filter out previous custom/pending items and rebuild list
-        const defaultAudios = prev.filter(
-          (mp3) =>
-            !mp3.id.startsWith("pending-") &&
-            !customAudios.some((c) => c.id === mp3.id),
-        );
-        return [...defaultAudios, ...customAudios];
-      });
-    }
-  }, [currentUser?.audio_files]);
+  //     files.forEach((file) => {
+  //       // Validate file size (20MB limit as per backend)
+  //       if (file.size > 20 * 1024 * 1024) {
+  //         toast.error(`${file.name} exceeds 20MB limit`);
+  //         return;
+  //       }
 
-  const handleMp3Upload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length > 0) {
-      const validFiles: File[] = [];
+  //       // Strict format validation - prevent video files like .webm or .mp4
+  //       const isVideo =
+  //         file.type.startsWith("video/") ||
+  //         file.name.toLowerCase().endsWith(".webm") ||
+  //         file.name.toLowerCase().endsWith(".mp4");
 
-      files.forEach((file) => {
-        // Validate file size (20MB limit as per backend)
-        if (file.size > 20 * 1024 * 1024) {
-          toast.error(`${file.name} exceeds 20MB limit`);
-          return;
-        }
+  //       const isAudio =
+  //         file.type.startsWith("audio/") ||
+  //         [
+  //           "audio/mpeg",
+  //           "audio/wav",
+  //           "audio/mp3",
+  //           "audio/x-m4a",
+  //           "audio/ogg",
+  //         ].includes(file.type);
 
-        // Strict format validation - prevent video files like .webm or .mp4
-        const isVideo =
-          file.type.startsWith("video/") ||
-          file.name.toLowerCase().endsWith(".webm") ||
-          file.name.toLowerCase().endsWith(".mp4");
+  //       if (isVideo || !isAudio) {
+  //         toast.error(
+  //           `${file.name} is not a supported audio format (MP3, WAV only)`,
+  //         );
+  //         return;
+  //       }
 
-        const isAudio =
-          file.type.startsWith("audio/") ||
-          [
-            "audio/mpeg",
-            "audio/wav",
-            "audio/mp3",
-            "audio/x-m4a",
-            "audio/ogg",
-          ].includes(file.type);
+  //       validFiles.push(file);
+  //     });
 
-        if (isVideo || !isAudio) {
-          toast.error(
-            `${file.name} is not a supported audio format (MP3, WAV only)`,
-          );
-          return;
-        }
+  //     if (validFiles.length === 0) return;
 
-        validFiles.push(file);
-      });
+  //     setPendingMp3Files((prev) => [...prev, ...validFiles]);
 
-      if (validFiles.length === 0) return;
+  //     const newOptions = validFiles.map((file) => {
+  //       const newId = `pending-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  //       return {
+  //         id: newId,
+  //         name: file.name,
+  //         url: URL.createObjectURL(file),
+  //       };
+  //     });
 
-      setPendingMp3Files((prev) => [...prev, ...validFiles]);
+  //     setAvailableMp3s((prev) => [...prev, ...newOptions]);
 
-      const newOptions = validFiles.map((file) => {
-        const newId = `pending-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-        return {
-          id: newId,
-          name: file.name,
-          url: URL.createObjectURL(file),
-        };
-      });
+  //     // Select the first new file if none is selected
+  //     if (!selectedMp3 && newOptions.length > 0) {
+  //       setSelectedMp3(newOptions[0].id);
+  //     }
 
-      setAvailableMp3s((prev) => [...prev, ...newOptions]);
-
-      // Select the first new file if none is selected
-      if (!selectedMp3 && newOptions.length > 0) {
-        setSelectedMp3(newOptions[0].id);
-      }
-
-      // Reset input
-      if (mp3FileInputRef.current) {
-        mp3FileInputRef.current.value = "";
-      }
-    }
-  };
+  //     // Reset input
+  //     if (mp3FileInputRef.current) {
+  //       mp3FileInputRef.current.value = "";
+  //     }
+  //   }
+  // };
 
   const performDeleteAudio = async (audioUuid: string) => {
     try {
       await DeleteAgentAudio(audioUuid);
       toast.success("Audio deleted successfully");
-
-      // Remove from state
-      setAgentAudios((prev) =>
-        prev.filter((audio) => audio.uuid !== audioUuid),
-      );
-      setAvailableMp3s((prev) => prev.filter((mp3) => mp3.id !== audioUuid));
 
       // Clear selection if deleted audio was selected
       if (selectedMp3 === audioUuid) {
@@ -867,20 +830,20 @@ const AgentForm = () => {
     }
   };
 
-  const handleDeleteAudio = (audioUuid: string) => {
-    const storedShowAgain = localStorage.getItem(
-      "confirmation_dialog_delete_show_again",
-    );
-    const isShowAgain = storedShowAgain !== "false";
+  // const handleDeleteAudio = (audioUuid: string) => {
+  //   const storedShowAgain = localStorage.getItem(
+  //     "confirmation_dialog_delete_show_again",
+  //   );
+  //   const isShowAgain = storedShowAgain !== "false";
 
-    if (!isShowAgain) {
-      performDeleteAudio(audioUuid);
-      return;
-    }
+  //   if (!isShowAgain) {
+  //     performDeleteAudio(audioUuid);
+  //     return;
+  //   }
 
-    setAudioToDelete(audioUuid);
-    setOpenDeleteDialog(true);
-  };
+  //   setAudioToDelete(audioUuid);
+  //   setOpenDeleteDialog(true);
+  // };
 
   //const [cards, setCards] = useState<PaymentCard[]>([]);
   const { isDirty, setIsDirty, confirmNavigation } = useUnsaved();
@@ -890,20 +853,26 @@ const AgentForm = () => {
   const [isTourAppearanceDirty, setIsTourAppearanceDirty] = useState(false);
   const prevTourDirtyRef = useRef(false);
 
+  const agentTourSettingsRef = useRef<AgentTourSettingsTabHandle | null>(null);
+  const [isSavingTourSettings, setIsSavingTourSettings] = useState(false);
+  const [isTourSettingsDirty, setIsTourSettingsDirty] = useState(false);
+  const prevTourSettingsDirtyRef = useRef(false);
+
   useUnsavedChangesWarning(isDirty);
   const isPopulatingData = useRef(true);
   const hasInitiallyRendered = useRef(false);
 
   useEffect(() => {
     setIsDirty(false);
-  }, [setIsDirty]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (isTourAppearanceDirty) {
       setIsDirty(true, {
-        title: "Unsaved Tour Settings",
+        title: "Unsaved Tour Appearance",
         description:
-          "You have unsaved changes in Tour Settings. Would you like to save them before leaving?",
+          "You have unsaved changes in Tour Appearance. Would you like to save them before leaving?",
         confirmLabel: "Discard Changes",
         cancelLabel: "Stay",
         onSave: async () => {
@@ -919,11 +888,39 @@ const AgentForm = () => {
     prevTourDirtyRef.current = isTourAppearanceDirty;
   }, [isTourAppearanceDirty, setIsDirty]);
 
+  useEffect(() => {
+    if (isTourSettingsDirty) {
+      setIsDirty(true, {
+        title: "Unsaved Tour Settings",
+        description:
+          "You have unsaved changes in Tour Settings. Would you like to save them before leaving?",
+        confirmLabel: "Discard Changes",
+        cancelLabel: "Stay",
+        onSave: async () => {
+          const saved = await agentTourSettingsRef.current?.save();
+          if (!saved) {
+            throw new Error("Failed to save tour settings");
+          }
+        },
+      });
+    } else if (prevTourSettingsDirtyRef.current) {
+      setIsDirty(false);
+    }
+    prevTourSettingsDirtyRef.current = isTourSettingsDirty;
+  }, [isTourSettingsDirty, setIsDirty]);
+
   const handleTabChange = (nextTab: string) => {
     if (nextTab === activeTab) return;
-    if (activeTab === "tour_settings" && isTourAppearanceDirty) {
+    if (activeTab === "tour_appearance" && isTourAppearanceDirty) {
       confirmNavigation(() => {
         setIsTourAppearanceDirty(false);
+        setActiveTab(nextTab);
+      });
+      return;
+    }
+    if (activeTab === "tour_settings" && isTourSettingsDirty) {
+      confirmNavigation(() => {
+        setIsTourSettingsDirty(false);
         setActiveTab(nextTab);
       });
       return;
@@ -1263,34 +1260,38 @@ const AgentForm = () => {
     (currentUser as any)?.agent_id || (currentUser as any)?.data?.agent_id,
   );
   const isFirstClassAgent = userType === "agent" && !hasParentAgentId;
-  const isSubAccount = !isFirstClassAgent && (
-    isCoAgentUser ||
-    isAssistantOrAdmin ||
-    currentUser?.agent_type === "agent_admin" ||
-    currentUser?.agent_type === "assistant" ||
-    hasParentAgentId ||
-    (typeof window !== "undefined" &&
-      (() => {
-        try {
-          const u = JSON.parse(localStorage.getItem("userInfo") || "{}");
-          return Boolean(
-            u?.agent_id ||
-            u?.data?.agent_id ||
-            u?.agent_type === "agent_admin" ||
-            u?.data?.agent_type === "agent_admin" ||
-            u?.agent_type === "assistant" ||
-            u?.data?.agent_type === "assistant",
-          );
-        } catch {
-          return false;
-        }
-      })()));
+  const isSubAccount =
+    !isFirstClassAgent &&
+    (isCoAgentUser ||
+      isAssistantOrAdmin ||
+      currentUser?.agent_type === "agent_admin" ||
+      currentUser?.agent_type === "assistant" ||
+      hasParentAgentId ||
+      (typeof window !== "undefined" &&
+        (() => {
+          try {
+            const u = JSON.parse(localStorage.getItem("userInfo") || "{}");
+            return Boolean(
+              u?.agent_id ||
+              u?.data?.agent_id ||
+              u?.agent_type === "agent_admin" ||
+              u?.data?.agent_type === "agent_admin" ||
+              u?.agent_type === "assistant" ||
+              u?.data?.agent_type === "assistant",
+            );
+          } catch {
+            return false;
+          }
+        })()));
 
   const isCoAgent = isCoAgentUser && isSubAccount;
   const showSubAccountsTab = !isCoAgentUser || isFirstClassAgent;
 
   useEffect(() => {
-    if (!showSubAccountsTab && (activeTab === "sub_accounts" || activeTab === "co_agents")) {
+    if (
+      !showSubAccountsTab &&
+      (activeTab === "sub_accounts" || activeTab === "co_agents")
+    ) {
       setActiveTab("details");
     }
   }, [showSubAccountsTab, activeTab]);
@@ -1738,34 +1739,11 @@ const AgentForm = () => {
         setCompanyBannerFile(null);
         setPendingMp3Files([]);
 
-        // Clean up availableMp3s - remove temporary blobs
-        setAvailableMp3s((prev) =>
-          prev.filter((mp3) => !mp3.id.startsWith("pending-")),
-        );
-
         // Refresh data from server
         if (agentUuid) {
           try {
             const updatedData = await GetOne(agentUuid);
             setCurrentUser(updatedData.data);
-
-            // Refresh audios directly from updated user profile response
-            const audioFiles = (updatedData.data?.audio_files || []).filter(
-              (a: any) => a.is_active !== false,
-            );
-            setAgentAudios(audioFiles);
-            // Update availableMp3s with fresh custom audios
-            const customAudios = audioFiles.map((audio: AgentAudio) => ({
-              id: audio.uuid,
-              name: audio.name,
-              url: audio.audio_url || audio.file_url || "",
-            }));
-            setAvailableMp3s((prev) => {
-              const defaultAudios = prev.filter(
-                (mp3) => !mp3.id.startsWith("pending-"),
-              );
-              return [...defaultAudios, ...customAudios];
-            });
           } catch (refreshError) {
             console.error("Failed to refresh agent data:", refreshError);
           }
@@ -1969,17 +1947,34 @@ const AgentForm = () => {
         </p>
         <Button
           onClick={(e) => {
-            if (activeTab === "tour_settings") {
+            if (activeTab === "tour_appearance") {
               e.preventDefault();
               tourAppearanceRef.current?.save();
               return;
             }
+            if (activeTab === "tour_settings") {
+              e.preventDefault();
+              agentTourSettingsRef.current?.save();
+              return;
+            }
             handleSubmit(e);
           }}
-          disabled={activeTab === "tour_settings" ? isSavingTourAppearance : isLoading}
+          disabled={
+            activeTab === "tour_appearance"
+              ? isSavingTourAppearance
+              : activeTab === "tour_settings"
+                ? isSavingTourSettings
+                : isLoading
+          }
           className={`w-[110px] md:w-[143px] h-[35px] md:h-[44px] border-[1px] ${userType}-border ${userType}-bg text-[14px] md:text-[16px] font-[400] text-[#EEEEEE] flex gap-[5px] items-center hover:text-[#fff] hover-${userType}-bg hover:opacity-95`}
         >
-          {(activeTab === "tour_settings" ? isSavingTourAppearance : isLoading) ? (
+          {(
+            activeTab === "tour_appearance"
+              ? isSavingTourAppearance
+              : activeTab === "tour_settings"
+                ? isSavingTourSettings
+                : isLoading
+          ) ? (
             <Loader2 className="animate-spin w-5 h-5" />
           ) : (
             "Save Changes"
@@ -2060,18 +2055,32 @@ const AgentForm = () => {
             </>
           )}
           {(userType === "agent" || Boolean(userId)) && (
-            <button
-              type="button"
-              onClick={() => handleTabChange("tour_settings")}
-              className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[130px] md:w-[180px] h-[35px]
-                        ${
-                          activeTab === "tour_settings"
-                            ? `${userType}-bg text-white`
-                            : "bg-[#F2F2F2] text-[#666666]"
-                        }`}
-            >
-              TOUR SETTINGS
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => handleTabChange("tour_settings")}
+                className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[130px] md:w-[180px] h-[35px]
+                          ${
+                            activeTab === "tour_settings"
+                              ? `${userType}-bg text-white`
+                              : "bg-[#F2F2F2] text-[#666666]"
+                          }`}
+              >
+                TOUR SETTINGS
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabChange("tour_appearance")}
+                className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[150px] md:w-[190px] h-[35px]
+                          ${
+                            activeTab === "tour_appearance"
+                              ? `${userType}-bg text-white`
+                              : "bg-[#F2F2F2] text-[#666666]"
+                          }`}
+              >
+                TOUR APPEARANCE
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -2712,82 +2721,6 @@ const AgentForm = () => {
                   </AccordionTrigger>
                   <AccordionContent className="p-0">
                     <div className="w-full flex flex-col items-center">
-                      {/* Main Table Header */}
-                      <div className="w-[440px] mt-10 mb-5 px-4">
-                        <Label className="text-[#666666]">Music on tour</Label>
-                        <Switch
-                          checked={isTourMediaEnabled}
-                          onCheckedChange={(val) => {
-                            setIsTourMediaEnabled(val);
-                            if (hasInitiallyRendered.current) setIsDirty(true);
-                          }}
-                          className="data-[state=unchecked]:bg-[#E06D5E] data-[state=checked]:bg-[#6BAE41] float-end"
-                        />
-                      </div>
-                      {isTourMediaEnabled && (
-                        <div className="w-full max-w-[800px] pb-[32px] px-[10px] md:px-0 flex flex-col gap-[16px]">
-                          <div className="flex flex-col gap-4 w-full">
-                            <AudioLibrary
-                              audios={[
-                                ...agentAudios,
-                                ...availableMp3s
-                                  .filter((m) => m.id.startsWith("pending-"))
-                                  .map(
-                                    (m) =>
-                                      ({
-                                        uuid: m.id,
-                                        name: m.name,
-                                        audio_url: m.url,
-                                        file_url: m.url,
-                                        file_path: "",
-                                        created_at: new Date().toISOString(),
-                                        updated_at: new Date().toISOString(),
-                                        is_active: true,
-                                      }) as AgentAudio,
-                                  ),
-                              ]}
-                              selectedAudioId={selectedMp3}
-                              onSelect={(id) => {
-                                setSelectedMp3(id);
-                                if (hasInitiallyRendered.current)
-                                  setIsDirty(true);
-                              }}
-                              onDelete={(id) => {
-                                if (id.startsWith("pending-")) {
-                                  const audioToDelete = availableMp3s.find(
-                                    (m) => m.id === id,
-                                  );
-                                  setAvailableMp3s((prev) =>
-                                    prev.filter((m) => m.id !== id),
-                                  );
-                                  setPendingMp3Files((prev) =>
-                                    prev.filter(
-                                      (f) => f.name !== audioToDelete?.name,
-                                    ),
-                                  );
-                                  if (selectedMp3 === id) setSelectedMp3("");
-                                } else {
-                                  handleDeleteAudio(id);
-                                }
-                              }}
-                              onUploadClick={() =>
-                                mp3FileInputRef.current?.click()
-                              }
-                              userType={userType}
-                              maxFiles={5}
-                            />
-
-                            <input
-                              type="file"
-                              ref={mp3FileInputRef}
-                              className="hidden"
-                              accept="audio/*"
-                              multiple
-                              onChange={handleMp3Upload}
-                            />
-                          </div>
-                        </div>
-                      )}
                       <div className="rounded-none border border-[#BBBBBB] w-full overflow-x-auto">
                         <div className="min-w-[1250px]">
                           <div
@@ -2974,7 +2907,10 @@ const AgentForm = () => {
                                             const partialOrders =
                                               property.orders.filter(
                                                 (order) =>
-                                                  (order.payment_status === "PARTIALLY_PAID" || order.payment_status === "PARTIAL"),
+                                                  order.payment_status ===
+                                                    "PARTIALLY_PAID" ||
+                                                  order.payment_status ===
+                                                    "PARTIAL",
                                               ).length;
 
                                             return (
@@ -3181,7 +3117,10 @@ const AgentForm = () => {
                                                       order.payment_status ===
                                                       "PAID"
                                                         ? "bg-[#6BAE41]"
-                                                        : (order.payment_status === "PARTIALLY_PAID" || order.payment_status === "PARTIAL")
+                                                        : order.payment_status ===
+                                                              "PARTIALLY_PAID" ||
+                                                            order.payment_status ===
+                                                              "PARTIAL"
                                                           ? "bg-[#4290E9]"
                                                           : "bg-[#E06D5E]"
                                                     }`}
@@ -3189,7 +3128,10 @@ const AgentForm = () => {
                                                     {order.payment_status ===
                                                     "PAID"
                                                       ? "PAID"
-                                                      : (order.payment_status === "PARTIALLY_PAID" || order.payment_status === "PARTIAL")
+                                                      : order.payment_status ===
+                                                            "PARTIALLY_PAID" ||
+                                                          order.payment_status ===
+                                                            "PARTIAL"
                                                         ? "PARTIAL"
                                                         : "UNPAID"}
                                                   </div>
@@ -3605,151 +3547,186 @@ const AgentForm = () => {
                 </AccordionContent>
               </AccordionItem>
 
-                <AccordionItem value="payment" className="border-none">
-                  <AccordionTrigger
-                    className={`px-[14px] py-[19px] border-t-[1px] border-b-[1px] border-[#BBBBBB] h-[60px] ${userType}-text text-[18px] font-[600] uppercase ${userType === "admin" ? "[&>svg]:text-[#4290E9]" : "[&>svg]:text-[#6BAE41]"}  [&>svg]:w-6 [&>svg]:h-6  [&>svg]:stroke-[2] [&>svg]:stroke-current`}
-                    style={{
-                      backgroundColor: `var(--${userType}-page-bg, #E4E4E4)`,
-                    }}
-                  >
-                    {userType === "admin" ? "PAYMENT" : "DISCOUNTS & PROMOTIONS"}
-                  </AccordionTrigger>
-                  <AccordionContent className="grid gap-4">
-                    <div className="w-full flex flex-col items-center">
-                      <div className="w-full md:w-[460px] py-[32px] px-[10px] md:px-0 flex justify-center flex-col gap-[16px] text-[#424242] text-[14px] font-[400]">
-                        {userType === "admin" ? (
-                          <>
-                            <div className="flex items-center justify-between">
-                              <p className="font-bold text-sm text-[#666666]">
-                                Discounts
-                              </p>
-                              {!agentDiscount && (
-                                <div
-                                  className="flex items-center gap-x-[10px] cursor-pointer"
-                                  onClick={() => setOpenDiscount(true)}
-                                >
-                                  <p className="text-base font-semibold font-raleway text-[#6BAE41]">
-                                    Add
-                                  </p>
-                                  <Plus className="w-[18px] h-[18px] bg-[#6BAE41] text-white rounded-sm" />
-                                </div>
-                              )}
-                              <AgentDiscount
-                                open={openDiscount}
-                                setOpen={setOpenDiscount}
-                                addDiscount={addDiscount}
-                                isDetailed={true}
-                                initialData={agentDiscount}
-                              />
-                            </div>
-
-                            <div className="col-span-2">
-                              {agentDiscount && (
-                                <div className="flex flex-col gap-y-3 mt-2">
-                                  <div className="flex justify-between items-center w-full text-[16px] font-normal text-[#666666] cursor-pointer">
-                                    <div
-                                      onClick={() => setOpenDiscount(true)}
-                                      className="basis-[80%] flex items-center justify-between w-full gap-x-2.5"
-                                    >
-                                      <div className="flex flex-col">
-                                        <p className="text-[#4290E9] font-medium">
-                                          {agentDiscount.name ||
-                                            agentDiscount.discount_code}
-                                        </p>
-                                        <div className="flex items-center gap-2 mt-1">
-                                          <span className="text-xs px-2 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                            {agentDiscount.is_percentage ? `${agentDiscount.amount}% OFF` : `$${agentDiscount.amount} OFF`}
-                                          </span>
-                                          {Number(agentDiscount.minimum_spend || 0) > 0 && (
-                                            <span className="text-xs text-muted-foreground">
-                                              Min. Spend: ${Number(agentDiscount.minimum_spend).toLocaleString()}
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-
-                                      <p className="text-[12px] font-[400] text-[#666666]">
-                                        {agentDiscount.expiry_date ? `Expires ${agentDiscount.expiry_date}` : "Permanent (No Expiry)"}
-                                      </p>
-                                    </div>
-
-                                    <div className="basis-[20%] w-full flex gap-x-4 items-center justify-end">
-                                      <X
-                                        onClick={() => removeDiscount()}
-                                        className="text-[#E06D5E] w-6 h-6 cursor-pointer hover:scale-110 transition-transform"
-                                      />
-                                    </div>
-                                  </div>
-
-                                  <hr />
-                                </div>
-                              )}
-                            </div>
-                          </>
-                        ) : (
-                          /* Agent view (read-only) */
-                          <div className="w-full flex flex-col gap-3">
+              <AccordionItem value="payment" className="border-none">
+                <AccordionTrigger
+                  className={`px-[14px] py-[19px] border-t-[1px] border-b-[1px] border-[#BBBBBB] h-[60px] ${userType}-text text-[18px] font-[600] uppercase ${userType === "admin" ? "[&>svg]:text-[#4290E9]" : "[&>svg]:text-[#6BAE41]"}  [&>svg]:w-6 [&>svg]:h-6  [&>svg]:stroke-[2] [&>svg]:stroke-current`}
+                  style={{
+                    backgroundColor: `var(--${userType}-page-bg, #E4E4E4)`,
+                  }}
+                >
+                  {userType === "admin" ? "PAYMENT" : "DISCOUNTS & PROMOTIONS"}
+                </AccordionTrigger>
+                <AccordionContent className="grid gap-4">
+                  <div className="w-full flex flex-col items-center">
+                    <div className="w-full md:w-[460px] py-[32px] px-[10px] md:px-0 flex justify-center flex-col gap-[16px] text-[#424242] text-[14px] font-[400]">
+                      {userType === "admin" ? (
+                        <>
+                          <div className="flex items-center justify-between">
                             <p className="font-bold text-sm text-[#666666]">
-                              Your Assigned Discount
+                              Discounts
                             </p>
-                            {agentDiscount && (agentDiscount.is_active === 1 || agentDiscount.is_active === undefined || (agentDiscount.amount && Number(agentDiscount.amount) > 0)) ? (
-                              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-col gap-3 shadow-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2">
-                                    <div className="p-1.5 rounded-md bg-emerald-100 text-emerald-700 shrink-0">
-                                      <Tag className="w-4 h-4" />
-                                    </div>
-                                    <span className="font-semibold text-emerald-950 text-base">
-                                      {agentDiscount.name || agentDiscount.discount_code || "Agent Discount"}
-                                    </span>
-                                  </div>
-                                  <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-600 text-white shadow-xs">
-                                    {agentDiscount.is_percentage ? `${agentDiscount.amount}% OFF` : `$${agentDiscount.amount} OFF`}
-                                  </span>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2 text-xs text-gray-700 bg-white/70 p-3 rounded border border-emerald-100">
-                                  <div>
-                                    <span className="text-gray-500 block">Minimum Order Spend:</span>
-                                    <span className="font-semibold text-emerald-900">
-                                      {Number(agentDiscount.minimum_spend || 0) > 0 ? `$${Number(agentDiscount.minimum_spend).toLocaleString()}` : "No minimum spend"}
-                                    </span>
-                                  </div>
-                                  <div>
-                                    <span className="text-gray-500 block">Valid Until:</span>
-                                    <span className="font-semibold text-emerald-900">
-                                      {agentDiscount.expiry_date || "Permanent (No Expiry)"}
-                                    </span>
-                                  </div>
-                                  {Number(agentDiscount.minimum_orders || 0) > 0 && (
-                                    <div>
-                                      <span className="text-gray-500 block">Minimum Orders:</span>
-                                      <span className="font-semibold text-emerald-900">
-                                        {agentDiscount.minimum_orders}
-                                      </span>
-                                    </div>
-                                  )}
-                                  <div>
-                                    <span className="text-gray-500 block">Status:</span>
-                                    <span className="font-semibold text-emerald-700">Active</span>
-                                  </div>
-                                </div>
-
-                                <p className="text-[11px] text-emerald-800 leading-tight">
-                                  This discount is automatically applied to your eligible bookings whenever your order meets the minimum spend requirement.
+                            {!agentDiscount && (
+                              <div
+                                className="flex items-center gap-x-[10px] cursor-pointer"
+                                onClick={() => setOpenDiscount(true)}
+                              >
+                                <p className="text-base font-semibold font-raleway text-[#6BAE41]">
+                                  Add
                                 </p>
+                                <Plus className="w-[18px] h-[18px] bg-[#6BAE41] text-white rounded-sm" />
                               </div>
-                            ) : (
-                              <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-500 text-center">
-                                No active promotional discount is currently assigned to your account.
+                            )}
+                            <AgentDiscount
+                              open={openDiscount}
+                              setOpen={setOpenDiscount}
+                              addDiscount={addDiscount}
+                              isDetailed={true}
+                              initialData={agentDiscount}
+                            />
+                          </div>
+
+                          <div className="col-span-2">
+                            {agentDiscount && (
+                              <div className="flex flex-col gap-y-3 mt-2">
+                                <div className="flex justify-between items-center w-full text-[16px] font-normal text-[#666666] cursor-pointer">
+                                  <div
+                                    onClick={() => setOpenDiscount(true)}
+                                    className="basis-[80%] flex items-center justify-between w-full gap-x-2.5"
+                                  >
+                                    <div className="flex flex-col">
+                                      <p className="text-[#4290E9] font-medium">
+                                        {agentDiscount.name ||
+                                          agentDiscount.discount_code}
+                                      </p>
+                                      <div className="flex items-center gap-2 mt-1">
+                                        <span className="text-xs px-2 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                          {agentDiscount.is_percentage
+                                            ? `${agentDiscount.amount}% OFF`
+                                            : `$${agentDiscount.amount} OFF`}
+                                        </span>
+                                        {Number(
+                                          agentDiscount.minimum_spend || 0,
+                                        ) > 0 && (
+                                          <span className="text-xs text-muted-foreground">
+                                            Min. Spend: $
+                                            {Number(
+                                              agentDiscount.minimum_spend,
+                                            ).toLocaleString()}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <p className="text-[12px] font-[400] text-[#666666]">
+                                      {agentDiscount.expiry_date
+                                        ? `Expires ${agentDiscount.expiry_date}`
+                                        : "Permanent (No Expiry)"}
+                                    </p>
+                                  </div>
+
+                                  <div className="basis-[20%] w-full flex gap-x-4 items-center justify-end">
+                                    <X
+                                      onClick={() => removeDiscount()}
+                                      className="text-[#E06D5E] w-6 h-6 cursor-pointer hover:scale-110 transition-transform"
+                                    />
+                                  </div>
+                                </div>
+
+                                <hr />
                               </div>
                             )}
                           </div>
-                        )}
-                      </div>
+                        </>
+                      ) : (
+                        /* Agent view (read-only) */
+                        <div className="w-full flex flex-col gap-3">
+                          <p className="font-bold text-sm text-[#666666]">
+                            Your Assigned Discount
+                          </p>
+                          {agentDiscount &&
+                          (agentDiscount.is_active === 1 ||
+                            agentDiscount.is_active === undefined ||
+                            (agentDiscount.amount &&
+                              Number(agentDiscount.amount) > 0)) ? (
+                            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-col gap-3 shadow-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="p-1.5 rounded-md bg-emerald-100 text-emerald-700 shrink-0">
+                                    <Tag className="w-4 h-4" />
+                                  </div>
+                                  <span className="font-semibold text-emerald-950 text-base">
+                                    {agentDiscount.name ||
+                                      agentDiscount.discount_code ||
+                                      "Agent Discount"}
+                                  </span>
+                                </div>
+                                <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-600 text-white shadow-xs">
+                                  {agentDiscount.is_percentage
+                                    ? `${agentDiscount.amount}% OFF`
+                                    : `$${agentDiscount.amount} OFF`}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2 text-xs text-gray-700 bg-white/70 p-3 rounded border border-emerald-100">
+                                <div>
+                                  <span className="text-gray-500 block">
+                                    Minimum Order Spend:
+                                  </span>
+                                  <span className="font-semibold text-emerald-900">
+                                    {Number(agentDiscount.minimum_spend || 0) >
+                                    0
+                                      ? `$${Number(agentDiscount.minimum_spend).toLocaleString()}`
+                                      : "No minimum spend"}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-gray-500 block">
+                                    Valid Until:
+                                  </span>
+                                  <span className="font-semibold text-emerald-900">
+                                    {agentDiscount.expiry_date ||
+                                      "Permanent (No Expiry)"}
+                                  </span>
+                                </div>
+                                {Number(agentDiscount.minimum_orders || 0) >
+                                  0 && (
+                                  <div>
+                                    <span className="text-gray-500 block">
+                                      Minimum Orders:
+                                    </span>
+                                    <span className="font-semibold text-emerald-900">
+                                      {agentDiscount.minimum_orders}
+                                    </span>
+                                  </div>
+                                )}
+                                <div>
+                                  <span className="text-gray-500 block">
+                                    Status:
+                                  </span>
+                                  <span className="font-semibold text-emerald-700">
+                                    Active
+                                  </span>
+                                </div>
+                              </div>
+
+                              <p className="text-[11px] text-emerald-800 leading-tight">
+                                This discount is automatically applied to your
+                                eligible bookings whenever your order meets the
+                                minimum spend requirement.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-500 text-center">
+                              No active promotional discount is currently
+                              assigned to your account.
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </AccordionContent>
-                </AccordionItem>
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
             </Accordion>
           </form>
         </div>
@@ -3782,6 +3759,15 @@ const AgentForm = () => {
       )}
       {(userType === "agent" || Boolean(userId)) &&
         activeTab === "tour_settings" && (
+          <AgentTourSettingsTab
+            ref={agentTourSettingsRef}
+            agentUuid={userId || undefined}
+            onSavingChange={setIsSavingTourSettings}
+            onDirtyChange={setIsTourSettingsDirty}
+          />
+        )}
+      {(userType === "agent" || Boolean(userId)) &&
+        activeTab === "tour_appearance" && (
           <TourAppearanceTab
             ref={tourAppearanceRef}
             agentUuid={userId || undefined}

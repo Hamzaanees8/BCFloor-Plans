@@ -9,15 +9,13 @@ import {
 } from "@/components/ui/tooltip";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import HouseSheetModal from "./HouseSheetModal";
+import SendToClientButton from "./SendToClientButton";
 import SquareFootage from "../../calendar/components/SquareFootage";
 import { format } from "date-fns";
 
 import { Order, OrderService } from "../../orders/page";
-import { Check, Loader2, Eye, EyeOff, FileText, Send } from "lucide-react";
-import {
-  DownloadFile,
-  HideMediaFiles,
-} from "../file-manager";
+import { Check, Loader2, Eye, EyeOff, FileText } from "lucide-react";
+import { DownloadFile, HideMediaFiles } from "../file-manager";
 import { S3UploadService } from "@/lib/upload/s3-service";
 import FilePreviewModal from "./FilePreviewModal";
 import { naturalSortFiles } from "../utils/naturalSort";
@@ -213,7 +211,10 @@ const Service: React.FC<
     };
   }, [fileItems]);
   const floorPlans = useMemo(() => {
-    if (Array.isArray(tourDefaultSettings?.floorplan_names) && tourDefaultSettings.floorplan_names.length > 0) {
+    if (
+      Array.isArray(tourDefaultSettings?.floorplan_names) &&
+      tourDefaultSettings.floorplan_names.length > 0
+    ) {
       return tourDefaultSettings.floorplan_names;
     }
     return [
@@ -591,7 +592,8 @@ const Service: React.FC<
       if (!f) return;
       const targetId = f.uuid || f.name || f.file?.name || "";
       const isB = f.subtype === "branded_floorplan" || f.subtype === "branded";
-      const isU = f.subtype === "unbranded_floorplan" || f.subtype === "unbranded";
+      const isU =
+        f.subtype === "unbranded_floorplan" || f.subtype === "unbranded";
       if (isB) {
         bCount++;
         bMap.set(targetId, bCount);
@@ -665,14 +667,20 @@ const Service: React.FC<
         displayType =
           file.group && file.group.trim()
             ? file.group.trim()
-            : file.type && file.type !== "photo" && file.type !== "document" && file.type !== "pdf"
+            : file.type &&
+                file.type !== "photo" &&
+                file.type !== "document" &&
+                file.type !== "pdf"
               ? file.type
               : "Floor Plan";
       } else {
         displayType =
           file.group && file.group.trim()
             ? file.group.trim()
-            : file.type && file.type !== "photo" && file.type !== "document" && file.type !== "pdf"
+            : file.type &&
+                file.type !== "photo" &&
+                file.type !== "document" &&
+                file.type !== "pdf"
               ? file.type
               : "Floor Plan";
       }
@@ -731,12 +739,18 @@ const Service: React.FC<
               {/* Subtype Badge Indicator */}
               {isBranded && (
                 <span className="absolute top-1 left-1 z-30 bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow pointer-events-none flex items-center gap-1">
-                  ✓ {brandedRank === 1 ? "Primary Branded (#1)" : `Branded (#${brandedRank || 1})`}
+                  ✓{" "}
+                  {brandedRank === 1
+                    ? "Primary Branded (#1)"
+                    : `Branded (#${brandedRank || 1})`}
                 </span>
               )}
               {isUnbranded && (
                 <span className="absolute top-1 left-1 z-30 bg-emerald-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow pointer-events-none flex items-center gap-1">
-                  ✓ {unbrandedRank === 1 ? "Primary Unbranded (#1)" : `Unbranded (#${unbrandedRank || 1})`}
+                  ✓{" "}
+                  {unbrandedRank === 1
+                    ? "Primary Unbranded (#1)"
+                    : `Unbranded (#${unbrandedRank || 1})`}
                 </span>
               )}
               {isLocal ? (
@@ -1198,7 +1212,9 @@ const Service: React.FC<
                   }}
                   className="h-3 w-3 accent-emerald-600 cursor-pointer"
                 />
-                <span>Unbranded {unbrandedRank ? `(#${unbrandedRank})` : ""}</span>
+                <span>
+                  Unbranded {unbrandedRank ? `(#${unbrandedRank})` : ""}
+                </span>
               </label>
             </div>
           </div>
@@ -1443,7 +1459,9 @@ const Service: React.FC<
                 <Button
                   onClick={() => {
                     if (isServiceCancelled) {
-                      toast.error("Cannot upload files to a cancelled service.");
+                      toast.error(
+                        "Cannot upload files to a cancelled service.",
+                      );
                       return;
                     }
                     fileInputRef.current?.click();
@@ -1458,7 +1476,11 @@ const Service: React.FC<
                       ? "h-[24px] w-[70px] text-[10px]"
                       : "h-[26px] w-[80px] text-[10px] md:h-[32px] md:w-[130px] md:text-[12px]"
                   } px-1 md:px-4`}
-                  title={isServiceCancelled ? "Cannot upload files to a cancelled service" : undefined}
+                  title={
+                    isServiceCancelled
+                      ? "Cannot upload files to a cancelled service"
+                      : undefined
+                  }
                 >
                   Add File
                 </Button>
@@ -1599,17 +1621,13 @@ const Service: React.FC<
                   userType === "assistant" ||
                   (userType === "vendor" && !reviewFilesEnabled)) &&
                 onSendToClient && (
-                  <Button
+                  <SendToClientButton
                     onClick={onSendToClient}
-                    className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
-                      isScrolled
-                        ? "h-[24px] min-w-[100px] w-fit px-2 text-[10px]"
-                        : "h-[26px] min-w-[120px] text-[10px] md:h-[32px] md:min-w-[140px] w-fit px-2 md:px-4 md:text-[12px]"
-                    }`}
-                  >
-                    <Send className="mr-1.5 h-3.5 w-3.5" />
-                    Send To Client
-                  </Button>
+                    orderData={orderData}
+                    currentService={currentService}
+                    currentBookedService={currentBookedService}
+                    isScrolled={isScrolled}
+                  />
                 )}
 
               <AgentNotificationModal
@@ -1634,21 +1652,31 @@ const Service: React.FC<
                       ).toFixed(2)}
                     </p>
                     <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                      {gstRate
-                        ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                        : isPackageUpgrading ? (
-                            <Skeleton className="h-3 w-10 inline-block align-middle" />
-                          ) : (
-                            `${bookingToUse?.option?.quantity || 1} Files`
-                          )}
+                      {gstRate ? (
+                        `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                      ) : isPackageUpgrading ? (
+                        <Skeleton className="h-3 w-10 inline-block align-middle" />
+                      ) : (
+                        `${bookingToUse?.option?.quantity || 1} Files`
+                      )}
                     </p>
                   </div>
                   <Button
-                    disabled={isOpeningInvoice || (!bookingToUse?.is_completed && bookingToUse?.payment_status !== "PAID" && orderData?.payment_status !== "PAID" && bookingToUse?.payment_status !== "REFUNDED" && orderData?.payment_status !== "REFUNDED")}
+                    disabled={
+                      isOpeningInvoice ||
+                      (!bookingToUse?.is_completed &&
+                        bookingToUse?.payment_status !== "PAID" &&
+                        orderData?.payment_status !== "PAID" &&
+                        bookingToUse?.payment_status !== "REFUNDED" &&
+                        orderData?.payment_status !== "REFUNDED")
+                    }
                     onClick={async () => {
                       setIsOpeningInvoice(true);
                       try {
-                        await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
+                        await onOpenInvoice?.(
+                          currentService?.name,
+                          bookingToUse?.uuid,
+                        );
                       } finally {
                         setIsOpeningInvoice(false);
                       }
@@ -1681,14 +1709,16 @@ const Service: React.FC<
                     {isOpeningInvoice ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : bookingToUse?.payment_status === "REFUNDED" ||
-                    orderData?.payment_status === "REFUNDED"
-                      ? "Refunded"
-                      : bookingToUse?.payment_status == "PAID" ||
-                          orderData?.payment_status === "PAID"
-                        ? "Paid"
-                        : !bookingToUse?.is_completed
-                          ? "In Progress"
-                          : "Pay to Download"}
+                      orderData?.payment_status === "REFUNDED" ? (
+                      "Refunded"
+                    ) : bookingToUse?.payment_status == "PAID" ||
+                      orderData?.payment_status === "PAID" ? (
+                      "Paid"
+                    ) : !bookingToUse?.is_completed ? (
+                      "In Progress"
+                    ) : (
+                      "Pay to Download"
+                    )}
                   </Button>
                 </div>
               ) : userType === "admin" ? (
@@ -1707,13 +1737,13 @@ const Service: React.FC<
                       ).toFixed(2)}
                     </p>
                     <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                      {gstRate
-                        ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                        : isPackageUpgrading ? (
-                            <Skeleton className="h-3 w-10 inline-block align-middle" />
-                          ) : (
-                            `${bookingToUse?.option?.quantity || 1} Files`
-                          )}
+                      {gstRate ? (
+                        `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                      ) : isPackageUpgrading ? (
+                        <Skeleton className="h-3 w-10 inline-block align-middle" />
+                      ) : (
+                        `${bookingToUse?.option?.quantity || 1} Files`
+                      )}
                     </p>
                   </div>
                   <Button
@@ -1721,7 +1751,10 @@ const Service: React.FC<
                     onClick={async () => {
                       setIsOpeningInvoice(true);
                       try {
-                        await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
+                        await onOpenInvoice?.(
+                          currentService?.name,
+                          bookingToUse?.uuid,
+                        );
                       } finally {
                         setIsOpeningInvoice(false);
                       }
@@ -1745,12 +1778,14 @@ const Service: React.FC<
                     {isOpeningInvoice ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : bookingToUse?.payment_status === "REFUNDED" ||
-                    orderData?.payment_status === "REFUNDED"
-                      ? "REFUNDED"
-                      : bookingToUse?.payment_status == "PAID" ||
-                          orderData?.payment_status === "PAID"
-                        ? "PAID"
-                        : "UNPAID"}
+                      orderData?.payment_status === "REFUNDED" ? (
+                      "REFUNDED"
+                    ) : bookingToUse?.payment_status == "PAID" ||
+                      orderData?.payment_status === "PAID" ? (
+                      "PAID"
+                    ) : (
+                      "UNPAID"
+                    )}
                   </Button>
                 </div>
               ) : null}
@@ -1887,7 +1922,10 @@ const Service: React.FC<
           </p>
           <div className="flex justify-center w-full">
             <div className="w-full md:w-[700px] pt-4 md:pt-6 overflow-x-auto">
-              <SquareFootage currentOrder={orderData || undefined} currentService={bookingToUse} />
+              <SquareFootage
+                currentOrder={orderData || undefined}
+                currentService={bookingToUse}
+              />
             </div>
           </div>
           {userType !== "agent" && (
@@ -1917,7 +1955,12 @@ const Service: React.FC<
           <div className="w-[95%] max-w-[1200px] mb-4 p-3.5 border border-blue-200 bg-blue-50/70 rounded-[8px] flex items-start sm:items-center gap-3 font-alexandria shadow-sm self-center">
             <span className="text-[18px] text-blue-600 mt-0.5 sm:mt-0">ℹ️</span>
             <p className="text-[12px] sm:text-[13px] text-blue-900 leading-relaxed font-medium">
-              <strong className="font-semibold text-blue-950">Public Tour Display:</strong> The top-ranked branded and unbranded floor plans (#1) will be featured as the primary view in their respective tours. Switch to Reorder mode to rearrange their display order.
+              <strong className="font-semibold text-blue-950">
+                Public Tour Display:
+              </strong>{" "}
+              The top-ranked branded and unbranded floor plans (#1) will be
+              featured as the primary view in their respective tours. Switch to
+              Reorder mode to rearrange their display order.
             </p>
           </div>
         )}
@@ -1984,7 +2027,11 @@ const Service: React.FC<
             }
           }}
           onDropFiles={handleFilesChange}
-          onClickUpload={userType === "agent" || isServiceCancelled ? undefined : () => fileInputRef.current?.click()}
+          onClickUpload={
+            userType === "agent" || isServiceCancelled
+              ? undefined
+              : () => fileInputRef.current?.click()
+          }
           renderItem={renderFileItem}
           disabled={isSaving}
           userTypeOverride={userType}
@@ -2037,50 +2084,74 @@ const Service: React.FC<
             ? editingFile.file
             : selectedImageUrl
         }
-        title={
-          (() => {
-            if (!editingFile) return "Floor Plan";
-            if ("file" in editingFile) {
-              if (editingFile.group && typeof editingFile.group === "string" && editingFile.group.trim()) {
-                return editingFile.group.trim();
-              }
-              if (editingFile.type && editingFile.type !== "photo" && editingFile.type !== "document" && editingFile.type !== "pdf") {
-                return editingFile.type;
-              }
-              return "Floor Plan";
+        title={(() => {
+          if (!editingFile) return "Floor Plan";
+          if ("file" in editingFile) {
+            if (
+              editingFile.group &&
+              typeof editingFile.group === "string" &&
+              editingFile.group.trim()
+            ) {
+              return editingFile.group.trim();
             }
-            const f = editingFile as Files;
-            if (f.group && typeof f.group === "string" && f.group.trim()) {
-              return f.group.trim();
-            }
-            if (f.type && f.type !== "photo" && f.type !== "document" && f.type !== "pdf") {
-              return f.type;
-            }
-            return "Floor Plan";
-          })()
-        }
-        initialName={
-          (() => {
-            if (!editingFile) return "Floor Plan";
-            if ("file" in editingFile) {
-              if (editingFile.group && typeof editingFile.group === "string" && editingFile.group.trim()) {
-                return editingFile.group.trim();
-              }
-              if (editingFile.type && editingFile.type !== "photo" && editingFile.type !== "document" && editingFile.type !== "pdf") {
-                return editingFile.type;
-              }
-              return "Floor Plan";
-            }
-            const f = editingFile as Files;
-            if (f.group && typeof f.group === "string" && f.group.trim()) {
-              return f.group.trim();
-            }
-            if (f.type && f.type !== "photo" && f.type !== "document" && f.type !== "pdf") {
-              return f.type;
+            if (
+              editingFile.type &&
+              editingFile.type !== "photo" &&
+              editingFile.type !== "document" &&
+              editingFile.type !== "pdf"
+            ) {
+              return editingFile.type;
             }
             return "Floor Plan";
-          })()
-        }
+          }
+          const f = editingFile as Files;
+          if (f.group && typeof f.group === "string" && f.group.trim()) {
+            return f.group.trim();
+          }
+          if (
+            f.type &&
+            f.type !== "photo" &&
+            f.type !== "document" &&
+            f.type !== "pdf"
+          ) {
+            return f.type;
+          }
+          return "Floor Plan";
+        })()}
+        initialName={(() => {
+          if (!editingFile) return "Floor Plan";
+          if ("file" in editingFile) {
+            if (
+              editingFile.group &&
+              typeof editingFile.group === "string" &&
+              editingFile.group.trim()
+            ) {
+              return editingFile.group.trim();
+            }
+            if (
+              editingFile.type &&
+              editingFile.type !== "photo" &&
+              editingFile.type !== "document" &&
+              editingFile.type !== "pdf"
+            ) {
+              return editingFile.type;
+            }
+            return "Floor Plan";
+          }
+          const f = editingFile as Files;
+          if (f.group && typeof f.group === "string" && f.group.trim()) {
+            return f.group.trim();
+          }
+          if (
+            f.type &&
+            f.type !== "photo" &&
+            f.type !== "document" &&
+            f.type !== "pdf"
+          ) {
+            return f.type;
+          }
+          return "Floor Plan";
+        })()}
         initialSubtype={
           editingFile
             ? "file" in editingFile
@@ -2126,14 +2197,21 @@ const Service: React.FC<
             );
             setFileItems((prev) =>
               prev.map((item) => {
-                if (item.originalData && "file" in item.originalData && item.originalData.file === editingFile.file) {
+                if (
+                  item.originalData &&
+                  "file" in item.originalData &&
+                  item.originalData.file === editingFile.file
+                ) {
                   return {
                     ...item,
                     originalData: {
                       ...item.originalData,
                       type: newName,
                       group: newName,
-                      subtype: newSubtype !== undefined ? newSubtype : item.originalData.subtype,
+                      subtype:
+                        newSubtype !== undefined
+                          ? newSubtype
+                          : item.originalData.subtype,
                     },
                   };
                 }
@@ -2159,7 +2237,8 @@ const Service: React.FC<
                       ...f,
                       group: newName,
                       type: newName,
-                      subtype: newSubtype !== undefined ? newSubtype : f.subtype,
+                      subtype:
+                        newSubtype !== undefined ? newSubtype : f.subtype,
                     };
                   }
                   return f;
@@ -2169,14 +2248,22 @@ const Service: React.FC<
 
             setFileItems((prev) =>
               prev.map((item) => {
-                if (item.serverId === targetUuid || (item.originalData && "uuid" in item.originalData && item.originalData.uuid === targetUuid)) {
+                if (
+                  item.serverId === targetUuid ||
+                  (item.originalData &&
+                    "uuid" in item.originalData &&
+                    item.originalData.uuid === targetUuid)
+                ) {
                   return {
                     ...item,
                     originalData: {
                       ...item.originalData,
                       group: newName,
                       type: newName,
-                      subtype: newSubtype !== undefined ? newSubtype : item.originalData?.subtype,
+                      subtype:
+                        newSubtype !== undefined
+                          ? newSubtype
+                          : item.originalData?.subtype,
                     },
                   };
                 }

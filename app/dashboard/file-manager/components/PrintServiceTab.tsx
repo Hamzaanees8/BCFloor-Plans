@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+} from "react";
 import { useFileManagerContext, Files } from "../FileManagerContext";
 import { useAppContext } from "@/app/context/AppContext";
 import { Order } from "../../orders/page";
@@ -8,6 +14,7 @@ import { Services } from "../../services/page";
 import { DownloadFile, GetFilesData } from "../file-manager";
 import { canDownloadFile } from "../utils/filePermissions";
 import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
+import SendToClientButton from "./SendToClientButton";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,7 +37,6 @@ import {
   Check,
   History,
   ExternalLink,
-  Send,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGlobalFileUpload } from "@/context/GlobalFileUploadContext";
@@ -83,9 +89,13 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
 
   const [isUploading, setIsUploading] = useState(false);
   const [isOpeningInvoice, setIsOpeningInvoice] = useState(false);
-  const [downloadingFileUuid, setDownloadingFileUuid] = useState<string | null>(null);
+  const [downloadingFileUuid, setDownloadingFileUuid] = useState<string | null>(
+    null,
+  );
   const [showPreviewModal, setShowPreviewModal] = useState(false);
-  const [selectedPreviewFile, setSelectedPreviewFile] = useState<any | null>(null);
+  const [selectedPreviewFile, setSelectedPreviewFile] = useState<any | null>(
+    null,
+  );
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isTogglingApproval, setIsTogglingApproval] = useState(false);
@@ -110,10 +120,29 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
     currentBookedService?.service?.uuid ||
     currentBookedService?.service_uuid ||
     currentBookedService?.uuid;
+  const serviceType = String(
+    currentService?.type || currentBookedService?.service?.type || "",
+  ).toLowerCase();
+  const isDIYPrintService =
+    serviceType === "flyer" ||
+    serviceType === "tabloid";
+  const hasAttachedDIYFeatureSheet = Boolean(
+    isDIYPrintService &&
+      (currentBookedService?.feature_sheet_id ||
+        currentBookedService?.feature_sheet_uuid ||
+        currentBookedService?.feature_sheet?.id ||
+        currentBookedService?.feature_sheet?.uuid ||
+        currentBookedService?.featureSheet?.id ||
+        currentBookedService?.featureSheet?.uuid),
+  );
 
   // Filter all non-deleted files for this service and sort newest first
   const allPdfFiles = useMemo(() => {
-    if (userType === "agent" && !currentBookedService?.is_completed) {
+    if (
+      userType === "agent" &&
+      !currentBookedService?.is_completed &&
+      !hasAttachedDIYFeatureSheet
+    ) {
       return [];
     }
     return (filesData?.files || [])
@@ -125,7 +154,8 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
             f.is_admin_approved === true ||
             f.is_complimentary === true) &&
           ((serviceUuid &&
-            (f.service?.uuid === serviceUuid || f.service_id === serviceUuid)) ||
+            (f.service?.uuid === serviceUuid ||
+              f.service_id === serviceUuid)) ||
             (serviceId &&
               (Number(f.service_id) === Number(serviceId) ||
                 Number(f.service?.id) === Number(serviceId)))),
@@ -141,6 +171,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
     serviceId,
     userType,
     currentBookedService?.is_completed,
+    hasAttachedDIYFeatureSheet,
   ]);
 
   const currentPdf = allPdfFiles[0]; // Latest / current active version
@@ -175,29 +206,34 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   }, []);
 
   // Check if file download/preview is permitted for agent
-  const canAgentAccessFile = useCallback((file: any): boolean => {
-    if (!file) return false;
-    if (userType !== "agent") return true;
+  const canAgentAccessFile = useCallback(
+    (file: any): boolean => {
+      if (!file) return false;
+      if (userType !== "agent") return true;
 
-    const isAllowed = canDownloadFile({
-      file: file as Files,
-      currentService: currentBookedService,
-      orderData,
-      userType,
-    });
+      const isAllowed = canDownloadFile({
+        file: file as Files,
+        currentService: currentBookedService,
+        orderData,
+        userType,
+      });
 
-    const fileUrl = getPrintFileUrl(file);
-    return Boolean(isAllowed && (fileUrl || file.file_path || file.download_url));
-  }, [userType, currentBookedService, orderData, getPrintFileUrl]);
+      const fileUrl = getPrintFileUrl(file);
+      return Boolean(
+        isAllowed && (fileUrl || file.file_path || file.download_url),
+      );
+    },
+    [userType, currentBookedService, orderData, getPrintFileUrl],
+  );
 
   // Approval status check helper
   const isFileApproved = useCallback((file: any) => {
     if (!file) return false;
     return Boolean(
       file.is_agent_approved === true ||
-        file.is_agent_approved === 1 ||
-        file.is_agent_approved === "1" ||
-        file.is_agent_approved === "true",
+      file.is_agent_approved === 1 ||
+      file.is_agent_approved === "1" ||
+      file.is_agent_approved === "true",
     );
   }, []);
 
@@ -213,17 +249,74 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
     currentBookedService?.payment_status?.toUpperCase() ||
     orderData?.payment_status?.toUpperCase() ||
     "UNPAID";
-  const isPaid = Boolean(orderData?.release_media_before_payment) || paymentStatus === "PAID";
+  const isPaid =
+    Boolean(orderData?.release_media_before_payment) ||
+    paymentStatus === "PAID";
   const isRefunded = paymentStatus === "REFUNDED";
 
-  // Extract quantity/copies from option or custom fields
-  const optionTitle = currentBookedService?.option?.title || "";
+  // Extract quantity/copies from active print request, custom quantity, booked amount-matched option, or booked option
+  const printRequests =
+    currentBookedService?.feature_sheet?.print_requests ||
+    currentBookedService?.featureSheet?.print_requests ||
+    [];
+  const activePrintRequest = Array.isArray(printRequests)
+    ? [...printRequests]
+        .reverse()
+        .find(
+          (pr: any) => String(pr?.status || "").toLowerCase() !== "cancelled",
+        )
+    : null;
+  const printRequestCopies = Number(activePrintRequest?.copies || 0);
+
+  const customStr = String(currentBookedService?.custom || "").trim();
+  const customQtyMatch = customStr.match(
+    /^\s*(\d+)\s*(?:units?|copies|pcs?)?\s*$/i,
+  );
+  const customCopies = customQtyMatch ? parseInt(customQtyMatch[1], 10) : 0;
+
+  const bookedAmount =
+    parseFloat(String(currentBookedService?.amount ?? "0")) || 0;
+  const productOptions: any[] = currentService?.product_options || [];
+  const bookedCatalogOption = productOptions.find(
+    (opt: any) =>
+      (currentBookedService?.option?.uuid &&
+        opt.uuid === currentBookedService.option.uuid) ||
+      (currentBookedService?.option_id &&
+        String(opt.id) === String(currentBookedService.option_id)),
+  );
+  const bookedCatalogAmount = bookedCatalogOption
+    ? parseFloat(String(bookedCatalogOption.amount ?? "0")) || 0
+    : 0;
+  const amountMatchedOption =
+    bookedAmount > 0 &&
+    bookedCatalogOption &&
+    Math.abs(bookedCatalogAmount - bookedAmount) > 0.01
+      ? productOptions.find(
+          (opt: any) =>
+            Math.abs(
+              (parseFloat(String(opt.amount ?? "0")) || 0) - bookedAmount,
+            ) <= 0.01,
+        )
+      : undefined;
+
+  const effectiveOption = amountMatchedOption || currentBookedService?.option;
+  const rawOptionTitle = effectiveOption?.title || "";
   const rawQuantity =
-    currentBookedService?.option?.quantity ||
+    (printRequestCopies > 0 ? printRequestCopies : 0) ||
+    (customCopies > 0 ? customCopies : 0) ||
     currentBookedService?.quantity ||
     currentBookedService?.copies ||
-    (optionTitle ? parseInt(optionTitle.match(/\d+/)?.[0] || "0", 10) : 0);
+    effectiveOption?.quantity ||
+    (rawOptionTitle
+      ? parseInt(rawOptionTitle.match(/\d+/)?.[0] || "0", 10)
+      : 0);
   const copiesCount = rawQuantity > 0 ? rawQuantity : null;
+  const optionTitle =
+    printRequestCopies > 0
+      ? `${printRequestCopies} Copies`
+      : customCopies > 0
+        ? `${customCopies} Copies`
+        : rawOptionTitle || (copiesCount ? `${copiesCount} Copies` : "");
 
   // Handle Toggle Approval (Agent only)
   const handleToggleApproval = async (targetFile?: any) => {
@@ -469,10 +562,6 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   // Handle Preview Popup for a specific PDF without calling download API
   const handleOpenPreview = (targetFile: any) => {
     if (!targetFile) return;
-    if (userType === "agent" && !canAgentAccessFile(targetFile)) {
-      toast.error("Access to this document is restricted");
-      return;
-    }
     setSelectedPreviewFile(targetFile);
     setShowPreviewModal(true);
 
@@ -488,9 +577,9 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
       return;
     }
 
-    // Directly set preview URL for iframe display without calling download endpoint
+    // Set preview URL and keep loading indicator visible until iframe finishes loading
+    setIsPreviewLoading(true);
     setPreviewBlobUrl(fileUrl);
-    setIsPreviewLoading(false);
   };
 
   const formatFileSize = (bytes?: number) => {
@@ -502,6 +591,10 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   };
 
   const isSelectedPreviewApproved = isFileApproved(selectedPreviewFile);
+  const isViewOnlyPreview =
+    userType === "agent" &&
+    Boolean(selectedPreviewFile) &&
+    !canAgentAccessFile(selectedPreviewFile);
 
   return (
     <div className="w-full flex flex-col font-alexandria">
@@ -547,7 +640,9 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
               {currentPdf && (
                 <Button
                   onClick={() => handleDownload(currentPdf)}
-                  disabled={downloadingFileUuid === (currentPdf.uuid || "current")}
+                  disabled={
+                    downloadingFileUuid === (currentPdf.uuid || "current")
+                  }
                   className={`${userType}-bg hover-${userType}-bg flex justify-center items-center cursor-pointer transition-all duration-300 ${
                     isScrolled
                       ? "h-[24px] w-[70px] text-[10px]"
@@ -615,17 +710,13 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
             userType === "assistant" ||
             (userType === "vendor" && !reviewFilesEnabled)) &&
             onSendToClient && (
-              <Button
+              <SendToClientButton
                 onClick={onSendToClient}
-                className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
-                  isScrolled
-                    ? "h-[24px] min-w-[100px] w-fit px-2 text-[10px]"
-                    : "h-[26px] min-w-[120px] text-[10px] md:h-[32px] md:min-w-[140px] w-fit px-2 md:px-4 md:text-[12px]"
-                }`}
-              >
-                <Send className="mr-1.5 h-3.5 w-3.5" />
-                Send To Client
-              </Button>
+                orderData={orderData}
+                currentService={currentService}
+                currentBookedService={currentBookedService}
+                isScrolled={isScrolled}
+              />
             )}
           <div className="flex items-center gap-[5px] md:gap-[10px] md:mr-2">
             <div className="flex flex-col justify-center items-end mr-1 md:mr-2 text-right">
@@ -655,7 +746,10 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                 userType === "agent" &&
                 !isPaid &&
                 !isRefunded &&
-                (!currentBookedService?.is_completed || allPdfFiles.length === 0);
+                (isDIYPrintService
+                  ? !hasAttachedDIYFeatureSheet
+                  : !currentBookedService?.is_completed ||
+                    allPdfFiles.length === 0);
               const hasApprovedPrintPdf = allPdfFiles.some((f: any) =>
                 Boolean(f.is_agent_approved || f.is_complimentary),
               );
@@ -667,6 +761,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                       userType === "agent" &&
                       !isPaid &&
                       !isRefunded &&
+                      !hasAttachedDIYFeatureSheet &&
                       !isAgentInProgress &&
                       !hasApprovedPrintPdf
                     ) {
@@ -866,9 +961,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                         <span className="flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5 text-gray-400" />
                           Uploaded:{" "}
-                          {new Date(
-                            currentPdf.created_at,
-                          ).toLocaleDateString()}
+                          {new Date(currentPdf.created_at).toLocaleDateString()}
                         </span>
                       )}
                       {currentPdf.size && (
@@ -883,43 +976,48 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                           Printing
                         </span>
                       )}
-                      {userType === "agent" && !canAgentAccessFile(currentPdf) && (
-                        <span className="inline-flex items-center text-amber-700 font-medium bg-amber-50 px-2 py-0.5 rounded text-[11px] border border-amber-200">
-                          <Lock className="w-3 h-3 mr-1 text-amber-600" /> Access Restricted
-                        </span>
-                      )}
+                      {userType === "agent" &&
+                        !canAgentAccessFile(currentPdf) && (
+                          <span className="inline-flex items-center text-amber-700 font-medium bg-amber-50 px-2 py-0.5 rounded text-[11px] border border-amber-200">
+                            <Lock className="w-3 h-3 mr-1 text-amber-600" />{" "}
+                            View Only
+                          </span>
+                        )}
                     </div>
                   </div>
                 </div>
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
-                  {(userType === "admin" || userType === "vendor" || canAgentAccessFile(currentPdf)) && (
-                    <>
-                      <Button
-                        onClick={() => handleOpenPreview(currentPdf)}
-                        variant="outline"
-                        size="sm"
-                        className="h-[36px] px-3.5 rounded-[6px] border-gray-300 text-gray-700 hover:bg-gray-100 flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Eye className="w-4 h-4 text-blue-600" />
-                        Preview
-                      </Button>
+                  <Button
+                    onClick={() => handleOpenPreview(currentPdf)}
+                    variant="outline"
+                    size="sm"
+                    className="h-[36px] px-3.5 rounded-[6px] border-gray-300 text-gray-700 hover:bg-gray-100 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4 text-blue-600" />
+                    Preview
+                  </Button>
 
-                      <Button
-                        onClick={() => handleDownload(currentPdf)}
-                        disabled={downloadingFileUuid === (currentPdf.uuid || "current")}
-                        size="sm"
-                        className="h-[36px] px-4 rounded-[6px] bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {downloadingFileUuid === (currentPdf.uuid || "current") ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Download className="w-4 h-4" />
-                        )}
-                        Download PDF
-                      </Button>
-                    </>
+                  {(userType === "admin" ||
+                    userType === "vendor" ||
+                    canAgentAccessFile(currentPdf)) && (
+                    <Button
+                      onClick={() => handleDownload(currentPdf)}
+                      disabled={
+                        downloadingFileUuid === (currentPdf.uuid || "current")
+                      }
+                      size="sm"
+                      className="h-[36px] px-4 rounded-[6px] bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {downloadingFileUuid ===
+                      (currentPdf.uuid || "current") ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                      Download PDF
+                    </Button>
                   )}
 
                   {(userType === "admin" || userType === "vendor") && (
@@ -949,7 +1047,10 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                     </div>
                   ) : null}
                   <p className="text-[14px] font-medium text-gray-700 max-w-xl mx-auto leading-relaxed">
-                    You will receive a proof once all the required materials and information have been received. Please email the office to specify which template you would like used and provide the information to be displayed.
+                    You will receive a proof once all the required materials and
+                    information have been received. Please email the office to
+                    specify which template you would like used and provide the
+                    information to be displayed.
                   </p>
                   {onNavigateToTab && (
                     <button
@@ -984,7 +1085,8 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
               <div className="space-y-3">
                 {previousPdfFiles.map((prevFile: any, idx: number) => {
                   const isPrevApproved = isFileApproved(prevFile);
-                  const fileKey = prevFile.uuid || prevFile.id || `prev-file-${idx}`;
+                  const fileKey =
+                    prevFile.uuid || prevFile.id || `prev-file-${idx}`;
                   const isPrevAccessible = canAgentAccessFile(prevFile);
 
                   return (
@@ -999,19 +1101,22 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="text-[13px] font-[600] text-[#2C2C2C] break-all">
-                              {prevFile.name || `Print_Document_v${previousPdfFiles.length - idx}.pdf`}
+                              {prevFile.name ||
+                                `Print_Document_v${previousPdfFiles.length - idx}.pdf`}
                             </p>
                             <span className="text-[10px] font-medium bg-gray-200/80 text-gray-600 px-1.5 py-0.5 rounded">
                               v{previousPdfFiles.length - idx}
                             </span>
                             {isPrevApproved && (
                               <span className="inline-flex items-center text-emerald-700 font-medium bg-emerald-50 px-1.5 py-0.2 rounded text-[10px] border border-emerald-200">
-                                <Check className="w-2.5 h-2.5 mr-0.5" /> Approved
+                                <Check className="w-2.5 h-2.5 mr-0.5" />{" "}
+                                Approved
                               </span>
                             )}
                             {userType === "agent" && !isPrevAccessible && (
                               <span className="inline-flex items-center text-amber-700 font-medium bg-amber-50 px-1.5 py-0.5 rounded text-[10px] border border-amber-200">
-                                <Lock className="w-2.5 h-2.5 mr-0.5 text-amber-600" /> Access Restricted
+                                <Lock className="w-2.5 h-2.5 mr-0.5 text-amber-600" />{" "}
+                                View Only
                               </span>
                             )}
                           </div>
@@ -1019,9 +1124,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                             {prevFile.created_at && (
                               <span>
                                 Uploaded:{" "}
-                                {new Date(
-                                  prevFile.created_at,
-                                ).toLocaleString()}
+                                {new Date(prevFile.created_at).toLocaleString()}
                               </span>
                             )}
                             {prevFile.size && (
@@ -1087,33 +1190,36 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                           </button>
                         ) : null}
 
-                        {(userType === "admin" || userType === "vendor" || isPrevAccessible) && (
-                          <>
-                            <Button
-                              onClick={() => handleOpenPreview(prevFile)}
-                              variant="outline"
-                              size="sm"
-                              className="h-[30px] px-2.5 text-xs rounded-[5px] border-gray-300 text-gray-700 hover:bg-white flex items-center gap-1 cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5 text-blue-600" />
-                              Preview
-                            </Button>
+                        <Button
+                          onClick={() => handleOpenPreview(prevFile)}
+                          variant="outline"
+                          size="sm"
+                          className="h-[30px] px-2.5 text-xs rounded-[5px] border-gray-300 text-gray-700 hover:bg-white flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-blue-600" />
+                          Preview
+                        </Button>
 
-                            <Button
-                              onClick={() => handleDownload(prevFile)}
-                              disabled={downloadingFileUuid === (prevFile.uuid || "prev")}
-                              variant="outline"
-                              size="sm"
-                              className="h-[30px] px-2.5 text-xs rounded-[5px] border-gray-300 text-gray-700 hover:bg-white flex items-center gap-1 cursor-pointer"
-                            >
-                              {downloadingFileUuid === (prevFile.uuid || "prev") ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-600" />
-                              ) : (
-                                <Download className="w-3.5 h-3.5 text-gray-600" />
-                              )}
-                              Download
-                            </Button>
-                          </>
+                        {(userType === "admin" ||
+                          userType === "vendor" ||
+                          isPrevAccessible) && (
+                          <Button
+                            onClick={() => handleDownload(prevFile)}
+                            disabled={
+                              downloadingFileUuid === (prevFile.uuid || "prev")
+                            }
+                            variant="outline"
+                            size="sm"
+                            className="h-[30px] px-2.5 text-xs rounded-[5px] border-gray-300 text-gray-700 hover:bg-white flex items-center gap-1 cursor-pointer"
+                          >
+                            {downloadingFileUuid ===
+                            (prevFile.uuid || "prev") ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-600" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5 text-gray-600" />
+                            )}
+                            Download
+                          </Button>
                         )}
 
                         {(userType === "admin" || userType === "vendor") && (
@@ -1164,40 +1270,60 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
           </DialogHeader>
 
           {/* PDF Viewer Body */}
-          <div className="flex-1 w-full h-full bg-gray-100 relative overflow-hidden flex items-center justify-center">
-            {isPreviewLoading ? (
-              <div key="pdf-loading" className="flex flex-col items-center justify-center gap-3 text-gray-500">
-                <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-                <p className="text-sm font-medium">Loading PDF preview...</p>
-              </div>
-            ) : previewBlobUrl ? (
-              <iframe
-                key={`pdf-frame-${selectedPreviewFile?.uuid || "preview"}`}
-                src={`${previewBlobUrl}#toolbar=1&navpanes=0`}
-                className="w-full h-full border-0"
-                title="PDF Preview"
-              />
+          <div
+            className="flex-1 w-full h-full bg-gray-100 relative overflow-hidden flex items-center justify-center select-none"
+            onContextMenu={(e) => {
+              if (isViewOnlyPreview) e.preventDefault();
+            }}
+          >
+            {previewBlobUrl ? (
+              <>
+                {isPreviewLoading && (
+                  <div
+                    key="pdf-loading"
+                    className="absolute inset-0 z-10 bg-gray-100 flex flex-col items-center justify-center gap-3 text-gray-500"
+                  >
+                    <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+                    <p className="text-sm font-medium">
+                      Loading PDF preview...
+                    </p>
+                  </div>
+                )}
+                <iframe
+                  key={`pdf-frame-${selectedPreviewFile?.uuid || "preview"}`}
+                  src={`${previewBlobUrl}#toolbar=${isViewOnlyPreview ? "0" : "1"}&navpanes=0`}
+                  className="w-full h-full border-0"
+                  title="PDF Preview"
+                  onLoad={() => setIsPreviewLoading(false)}
+                  onError={() => setIsPreviewLoading(false)}
+                />
+              </>
             ) : (
-              <div key="pdf-fallback" className="flex flex-col items-center justify-center gap-2 text-gray-500 p-8 text-center">
+              <div
+                key="pdf-fallback"
+                className="flex flex-col items-center justify-center gap-2 text-gray-500 p-8 text-center"
+              >
                 <FileText className="w-10 h-10 text-gray-400" />
                 <p className="text-sm font-medium text-gray-700">
                   Unable to display PDF preview directly
                 </p>
-                <Button
-                  onClick={() => handleDownload(selectedPreviewFile)}
-                  className="mt-2 bg-blue-600 text-white"
-                >
-                  <Download className="w-4 h-4 mr-1.5" />
-                  Download PDF
-                </Button>
+                {!isViewOnlyPreview && (
+                  <Button
+                    onClick={() => handleDownload(selectedPreviewFile)}
+                    className="mt-2 bg-blue-600 text-white"
+                  >
+                    <Download className="w-4 h-4 mr-1.5" />
+                    Download PDF
+                  </Button>
+                )}
               </div>
             )}
           </div>
 
           <DialogFooter className="px-6 py-3 border-t border-gray-200 bg-gray-50 flex flex-row items-center justify-between shrink-0 sm:justify-between flex-wrap gap-2">
             <div className="flex items-center gap-3">
-              {selectedPreviewFile && (
-                userType === "admin" || userType === "vendor" ? (
+              {selectedPreviewFile &&
+                (userType === "admin" || userType === "vendor" ? (
                   <div
                     key="modal-admin-status"
                     className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[6px] text-xs font-semibold border select-none ${
@@ -1249,8 +1375,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                     </div>
                     <span>Approved for Printing</span>
                   </button>
-                )
-              )}
+                ))}
               <span className="text-xs text-gray-500 hidden sm:inline">
                 {selectedPreviewFile?.created_at
                   ? `Uploaded on ${new Date(selectedPreviewFile.created_at).toLocaleDateString()}`
@@ -1258,7 +1383,12 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              {previewBlobUrl && (
+              {isViewOnlyPreview && (
+                <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-[6px]">
+                  View Only • Payment required to download
+                </span>
+              )}
+              {previewBlobUrl && !isViewOnlyPreview && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -1278,23 +1408,25 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
               >
                 Close
               </Button>
-              <Button
-                size="sm"
-                onClick={() => handleDownload(selectedPreviewFile)}
-                disabled={
-                  downloadingFileUuid ===
-                  (selectedPreviewFile?.uuid || "current")
-                }
-                className="h-9 px-4 bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 cursor-pointer"
-              >
-                {downloadingFileUuid ===
-                (selectedPreviewFile?.uuid || "current") ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                Download PDF
-              </Button>
+              {!isViewOnlyPreview && (
+                <Button
+                  size="sm"
+                  onClick={() => handleDownload(selectedPreviewFile)}
+                  disabled={
+                    downloadingFileUuid ===
+                    (selectedPreviewFile?.uuid || "current")
+                  }
+                  className="h-9 px-4 bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  {downloadingFileUuid ===
+                  (selectedPreviewFile?.uuid || "current") ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  Download PDF
+                </Button>
+              )}
             </div>
           </DialogFooter>
         </DialogContent>

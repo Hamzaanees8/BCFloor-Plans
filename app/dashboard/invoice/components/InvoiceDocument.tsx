@@ -605,10 +605,10 @@ const InvoiceDocument = ({
               className="border-t-2 border-opacity-30 text-[10px] font-bold uppercase text-gray-500"
               style={{ borderColor: settings.pageTabColor }}
             >
-              <th className="py-3 md:py-4 text-left px-2 md:px-4 w-[50%]">
+              <th className="py-3 md:py-4 text-left px-2 md:px-4 w-[46%]">
                 Item Description
               </th>
-              <th className="py-3 md:py-4 text-center w-[12%]">Quantity</th>
+              <th className="py-3 md:py-4 text-center w-[16%]">Quantity</th>
               {isEditing ? (
                 <>
                   <th className="py-3 md:py-4 text-center w-[14%]">Rate ($)</th>
@@ -731,7 +731,7 @@ const InvoiceDocument = ({
                                   onChange={(e) =>
                                     updateItem(idx, "quantity", e.target.value)
                                   }
-                                  className="w-14 text-center h-7 text-xs"
+                                  className="w-24 text-center h-7 text-xs"
                                 />
                               ) : (
                                 <span className="text-sm font-semibold text-gray-700">
@@ -788,7 +788,7 @@ const InvoiceDocument = ({
                               onChange={(e) =>
                                 updateItem(idx, "description", e.target.value)
                               }
-                              className="font-medium text-gray-900 min-h-[70px] flex-grow text-xs md:text-sm bg-white p-2 leading-relaxed resize-y"
+                              className="font-medium text-gray-900 min-h-[84px] flex-grow text-xs md:text-sm bg-white p-2 leading-relaxed resize-y"
                               rows={3}
                             />
                           ) : (
@@ -819,20 +819,44 @@ const InvoiceDocument = ({
                             </span>
                           )}
                         </div>
+                        {item.pay_type === "per_sq_ft" && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-600 mt-1">
+                            {Number(item.property_sq_ft ?? 0) > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-medium">
+                                Property: {Number(item.property_sq_ft).toLocaleString()} sq ft
+                              </span>
+                            )}
+                            {Number(item.payable_sq_ft ?? 0) > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                                Payable: {Number(item.payable_sq_ft).toLocaleString()} sq ft
+                              </span>
+                            )}
+                            {item.allowance_enabled && Number(item.other_areas_sq_ft ?? 0) > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                                Other Areas: {Number(item.other_areas_sq_ft).toLocaleString()} sq ft (Free limit: {Number(item.free_allowance_limit ?? 0).toLocaleString()} sq ft)
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td className="hidden md:table-cell py-3 md:py-4 text-center text-gray-700 font-medium text-xs md:text-sm">
                       {isEditing ? (
-                        <Input
-                          type="number"
-                          min="0.01"
-                          step="1"
-                          value={item.quantity}
-                          onChange={(e) =>
-                            updateItem(idx, "quantity", e.target.value)
-                          }
-                          className="w-16 mx-auto text-center h-8"
-                        />
+                        <div className="flex flex-col items-center gap-1">
+                          <Input
+                            type="number"
+                            min="0.01"
+                            step="1"
+                            value={item.quantity}
+                            onChange={(e) =>
+                              updateItem(idx, "quantity", e.target.value)
+                            }
+                            className="w-24 mx-auto text-center h-8"
+                          />
+                          {item.pay_type === "per_sq_ft" && !item.min_price_applied && (
+                            <span className="text-[10px] text-gray-400 font-medium">sq ft</span>
+                          )}
+                        </div>
                       ) : (
                         item.quantity
                       )}

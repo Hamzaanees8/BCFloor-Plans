@@ -9,6 +9,7 @@ export interface OrderData {
     property_location: string;
     amount: string;
     payment_status: string;
+    public_media_access_allowed?: boolean;
     created_at: string;
     updated_at: string;
     order_status: string;

@@ -483,6 +483,48 @@ export default function OrderBillingModal({
         ((typeof l.link === "string" && l.link.trim() !== "") ||
           ((l.link === null || l.link === undefined) &&
             Boolean(l.uuid || l.id))));
+    const hasAttachedDIYFeatureSheet = (svc: any) => {
+      const orderServices = Array.isArray(orderData?.services)
+        ? orderData.services
+        : [];
+      const orderServiceUuid = svc.order_service_uuid || svc.uuid;
+      let matchingServices = orderServiceUuid
+        ? orderServices.filter(
+            (orderService: any) =>
+              String(orderService.uuid) === String(orderServiceUuid),
+          )
+        : [];
+
+      if (matchingServices.length === 0 && svc.service_id != null) {
+        matchingServices = orderServices.filter(
+          (orderService: any) =>
+            String(orderService.service_id ?? orderService.service?.id) ===
+            String(svc.service_id),
+        );
+      }
+
+      if (matchingServices.length === 0) {
+        matchingServices = [svc];
+      }
+
+      return matchingServices.some((orderService: any) => {
+        const serviceType = String(
+          orderService.service?.type || orderService.service_type || "",
+        ).toLowerCase();
+        const isDIYPrintService =
+          serviceType === "flyer" || serviceType === "tabloid";
+        const hasAttachedSheet = Boolean(
+          orderService.feature_sheet_id ||
+          orderService.feature_sheet_uuid ||
+          orderService.feature_sheet?.id ||
+          orderService.feature_sheet?.uuid ||
+          orderService.featureSheet?.id ||
+          orderService.featureSheet?.uuid,
+        );
+
+        return isDIYPrintService && hasAttachedSheet;
+      });
+    };
 
     const servicesWithoutMedia =
       userType === "agent" && filesData
@@ -496,6 +538,7 @@ export default function OrderBillingModal({
             ) {
               return false;
             }
+            if (hasAttachedDIYFeatureSheet(svc)) return false;
             const svcId = svc.service_id;
             const matchItem = (f: any) =>
               f.service?.id === svcId ||
@@ -532,6 +575,7 @@ export default function OrderBillingModal({
             ) {
               return false;
             }
+            if (hasAttachedDIYFeatureSheet(svc)) return false;
             const svcId = svc.service_id;
             const matchItem = (f: any) =>
               f.service?.id === svcId ||
@@ -556,7 +600,8 @@ export default function OrderBillingModal({
 
     // For Admin on split orders, collect one main/consolidated invoice per agent (Main + Co-Agent)
     const adminMainInvoices = (() => {
-      if (!orderHasSplits) return targetOrderInvoice ? [targetOrderInvoice] : [];
+      if (!orderHasSplits)
+        return targetOrderInvoice ? [targetOrderInvoice] : [];
       const primaryMain = getBestTargetInvoice(
         rawInvoices,
         undefined,
@@ -625,8 +670,7 @@ export default function OrderBillingModal({
       orderHasSplits,
       adminMainInvoices,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [billing, invoices, currentUser, userType, filesData]);
+  }, [billing, invoices, currentUser, userType, filesData, orderData]);
 
   // Handle PDF Download
   const handleDownloadInvoice = async (inv: any) => {
@@ -650,7 +694,10 @@ export default function OrderBillingModal({
     targetService?: any,
   ) => {
     if (!billing) return;
-    if (userType === "agent" && orderCalculations?.servicesWithoutSelectedMedia?.length) {
+    if (
+      userType === "agent" &&
+      orderCalculations?.servicesWithoutSelectedMedia?.length
+    ) {
       const blocked = targetService
         ? orderCalculations.servicesWithoutSelectedMedia.some(
             (s: any) =>
@@ -674,7 +721,9 @@ export default function OrderBillingModal({
           serviceUuid:
             missingSvc?.service?.uuid ||
             missingSvc?.uuid ||
-            (missingSvc?.service_id ? String(missingSvc.service_id) : undefined),
+            (missingSvc?.service_id
+              ? String(missingSvc.service_id)
+              : undefined),
           serviceName: missingSvc?.service_name || missingSvc?.service?.name,
         });
         return;
@@ -1289,176 +1338,176 @@ export default function OrderBillingModal({
                       userType === "agent" &&
                       orderCalculations.payAllBlockedByMedia;
                     return (
-                  <div className="mt-4 pt-4 border-t border-gray-100 flex flex-wrap justify-between items-center gap-4 text-sm font-alexandria">
-                    <div className="flex flex-wrap gap-6">
-                      {!isAgentInProgress &&
-                        orderCalculations.packageDiscountVal > 0 && (
-                        <>
-                          <div>
-                            <span className="text-gray-500 block text-xs">
-                              Original Subtotal
-                            </span>
-                            <span className="font-semibold text-gray-500 line-through">
-                              {(
-                                orderCalculations.subtotalVal +
-                                orderCalculations.packageDiscountVal
-                              ).toLocaleString("en-US", {
-                                style: "currency",
-                                currency: "USD",
-                              })}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-gray-500 block text-xs">
-                              Discount{" "}
-                              {orderCalculations.packageName
-                                ? `(${orderCalculations.packageName})`
-                                : ""}
-                            </span>
-                            <span className="font-semibold text-emerald-600">
-                              -
-                              {orderCalculations.packageDiscountVal.toLocaleString(
-                                "en-US",
-                                {
-                                  style: "currency",
-                                  currency: "USD",
-                                },
-                              )}
-                            </span>
-                          </div>
-                        </>
-                      )}
-
-                      <div>
-                        <span className="text-gray-500 block text-xs">
-                          Subtotal
-                        </span>
-                        <span className="font-semibold text-gray-700">
-                          {isAgentInProgress
-                            ? "—"
-                            : orderCalculations.subtotalVal.toLocaleString(
-                                "en-US",
-                                {
-                                  style: "currency",
-                                  currency: "USD",
-                                },
-                              )}
-                        </span>
-                      </div>
-
-                      {orderCalculations.orderTaxDetails &&
-                      Object.keys(orderCalculations.orderTaxDetails).length >
-                        0 ? (
-                        Object.entries(orderCalculations.orderTaxDetails).map(
-                          ([taxKey, taxVal]: [string, any]) => {
-                            const rate =
-                              taxVal?.rate ?? orderCalculations.taxRate;
-                            const amt = parseFloat(taxVal?.amount || 0);
-                            return (
-                              <div key={taxKey}>
-                                <span className="text-gray-500 block text-xs">
-                                  {taxKey} ({rate}%)
-                                </span>
-                                <span className="font-semibold text-[#DC9600]">
-                                  {isAgentInProgress
-                                    ? "—"
-                                    : amt.toLocaleString("en-US", {
+                      <div className="mt-4 pt-4 border-t border-gray-100 flex flex-wrap justify-between items-center gap-4 text-sm font-alexandria">
+                        <div className="flex flex-wrap gap-6">
+                          {!isAgentInProgress &&
+                            orderCalculations.packageDiscountVal > 0 && (
+                              <>
+                                <div>
+                                  <span className="text-gray-500 block text-xs">
+                                    Original Subtotal
+                                  </span>
+                                  <span className="font-semibold text-gray-500 line-through">
+                                    {(
+                                      orderCalculations.subtotalVal +
+                                      orderCalculations.packageDiscountVal
+                                    ).toLocaleString("en-US", {
+                                      style: "currency",
+                                      currency: "USD",
+                                    })}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-gray-500 block text-xs">
+                                    Discount{" "}
+                                    {orderCalculations.packageName
+                                      ? `(${orderCalculations.packageName})`
+                                      : ""}
+                                  </span>
+                                  <span className="font-semibold text-emerald-600">
+                                    -
+                                    {orderCalculations.packageDiscountVal.toLocaleString(
+                                      "en-US",
+                                      {
                                         style: "currency",
                                         currency: "USD",
-                                      })}
-                                </span>
-                              </div>
-                            );
-                          },
-                        )
-                      ) : orderCalculations.taxRate > 0 ? (
-                        <div>
-                          <span className="text-gray-500 block text-xs">
-                            GST/HST ({orderCalculations.taxRate}%)
-                          </span>
-                          <span className="font-semibold text-[#DC9600]">
-                            {isAgentInProgress
-                              ? "—"
-                              : orderCalculations.taxAmount.toLocaleString(
-                                  "en-US",
-                                  {
-                                    style: "currency",
-                                    currency: "USD",
-                                  },
-                                )}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      <div>
-                        <span className="text-gray-500 block text-xs">
-                          Grand Total
-                          {isAgentInProgress ? " (Quote Approx.)" : ""}
-                        </span>
-                        <span className="font-bold text-gray-800">
-                          {orderCalculations.grandTotalVal.toLocaleString(
-                            "en-US",
-                            {
-                              style: "currency",
-                              currency: "USD",
-                            },
-                          )}
-                        </span>
-                      </div>
-
-                      <div>
-                        <span className="text-gray-500 block text-xs">
-                          Total Paid
-                        </span>
-                        <span className="font-semibold text-[#6BAE41]">
-                          {isAgentInProgress
-                            ? "—"
-                            : (orderCalculations.isOrderRefunded
-                                ? 0
-                                : orderCalculations.safeRowTotalPaid
-                              ).toLocaleString("en-US", {
-                                style: "currency",
-                                currency: "USD",
-                              })}
-                        </span>
-                      </div>
-
-                      {!isAgentInProgress &&
-                        orderCalculations.totalRefunded > 0 && (
-                        <div>
-                          <span className="text-gray-500 block text-xs">
-                            Total Refunded
-                          </span>
-                          <span className="font-semibold text-red-500">
-                            {orderCalculations.totalRefunded.toLocaleString(
-                              "en-US",
-                              {
-                                style: "currency",
-                                currency: "USD",
-                              },
+                                      },
+                                    )}
+                                  </span>
+                                </div>
+                              </>
                             )}
-                          </span>
-                        </div>
-                      )}
 
-                      <div>
-                        <span className="text-gray-500 block text-xs">
-                          Balance Due
-                        </span>
-                        <span className="font-bold text-[#E06D5E]">
-                          {isAgentInProgress
-                            ? "—"
-                            : orderCalculations.displayRemaining.toLocaleString(
+                          <div>
+                            <span className="text-gray-500 block text-xs">
+                              Subtotal
+                            </span>
+                            <span className="font-semibold text-gray-700">
+                              {isAgentInProgress
+                                ? "—"
+                                : orderCalculations.subtotalVal.toLocaleString(
+                                    "en-US",
+                                    {
+                                      style: "currency",
+                                      currency: "USD",
+                                    },
+                                  )}
+                            </span>
+                          </div>
+
+                          {orderCalculations.orderTaxDetails &&
+                          Object.keys(orderCalculations.orderTaxDetails)
+                            .length > 0 ? (
+                            Object.entries(
+                              orderCalculations.orderTaxDetails,
+                            ).map(([taxKey, taxVal]: [string, any]) => {
+                              const rate =
+                                taxVal?.rate ?? orderCalculations.taxRate;
+                              const amt = parseFloat(taxVal?.amount || 0);
+                              return (
+                                <div key={taxKey}>
+                                  <span className="text-gray-500 block text-xs">
+                                    {taxKey} ({rate}%)
+                                  </span>
+                                  <span className="font-semibold text-[#DC9600]">
+                                    {isAgentInProgress
+                                      ? "—"
+                                      : amt.toLocaleString("en-US", {
+                                          style: "currency",
+                                          currency: "USD",
+                                        })}
+                                  </span>
+                                </div>
+                              );
+                            })
+                          ) : orderCalculations.taxRate > 0 ? (
+                            <div>
+                              <span className="text-gray-500 block text-xs">
+                                GST/HST ({orderCalculations.taxRate}%)
+                              </span>
+                              <span className="font-semibold text-[#DC9600]">
+                                {isAgentInProgress
+                                  ? "—"
+                                  : orderCalculations.taxAmount.toLocaleString(
+                                      "en-US",
+                                      {
+                                        style: "currency",
+                                        currency: "USD",
+                                      },
+                                    )}
+                              </span>
+                            </div>
+                          ) : null}
+
+                          <div>
+                            <span className="text-gray-500 block text-xs">
+                              Grand Total
+                              {isAgentInProgress ? " (Quote Approx.)" : ""}
+                            </span>
+                            <span className="font-bold text-gray-800">
+                              {orderCalculations.grandTotalVal.toLocaleString(
                                 "en-US",
                                 {
                                   style: "currency",
                                   currency: "USD",
                                 },
                               )}
-                        </span>
+                            </span>
+                          </div>
+
+                          <div>
+                            <span className="text-gray-500 block text-xs">
+                              Total Paid
+                            </span>
+                            <span className="font-semibold text-[#6BAE41]">
+                              {isAgentInProgress
+                                ? "—"
+                                : (orderCalculations.isOrderRefunded
+                                    ? 0
+                                    : orderCalculations.safeRowTotalPaid
+                                  ).toLocaleString("en-US", {
+                                    style: "currency",
+                                    currency: "USD",
+                                  })}
+                            </span>
+                          </div>
+
+                          {!isAgentInProgress &&
+                            orderCalculations.totalRefunded > 0 && (
+                              <div>
+                                <span className="text-gray-500 block text-xs">
+                                  Total Refunded
+                                </span>
+                                <span className="font-semibold text-red-500">
+                                  {orderCalculations.totalRefunded.toLocaleString(
+                                    "en-US",
+                                    {
+                                      style: "currency",
+                                      currency: "USD",
+                                    },
+                                  )}
+                                </span>
+                              </div>
+                            )}
+
+                          <div>
+                            <span className="text-gray-500 block text-xs">
+                              Balance Due
+                            </span>
+                            <span className="font-bold text-[#E06D5E]">
+                              {isAgentInProgress
+                                ? "—"
+                                : orderCalculations.displayRemaining.toLocaleString(
+                                    "en-US",
+                                    {
+                                      style: "currency",
+                                      currency: "USD",
+                                    },
+                                  )}
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
                     );
                   })()}
 
@@ -1669,9 +1718,7 @@ export default function OrderBillingModal({
                         ? isPaidOrSucceeded(serviceTargetInvoice.status) ||
                           (parseFloat(serviceTargetInvoice.paid_amount || 0) >
                             0 &&
-                            parseFloat(
-                              serviceTargetInvoice.paid_amount || 0,
-                            ) >=
+                            parseFloat(serviceTargetInvoice.paid_amount || 0) >=
                               parseFloat(serviceTargetInvoice.total || 0) -
                                 0.01)
                         : false;
@@ -1924,96 +1971,113 @@ export default function OrderBillingModal({
                                   will be shown once media is ready.
                                 </p>
                               ) : (
-                              <div className="text-sm text-gray-600 space-y-0.5">
-                                <p>
-                                  Base Price:{" "}
-                                  <span className="font-medium text-gray-800">
-                                    {pricing.originalPrice &&
-                                    pricing.discountAmount &&
-                                    pricing.discountAmount > 0 ? (
-                                      <>
-                                        <span className="line-through text-gray-400 font-normal mr-1.5">
-                                          {pricing.originalPrice.toLocaleString(
-                                            "en-US",
-                                            {
-                                              style: "currency",
-                                              currency: "USD",
-                                            },
-                                          )}
-                                        </span>
-                                        <span>
-                                          {pricing.basePrice.toLocaleString(
-                                            "en-US",
-                                            {
-                                              style: "currency",
-                                              currency: "USD",
-                                            },
-                                          )}
-                                        </span>
-                                      </>
-                                    ) : (
-                                      pricing.basePrice.toLocaleString(
-                                        "en-US",
-                                        {
-                                          style: "currency",
-                                          currency: "USD",
-                                        },
-                                      )
-                                    )}
-                                  </span>
-                                  {pricing.discountAmount &&
-                                  pricing.discountAmount > 0 ? (
-                                    <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                      Discount: -
-                                      {pricing.discountAmount.toLocaleString(
-                                        "en-US",
-                                        {
-                                          style: "currency",
-                                          currency: "USD",
-                                        },
+                                <div className="text-sm text-gray-600 space-y-0.5">
+                                  <p>
+                                    Base Price:{" "}
+                                    <span className="font-medium text-gray-800">
+                                      {pricing.originalPrice &&
+                                      pricing.discountAmount &&
+                                      pricing.discountAmount > 0 ? (
+                                        <>
+                                          <span className="line-through text-gray-400 font-normal mr-1.5">
+                                            {pricing.originalPrice.toLocaleString(
+                                              "en-US",
+                                              {
+                                                style: "currency",
+                                                currency: "USD",
+                                              },
+                                            )}
+                                          </span>
+                                          <span>
+                                            {pricing.basePrice.toLocaleString(
+                                              "en-US",
+                                              {
+                                                style: "currency",
+                                                currency: "USD",
+                                              },
+                                            )}
+                                          </span>
+                                        </>
+                                      ) : (
+                                        pricing.basePrice.toLocaleString(
+                                          "en-US",
+                                          {
+                                            style: "currency",
+                                            currency: "USD",
+                                          },
+                                        )
                                       )}
                                     </span>
-                                  ) : null}
-                                  {orderHasSplits && (
-                                    <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 border border-blue-200">
-                                      {Math.round(currentSplitMultiplier * 100)}
-                                      % share
-                                    </span>
-                                  )}
-                                </p>
+                                    {pricing.discountAmount &&
+                                    pricing.discountAmount > 0 ? (
+                                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        Discount: -
+                                        {pricing.discountAmount.toLocaleString(
+                                          "en-US",
+                                          {
+                                            style: "currency",
+                                            currency: "USD",
+                                          },
+                                        )}
+                                      </span>
+                                    ) : null}
+                                    {orderHasSplits && (
+                                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 border border-blue-200">
+                                        {Math.round(
+                                          currentSplitMultiplier * 100,
+                                        )}
+                                        % share
+                                      </span>
+                                    )}
+                                  </p>
 
-                                {pricing.taxDetails &&
-                                Object.keys(pricing.taxDetails).length > 0 ? (
-                                  Object.entries(pricing.taxDetails).map(
-                                    ([taxKey, taxVal]: [string, any]) => {
-                                      const rate =
-                                        taxVal?.rate ?? pricing.appliedTaxRate;
-                                      const amt = parseFloat(
-                                        taxVal?.amount || 0,
-                                      );
-                                      return (
-                                        <p
-                                          key={taxKey}
-                                          className="text-xs text-gray-500"
-                                        >
-                                          {taxKey} ({rate}%):{" "}
-                                          <span className="font-medium">
-                                            {amt.toLocaleString("en-US", {
-                                              style: "currency",
-                                              currency: "USD",
-                                            })}
-                                          </span>
-                                        </p>
-                                      );
-                                    },
-                                  )
-                                ) : pricing.taxAmount > 0 ? (
-                                  <p className="text-xs text-gray-500">
-                                    {pricing.appliedTaxRate > 0
-                                      ? `Tax (${pricing.appliedTaxRate}%):`
-                                      : "Tax:"}{" "}
-                                    <span className="font-medium">
-                                      {pricing.taxAmount.toLocaleString(
+                                  {pricing.taxDetails &&
+                                  Object.keys(pricing.taxDetails).length > 0 ? (
+                                    Object.entries(pricing.taxDetails).map(
+                                      ([taxKey, taxVal]: [string, any]) => {
+                                        const rate =
+                                          taxVal?.rate ??
+                                          pricing.appliedTaxRate;
+                                        const amt = parseFloat(
+                                          taxVal?.amount || 0,
+                                        );
+                                        return (
+                                          <p
+                                            key={taxKey}
+                                            className="text-xs text-gray-500"
+                                          >
+                                            {taxKey} ({rate}%):{" "}
+                                            <span className="font-medium">
+                                              {amt.toLocaleString("en-US", {
+                                                style: "currency",
+                                                currency: "USD",
+                                              })}
+                                            </span>
+                                          </p>
+                                        );
+                                      },
+                                    )
+                                  ) : pricing.taxAmount > 0 ? (
+                                    <p className="text-xs text-gray-500">
+                                      {pricing.appliedTaxRate > 0
+                                        ? `Tax (${pricing.appliedTaxRate}%):`
+                                        : "Tax:"}{" "}
+                                      <span className="font-medium">
+                                        {pricing.taxAmount.toLocaleString(
+                                          "en-US",
+                                          {
+                                            style: "currency",
+                                            currency: "USD",
+                                          },
+                                        )}
+                                      </span>
+                                    </p>
+                                  ) : null}
+
+                                  <p className="text-[13px] font-semibold text-gray-700">
+                                    Total Price:{" "}
+                                    <span className="text-[#6BAE41]">
+                                      {pricing.totalPrice.toLocaleString(
                                         "en-US",
                                         {
                                           style: "currency",
@@ -2022,82 +2086,69 @@ export default function OrderBillingModal({
                                       )}
                                     </span>
                                   </p>
-                                ) : null}
 
-                                <p className="text-[13px] font-semibold text-gray-700">
-                                  Total Price:{" "}
-                                  <span className="text-[#6BAE41]">
-                                    {pricing.totalPrice.toLocaleString(
-                                      "en-US",
-                                      {
-                                        style: "currency",
-                                        currency: "USD",
-                                      },
-                                    )}
-                                  </span>
-                                </p>
+                                  {(() => {
+                                    const servicePaidAmount =
+                                      pricing.paidAmount ?? 0;
+                                    const serviceRefundedAmount =
+                                      pricing.refundedAmount ?? 0;
+                                    return (
+                                      <>
+                                        {servicePaidAmount > 0 && (
+                                          <p className="text-xs text-gray-600">
+                                            Amount Paid:{" "}
+                                            <span className="font-semibold text-[#6BAE41]">
+                                              {servicePaidAmount.toLocaleString(
+                                                "en-US",
+                                                {
+                                                  style: "currency",
+                                                  currency: "USD",
+                                                },
+                                              )}
+                                            </span>
+                                          </p>
+                                        )}
 
-                                {(() => {
-                                  const servicePaidAmount =
-                                    pricing.paidAmount ?? 0;
-                                  const serviceRefundedAmount =
-                                    pricing.refundedAmount ?? 0;
-                                  return (
-                                    <>
-                                      {servicePaidAmount > 0 && (
-                                        <p className="text-xs text-gray-600">
-                                          Amount Paid:{" "}
-                                          <span className="font-semibold text-[#6BAE41]">
-                                            {servicePaidAmount.toLocaleString(
-                                              "en-US",
-                                              {
-                                                style: "currency",
-                                                currency: "USD",
-                                              },
-                                            )}
-                                          </span>
-                                        </p>
-                                      )}
-
-                                      {serviceRefundedAmount > 0 && (
-                                        <p className="text-xs text-gray-600">
-                                          Amount Refunded:{" "}
-                                          <span className="font-semibold text-red-500">
-                                            {serviceRefundedAmount.toLocaleString(
-                                              "en-US",
-                                              {
-                                                style: "currency",
-                                                currency: "USD",
-                                              },
-                                            )}
-                                          </span>
-                                        </p>
-                                      )}
-                                    </>
-                                  );
-                                })()}
-                              </div>
+                                        {serviceRefundedAmount > 0 && (
+                                          <p className="text-xs text-gray-600">
+                                            Amount Refunded:{" "}
+                                            <span className="font-semibold text-red-500">
+                                              {serviceRefundedAmount.toLocaleString(
+                                                "en-US",
+                                                {
+                                                  style: "currency",
+                                                  currency: "USD",
+                                                },
+                                              )}
+                                            </span>
+                                          </p>
+                                        )}
+                                      </>
+                                    );
+                                  })()}
+                                </div>
                               )}
 
                               {/* Scheduled slot strip */}
-                              {!(isServiceInProgress && userType === "agent") && (() => {
-                                const serviceSlot = billing.slots.find(
-                                  (s) => s.service_id === service.service_id,
-                                );
-                                if (!serviceSlot) return null;
-                                return (
-                                  <div className="mt-2 text-xs text-gray-500 bg-gray-50 p-2 rounded border border-gray-100 flex flex-wrap gap-x-4">
-                                    <div>
-                                      <span className="font-semibold">
-                                        Scheduled:
-                                      </span>{" "}
-                                      {formatOrderDate(serviceSlot.slot_date)}{" "}
-                                      at {serviceSlot.start_time} -{" "}
-                                      {serviceSlot.end_time}
+                              {!(isServiceInProgress && userType === "agent") &&
+                                (() => {
+                                  const serviceSlot = billing.slots.find(
+                                    (s) => s.service_id === service.service_id,
+                                  );
+                                  if (!serviceSlot) return null;
+                                  return (
+                                    <div className="mt-2 text-xs text-gray-500 bg-gray-50 p-2 rounded border border-gray-100 flex flex-wrap gap-x-4">
+                                      <div>
+                                        <span className="font-semibold">
+                                          Scheduled:
+                                        </span>{" "}
+                                        {formatOrderDate(serviceSlot.slot_date)}{" "}
+                                        at {serviceSlot.start_time} -{" "}
+                                        {serviceSlot.end_time}
+                                      </div>
                                     </div>
-                                  </div>
-                                );
-                              })()}
+                                  );
+                                })()}
 
                               {/* Service-specific invoice link */}
                               {service.related_invoices &&

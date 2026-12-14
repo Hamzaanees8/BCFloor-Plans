@@ -18,6 +18,8 @@ interface UploadParams {
     selectedAudioTrack: string;
     heroType?: "slideshow" | "single_photo" | "video";
     heroVideoUuid?: string;
+    autoPlay?: boolean;
+    realtorBranding?: boolean;
     panAdjust?: boolean;
     changedFiles?: Files[]; // Only for update
     isUpdate: boolean;
@@ -60,6 +62,8 @@ export function GlobalFileUploadProvider({ children }: { children: ReactNode }) 
             selectedAudioTrack,
             heroType,
             heroVideoUuid,
+            autoPlay,
+            realtorBranding,
             panAdjust,
             changedFiles,
             isUpdate
@@ -109,7 +113,9 @@ export function GlobalFileUploadProvider({ children }: { children: ReactNode }) 
                     progressCallback,
                     heroType,
                     heroVideoUuid,
-                    panAdjust
+                    panAdjust,
+                    autoPlay,
+                    realtorBranding
                 );
             } else if (orderUuid) {
                 response = await UploadFilesData(
@@ -124,7 +130,9 @@ export function GlobalFileUploadProvider({ children }: { children: ReactNode }) 
                     progressCallback,
                     heroType,
                     heroVideoUuid,
-                    panAdjust
+                    panAdjust,
+                    autoPlay,
+                    realtorBranding
                 );
             } else {
                 throw new Error("Missing orderUuid or filesDataUuid");

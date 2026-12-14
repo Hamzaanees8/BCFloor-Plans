@@ -20,6 +20,7 @@ import {
   Copy,
   Eye,
   Loader2,
+  Download,
 } from 'lucide-react';
 import type { PrintRequest } from '@/app/dashboard/admin/print-requests/print-requests';
 
@@ -203,13 +204,17 @@ export default function MobilePrintRequestsList({
                   </div>
                 </div>
 
-                {/* Template Info & Actions */}
-                <div className="flex items-center justify-between pt-2 border-t border-gray-100 mt-1">
-                  <span className="text-xs text-gray-500 flex items-center gap-1">
-                    <FileText className="h-3.5 w-3.5 text-gray-400" />
-                    {req.feature_sheet?.template_key || 'Standard Template'}
+                {/* Template / PDF Info & Actions */}
+                <div className="flex items-center justify-between pt-2 border-t border-gray-100 mt-1 gap-2">
+                  <span className="text-xs text-gray-500 flex items-center gap-1 truncate">
+                    <FileText className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                    <span className="truncate">
+                      {req.tour_file
+                        ? (req.tour_file.name || 'Design & Print PDF')
+                        : (req.feature_sheet?.template_key || 'Standard Template')}
+                    </span>
                   </span>
-                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -220,7 +225,24 @@ export default function MobilePrintRequestsList({
                       View
                     </Button>
 
-                    {(req.feature_sheet?.order_id || req.order_uuid) && req.feature_sheet?.uuid && (
+                    {req.tour_file?.url ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs text-emerald-700 hover:bg-emerald-50 border-emerald-200 shrink-0"
+                        asChild
+                      >
+                        <a
+                          href={req.tour_file.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={req.tour_file.name || 'Approved_Print.pdf'}
+                        >
+                          <Download className="w-3 h-3 mr-1" />
+                          PDF
+                        </a>
+                      </Button>
+                    ) : (req.feature_sheet?.order_id || req.order_uuid) && req.feature_sheet?.uuid ? (
                       <Button
                         variant="outline"
                         size="sm"
@@ -235,7 +257,7 @@ export default function MobilePrintRequestsList({
                           Preview
                         </a>
                       </Button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               </div>

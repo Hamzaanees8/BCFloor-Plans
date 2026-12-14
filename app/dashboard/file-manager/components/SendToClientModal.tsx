@@ -18,12 +18,21 @@ import {
   Send,
   X,
   FileCheck,
+  Clock,
+  History,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { SendMediaToClient } from "../file-manager";
 import ActionNotificationPrompt from "@/components/ActionNotificationPrompt";
 import RuntimeEmailEditorModal from "@/components/RuntimeEmailEditorModal";
 import { RecipientRole } from "@/app/dashboard/global-settings/templates";
+import {
+  formatDeliveryDate,
+  getServiceDeliveryStatus,
+  MediaDeliveryRecord,
+} from "./sendToClientStatus";
 
 interface SendToClientModalProps {
   open: boolean;
@@ -33,7 +42,7 @@ interface SendToClientModalProps {
   currentBookedService?: any;
   filesData: any;
   onApproveAllMedia: () => Promise<void>;
-  onSuccess?: () => void;
+  onSuccess?: (delivery?: MediaDeliveryRecord) => void;
   onAddSquareFootage?: () => void;
 }
 
@@ -57,6 +66,10 @@ export default function SendToClientModal({
   const [targetEmailRoles, setTargetEmailRoles] = useState<RecipientRole[]>([
     "agent",
   ]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [latestDelivery, setLatestDelivery] = useState<
+    MediaDeliveryRecord | undefined
+  >(undefined);
 
   // Reset internal states whenever modal opens or service changes
   useEffect(() => {
@@ -65,8 +78,21 @@ export default function SendToClientModal({
       setIsApproving(false);
       setIsSending(false);
       setCustomMessage("");
+      setShowHistory(false);
+      setLatestDelivery(undefined);
     }
   }, [open, currentService?.uuid]);
+
+  const deliveryStatus = useMemo(
+    () =>
+      getServiceDeliveryStatus({
+        orderData,
+        currentService,
+        currentBookedService,
+        filesData,
+      }),
+    [orderData, currentService, currentBookedService, filesData],
+  );
 
   // Compute approved and unapproved counts
   const { approvedCount, unapprovedCount, totalCount } = useMemo(() => {
@@ -243,7 +269,7 @@ export default function SendToClientModal({
 
     setIsSending(true);
     try {
-      await SendMediaToClient(
+      const res = await SendMediaToClient(
         {
           order_uuid: orderData.uuid,
           service_uuid: currentService?.uuid,
@@ -254,6 +280,7 @@ export default function SendToClientModal({
         token,
       );
 
+      setLatestDelivery(res?.data?.delivery);
       setShowNotifyPrompt(true);
     } catch (err: any) {
       console.error("Failed to send media to client:", err);
@@ -309,6 +336,99 @@ export default function SendToClientModal({
 
           {/* Content Body */}
           <div className="p-6 space-y-4">
+            {/* Per-Service Delivery Status & History Banner */}
+            {deliveryStatus.sendCount > 0 && (
+              <div
+                className={`p-3.5 rounded-[10px] border text-[12.5px] ${
+                  deliveryStatus.state === "new_media"
+                    ? "bg-amber-50/90 border-amber-300 text-amber-900"
+                    : "bg-emerald-50/80 border-emerald-200 text-emerald-900"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    {deliveryStatus.state === "new_media" ? (
+                      <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    )}
+                    <div>
+                      <p className="font-bold text-[13px]">
+                        {deliveryStatus.state === "new_media"
+                          ? `Previously Sent (${deliveryStatus.sendCount}x) — New Media Added`
+                          : `Media Already Sent to Client (${deliveryStatus.sendCount}x)`}
+                      </p>
+                      {deliveryStatus.lastDelivery && (
+                        <p className="text-[11.5px] mt-0.5 opacity-90">
+                          Last sent on{" "}
+                          <span className="font-semibold">
+                            {formatDeliveryDate(
+                              deliveryStatus.lastDelivery.sent_at,
+                            )}
+                          </span>
+                          {deliveryStatus.lastDelivery.sent_by_name
+                            ? ` by ${deliveryStatus.lastDelivery.sent_by_name}`
+                            : ""}
+                          {deliveryStatus.lastDelivery.sent_by_role
+                            ? ` (${deliveryStatus.lastDelivery.sent_by_role})`
+                            : ""}
+                          .
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-semibold underline shrink-0 cursor-pointer hover:opacity-80"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>History ({deliveryStatus.sendCount})</span>
+                    {showHistory ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                {showHistory && (
+                  <div className="mt-2.5 pt-2.5 border-t border-black/10 space-y-2 max-h-[150px] overflow-y-auto pr-1">
+                    {deliveryStatus.history.map((item, idx) => (
+                      <div
+                        key={`${item.sent_at}-${idx}`}
+                        className="flex items-start justify-between gap-2 text-[11.5px] bg-white/70 rounded-md px-2.5 py-1.5 border border-black/5"
+                      >
+                        <div>
+                          <p className="font-semibold text-gray-800">
+                            {formatDeliveryDate(item.sent_at)}
+                          </p>
+                          <p className="text-gray-600">
+                            Sent by{" "}
+                            <span className="font-medium">
+                              {item.sent_by_name || "Unknown"}
+                            </span>
+                            {item.sent_by_role
+                              ? ` (${item.sent_by_role})`
+                              : ""}
+                          </p>
+                          {item.custom_message && (
+                            <p className="text-gray-500 italic mt-0.5">
+                              &ldquo;{item.custom_message}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                        <span className="shrink-0 rounded-full bg-gray-100 border border-gray-200 px-2 py-0.5 text-[10.5px] font-medium text-gray-700">
+                          {item.media_count ?? 0} item
+                          {item.media_count === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Target Service & Agent Summary Card */}
             <div className="p-3.5 bg-gray-50 rounded-[10px] border border-gray-200 text-[13px] space-y-1.5">
               <div className="flex items-center justify-between">
@@ -701,7 +821,13 @@ export default function SendToClientModal({
                   ) : (
                     <>
                       <Send className="w-4 h-4" />
-                      <span>Send To Client</span>
+                      <span>
+                        {deliveryStatus.state === "sent"
+                          ? "Re-send to Client"
+                          : deliveryStatus.state === "new_media"
+                            ? "Send Update to Client"
+                            : "Send To Client"}
+                      </span>
                     </>
                   )}
                 </Button>
@@ -717,7 +843,7 @@ export default function SendToClientModal({
         onOpenChange={(val) => {
           setShowNotifyPrompt(val);
           if (!val && !showEmailModal) {
-            onSuccess?.();
+            onSuccess?.(latestDelivery);
             onOpenChange(false);
           }
         }}
@@ -739,7 +865,7 @@ export default function SendToClientModal({
         onSkip={() => {
           setShowNotifyPrompt(false);
           toast.success("Media sent to client.");
-          onSuccess?.();
+          onSuccess?.(latestDelivery);
           onOpenChange(false);
         }}
       />
@@ -750,7 +876,7 @@ export default function SendToClientModal({
           open={showEmailModal}
           onClose={() => {
             setShowEmailModal(false);
-            onSuccess?.();
+            onSuccess?.(latestDelivery);
             onOpenChange(false);
           }}
           eventType="media_uploaded"
@@ -779,7 +905,7 @@ export default function SendToClientModal({
           }}
           onComplete={() => {
             setShowEmailModal(false);
-            onSuccess?.();
+            onSuccess?.(latestDelivery);
             onOpenChange(false);
           }}
         />

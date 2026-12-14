@@ -40,6 +40,7 @@ export type Order = {
     order_status: string;
     split_invoice: boolean;
     payment_status: string;
+    public_media_access_allowed?: boolean;
     created_at: string;
     updated_at: string;
     agent: Agent;

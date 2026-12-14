@@ -506,6 +506,12 @@ export default function PrintRequestModal({
         if (preBookedIdx !== -1) {
           allServices[preBookedIdx] = {
             ...allServices[preBookedIdx],
+            ...(!isPaidPreBooked && selectedOptionUuid
+              ? {
+                  option_id: selectedOptionUuid,
+                  amount: Number(selectedOption?.amount ?? currentPreBooked.amount ?? 0),
+                }
+              : {}),
             custom: sheetCustomName,
             feature_sheet_id: targetFeatureSheetId,
             feature_sheet_uuid: resolvedFsUuid,

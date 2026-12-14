@@ -140,7 +140,9 @@ export type FilesData = {
     transitions: string;
     background_audio: string;
     auto_play: boolean | string | number;
+    auto_play_configured?: boolean | string | number;
     video_overlay: boolean | string | number;
+    realtor_branding?: boolean | string | number;
     hero_type?: "slideshow" | "single_photo" | "video";
     hero_video_uuid?: string;
     pan_adjust?: boolean | string | number;
@@ -308,8 +310,14 @@ type FileManagerContextType = {
   selectedAudioTrack: string | undefined;
   setSelectedAudioTrack: Dispatch<SetStateAction<string | undefined>>;
 
+  autoPlay: boolean;
+  setAutoPlay: Dispatch<SetStateAction<boolean>>;
+
   heroType: "slideshow" | "single_photo" | "video";
   setHeroType: Dispatch<SetStateAction<"slideshow" | "single_photo" | "video">>;
+
+  realtorBranding: boolean | undefined;
+  setRealtorBranding: Dispatch<SetStateAction<boolean | undefined>>;
 
   heroVideoUuid: string | undefined;
   setHeroVideoUuid: Dispatch<SetStateAction<string | undefined>>;
@@ -582,8 +590,10 @@ export const FileManagerProvider = ({ children }: { children: ReactNode }) => {
   const [selectedAudioTrack, setSelectedAudioTrack] = useState<
     string | undefined
   >("none");
+  const [autoPlay, setAutoPlay] = useState<boolean>(true);
   const [heroType, setHeroType] = useState<"slideshow" | "single_photo" | "video">("slideshow");
   const [heroVideoUuid, setHeroVideoUuid] = useState<string | undefined>(undefined);
+  const [realtorBranding, setRealtorBranding] = useState<boolean | undefined>(undefined);
   const [panAdjust, setPanAdjust] = useState<boolean>(true);
   const [filesData, setFilesData] = useState<FilesData | null>(null);
   const [featureSheets, setFeatureSheets] = useState<FeatureSheetResponse[]>(
@@ -645,8 +655,31 @@ export const FileManagerProvider = ({ children }: { children: ReactNode }) => {
       if (ss?.hero_type) {
         setHeroType(ss.hero_type);
       }
+      const autoPlayConfigured =
+        ss?.auto_play_configured === true ||
+        ss?.auto_play_configured === 1 ||
+        ss?.auto_play_configured === "1" ||
+        ss?.auto_play_configured === "true";
+      if (autoPlayConfigured) {
+        setAutoPlay(
+          ss.auto_play === true ||
+            ss.auto_play === 1 ||
+            ss.auto_play === "1" ||
+            ss.auto_play === "true",
+        );
+      }
       if (ss?.hero_video_uuid !== undefined) {
         setHeroVideoUuid(ss.hero_video_uuid);
+      }
+      if (ss?.realtor_branding !== undefined) {
+        setRealtorBranding(
+          ss.realtor_branding === true ||
+            ss.realtor_branding === 1 ||
+            ss.realtor_branding === "1" ||
+            ss.realtor_branding === "true",
+        );
+      } else {
+        setRealtorBranding(true);
       }
       if (ss?.pan_adjust !== undefined) {
         const p = ss.pan_adjust;
@@ -763,8 +796,12 @@ export const FileManagerProvider = ({ children }: { children: ReactNode }) => {
       setAudioUrl,
       selectedAudioTrack,
       setSelectedAudioTrack,
+      autoPlay,
+      setAutoPlay,
       heroType,
       setHeroType,
+      realtorBranding,
+      setRealtorBranding,
       heroVideoUuid,
       setHeroVideoUuid,
       panAdjust,
@@ -828,7 +865,9 @@ export const FileManagerProvider = ({ children }: { children: ReactNode }) => {
       transition,
       audioUrl,
       selectedAudioTrack,
+      autoPlay,
       heroType,
+      realtorBranding,
       heroVideoUuid,
       panAdjust,
       formData,

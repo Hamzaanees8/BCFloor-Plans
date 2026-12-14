@@ -304,7 +304,9 @@ export async function UploadFilesData(
   onProgress?: (index: number, progress: number, status: 'pending' | 'uploading' | 'confirming' | 'complete' | 'error') => void,
   heroType?: "slideshow" | "single_photo" | "video",
   heroVideoUuid?: string,
-  panAdjust?: boolean
+  panAdjust?: boolean,
+  autoPlay?: boolean,
+  realtorBranding?: boolean
 ) {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -312,7 +314,11 @@ export async function UploadFilesData(
   const formData = new FormData();
   formData.append("order_id", orderUuid);
 
-  links.forEach((linkObj, index) => {
+  const validLinks = links.filter(
+    (linkObj) =>
+      typeof linkObj.link === "string" && linkObj.link.trim() !== "",
+  );
+  validLinks.forEach((linkObj, index) => {
     formData.append(`links[${index}][type]`, linkObj.type);
     formData.append(
       `links[${index}][service_id]`,
@@ -344,8 +350,14 @@ export async function UploadFilesData(
   formData.append("slide_show[slide_delay]", String(delay));
   formData.append("slide_show[transitions]", transition);
   formData.append("slide_show[background_audio]", selectedAudioTrack || "none");
-  formData.append("slide_show[auto_play]", String(0));
+  if (autoPlay !== undefined) {
+    formData.append("slide_show[auto_play]", autoPlay ? "1" : "0");
+    formData.append("slide_show[auto_play_configured]", "1");
+  }
   formData.append("slide_show[video_overlay]", String(0));
+  if (realtorBranding !== undefined) {
+    formData.append("slide_show[realtor_branding]", realtorBranding ? "1" : "0");
+  }
   if (heroType) {
     formData.append("slide_show[hero_type]", heroType);
   }
@@ -414,7 +426,9 @@ export async function UpdateFilesData(
   onProgress?: (index: number, progress: number, status: 'pending' | 'uploading' | 'confirming' | 'complete' | 'error') => void,
   heroType?: "slideshow" | "single_photo" | "video",
   heroVideoUuid?: string,
-  panAdjust?: boolean
+  panAdjust?: boolean,
+  autoPlay?: boolean,
+  realtorBranding?: boolean
 ) {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -637,7 +651,11 @@ export async function UpdateFilesData(
     );
   });
 
-  links.forEach((linkObj, index) => {
+  const validLinks = links.filter(
+    (linkObj) =>
+      typeof linkObj.link === "string" && linkObj.link.trim() !== "",
+  );
+  validLinks.forEach((linkObj, index) => {
     hasMetadataChanges = true;
     formData.append(`links[${index}][type]`, linkObj.type);
     formData.append(
@@ -678,6 +696,9 @@ export async function UpdateFilesData(
   ) {
     hasMetadataChanges = true;
   }
+  if (autoPlay !== undefined || realtorBranding !== undefined) {
+    hasMetadataChanges = true;
+  }
 
   if (!hasMetadataChanges) {
     // If we only uploaded files and didn't change metadata, return success with confirm result if available?
@@ -689,8 +710,14 @@ export async function UpdateFilesData(
   formData.append("slide_show[slide_delay]", String(delay));
   formData.append("slide_show[transitions]", transition);
   formData.append("slide_show[background_audio]", selectedAudioTrack || "none");
-  formData.append("slide_show[auto_play]", String(0));
+  if (autoPlay !== undefined) {
+    formData.append("slide_show[auto_play]", autoPlay ? "1" : "0");
+    formData.append("slide_show[auto_play_configured]", "1");
+  }
   formData.append("slide_show[video_overlay]", String(0));
+  if (realtorBranding !== undefined) {
+    formData.append("slide_show[realtor_branding]", realtorBranding ? "1" : "0");
+  }
   if (heroType) {
     formData.append("slide_show[hero_type]", heroType);
   }

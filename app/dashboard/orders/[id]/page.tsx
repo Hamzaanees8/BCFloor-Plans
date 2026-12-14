@@ -266,7 +266,176 @@ function Page() {
     }
   };
 
+  const getServiceDetailLabel = (sel: OrderService): string | null => {
+    const anySel = sel as any;
+    const catalogService = services?.find((s) => s.uuid === sel.service?.uuid);
+    const serviceName = (catalogService?.name || sel.service?.name || sel.optionName || "").toLowerCase();
+    const isPrintService =
+      serviceName.includes("feature sheet") ||
+      serviceName.includes("flyer") ||
+      serviceName.includes("tabloid") ||
+      serviceName.includes("print");
+
+    // 1. Active print request copies (most authoritative for feature sheets)
+    const printRequests =
+      anySel?.feature_sheet?.print_requests ||
+      anySel?.featureSheet?.print_requests ||
+      [];
+    if (Array.isArray(printRequests) && printRequests.length > 0) {
+      const activePr = [...printRequests]
+        .reverse()
+        .find((pr: any) => String(pr?.status || "").toLowerCase() !== "cancelled");
+      if (activePr && Number(activePr.copies) > 0) {
+        return `${Number(activePr.copies)} Copies`;
+      }
+    }
+
+    // 2. Explicit custom quantity or custom sqft
+    const customStr = String(sel.custom || "").trim();
+    const customQtyMatch = customStr.match(/^\s*(\d+)\s*(?:units?|copies|pcs?)?\s*$/i);
+    if (customQtyMatch) {
+      const qty = parseInt(customQtyMatch[1], 10);
+      if (qty > 0) {
+        return isPrintService ? `${qty} Copies` : customStr;
+      }
+    }
+
+    // 3. Amount-matched catalog option if booked/invoice price differs from booked option's catalog amount
+    const bookedAmount = getOriginalPrice(sel) || parseFloat(String(sel.amount ?? "0")) || 0;
+    const productOptions: any[] = catalogService?.product_options || [];
+    const bookedCatalogOption = productOptions.find(
+      (opt: any) =>
+        (sel.option?.uuid && opt.uuid === sel.option.uuid) ||
+        (sel.option_id && String(opt.id) === String(sel.option_id)),
+    );
+    const bookedCatalogAmount = bookedCatalogOption
+      ? parseFloat(String(bookedCatalogOption.amount ?? "0")) || 0
+      : 0;
+    const amountMatchedOption =
+      bookedAmount > 0 &&
+      bookedCatalogOption &&
+      Math.abs(bookedCatalogAmount - bookedAmount) > 0.01
+        ? productOptions.find(
+            (opt: any) =>
+              Math.abs((parseFloat(String(opt.amount ?? "0")) || 0) - bookedAmount) <= 0.01,
+          )
+        : undefined;
+
+    const effectiveOption = amountMatchedOption || sel.option;
+    const optionTitle = (effectiveOption?.title || sel.optionName || "").trim();
+    const sqFt = Number(orderData?.property?.square_footage || 0);
+
+    // 4. Per-sqft rate option: show option title + property square footage
+    const isSqFtRateOption =
+      effectiveOption &&
+      (!effectiveOption.sq_ft_range || String(effectiveOption.sq_ft_range).trim() === "") &&
+      effectiveOption.sq_ft_rate &&
+      parseFloat(String(effectiveOption.sq_ft_rate)) > 0;
+
+    if (optionTitle) {
+      if (isSqFtRateOption && sqFt > 0 && !/sq\s*ft|sqft/i.test(optionTitle)) {
+        return `${optionTitle} (${sqFt.toLocaleString()} sq ft)`;
+      }
+      if (
+        effectiveOption?.quantity &&
+        effectiveOption.quantity > 1 &&
+        !/\d+/.test(optionTitle)
+      ) {
+        return `${optionTitle} (${effectiveOption.quantity})`;
+      }
+      return optionTitle;
+    }
+
+    if (effectiveOption?.quantity && effectiveOption.quantity > 0) {
+      return isPrintService
+        ? `${effectiveOption.quantity} Copies`
+        : `Qty: ${effectiveOption.quantity}`;
+    }
+
+    if (customStr) {
+      return customStr;
+    }
+
+    return null;
+  };
+
+  const getInvoiceServiceItemPrice = (sel: OrderService): number | null => {
+    if (!Array.isArray(invoices) || invoices.length === 0) return null;
+    const activeInvoices = invoices.filter(
+      (inv: any) => !isVoidOrCancelled(inv?.status) && !isRenewalInvoice(inv),
+    );
+    if (activeInvoices.length === 0) return null;
+
+    const svcName = (sel.service?.name || sel.optionName || "").toLowerCase().trim();
+    const isDiscountLine = (it: any) =>
+      parseFloat(String(it?.amount ?? "0")) < 0 ||
+      Boolean(it?.meta?.type && String(it.meta.type).includes("discount")) ||
+      (it?.description || "").toLowerCase().includes("discount");
+
+    const matchesService = (it: any) => {
+      if (isDiscountLine(it)) return false;
+      const itemOsUuid = it.order_service?.uuid || it.orderService?.uuid || it.order_service_uuid;
+      const itemOsId = it.order_service_id || it.order_service?.id || it.orderService?.id;
+      const itemSvcId = it.order_service?.service_id || it.orderService?.service_id || it.service_id;
+      if (sel.uuid && itemOsUuid && itemOsUuid === sel.uuid) return true;
+      if (sel.id && itemOsId != null && String(itemOsId) === String(sel.id)) return true;
+      if (sel.service?.id && itemSvcId != null && String(itemSvcId) === String(sel.service.id)) return true;
+      if (svcName && it.description && it.description.toLowerCase().trim() === svcName) return true;
+      return false;
+    };
+
+    const matchingInvs = activeInvoices.filter(
+      (inv: any) => Array.isArray(inv?.items) && inv.items.some(matchesService),
+    );
+    if (matchingInvs.length === 0) return null;
+
+    // Group by agent so split invoices sum to 100% without double-counting consolidated + single-service invoices
+    const agentMap = new Map<string, any[]>();
+    matchingInvs.forEach((inv: any) => {
+      const key =
+        inv.agent?.uuid || inv.agent_uuid
+          ? `uuid:${inv.agent?.uuid || inv.agent_uuid}`
+          : inv.agent?.email || inv.email
+            ? `email:${(inv.agent?.email || inv.email).toLowerCase()}`
+            : inv.agent_type
+              ? `type:${inv.agent_type}`
+              : `inv:${inv.id || inv.uuid}`;
+      if (!agentMap.has(key)) agentMap.set(key, []);
+      agentMap.get(key)!.push(inv);
+    });
+
+    let total = 0;
+    let found = false;
+    agentMap.forEach((agentInvs) => {
+      const singleSvc = agentInvs.find(
+        (inv: any) =>
+          !inv.notes?.toLowerCase().includes("consolidated") ||
+          inv.items?.filter((it: any) => !isDiscountLine(it)).length === 1,
+      );
+      const chosen = singleSvc || agentInvs[0];
+      const matchedItems = (chosen?.items || []).filter(matchesService);
+      if (matchedItems.length > 0) {
+        const amt = matchedItems.reduce((sum: number, it: any) => {
+          const val = parseFloat(String(it.amount ?? "")) ||
+            (parseFloat(String(it.quantity ?? 1)) || 1) * (parseFloat(String(it.unit_price ?? 0)) || 0);
+          return sum + val;
+        }, 0);
+        if (amt > 0) {
+          total += amt;
+          found = true;
+        }
+      }
+    });
+
+    return found ? total : null;
+  };
+
   const getOriginalPrice = (sel: OrderService) => {
+    const invoicePrice = getInvoiceServiceItemPrice(sel);
+    if (invoicePrice !== null && invoicePrice > 0) {
+      return invoicePrice;
+    }
+
     const squareFootage = Number(orderData?.property?.square_footage || 0);
     const catalogService = services?.find((s) => s.uuid === sel.service?.uuid);
 
@@ -1693,12 +1862,25 @@ function Page() {
                     </span>
                     <span />
                   </p>
+                  {Number(orderData?.property?.square_footage) > 0 && (
+                    <p className="grid grid-cols-[1fr_auto_100px] gap-x-4 items-center">
+                      <span>Square Footage</span>
+                      <span className="text-right whitespace-nowrap min-w-[70px]">
+                        {Number(orderData?.property?.square_footage).toLocaleString()} sq ft
+                      </span>
+                      <span />
+                    </p>
+                  )}
                   <div className="grid gap-[15px]">
                     {orderData?.services?.map((service) => {
                       const isCancelled = (service as any).status === "cancelled";
                       const isPaid =
                         service.payment_status?.toUpperCase() === "PAID";
                       const originalPrice = getOriginalPrice(service);
+                      const detailLabel = getServiceDetailLabel(service);
+                      const addOns = Array.isArray((service as any).add_ons)
+                        ? (service as any).add_ons
+                        : [];
 
                       const canCancel = showCancelButton && !isCancelled;
                       const canRemove =
@@ -1713,24 +1895,36 @@ function Page() {
                           key={service.id}
                           className={`grid grid-cols-[1fr_auto_100px] gap-x-4 items-center group relative ${isCancelled ? "opacity-60" : ""}`}
                         >
-                          <div className={`flex items-center gap-2 min-w-0 ${isCancelled ? "line-through text-gray-500" : ""}`}>
-                            <span className="truncate">
-                              {service.service?.name ||
-                                service.optionName ||
-                                "Unknown Service"}
-                            </span>
-                            {isCancelled ? (
-                              <span className="text-[11px] bg-red-100 text-red-600 border border-red-200 px-2.5 py-0.5 rounded-full font-medium no-underline shrink-0">
-                                Cancelled
+                          <div className="min-w-0">
+                            <div className={`flex items-center gap-2 min-w-0 ${isCancelled ? "line-through text-gray-500" : ""}`}>
+                              <span className="truncate">
+                                {service.service?.name ||
+                                  service.optionName ||
+                                  "Unknown Service"}
                               </span>
-                            ) : isPaid ? (
-                              <span className="text-[11px] bg-[#6BAE41] text-white px-2 py-0.5 rounded-full font-semibold uppercase shrink-0">
-                                Paid
-                              </span>
-                            ) : (
-                              <span className="text-[11px] bg-green-100 text-green-700 px-2.5 py-0.5 rounded-full font-medium shrink-0">
-                                Active
-                              </span>
+                              {isCancelled ? (
+                                <span className="text-[11px] bg-red-100 text-red-600 border border-red-200 px-2.5 py-0.5 rounded-full font-medium no-underline shrink-0">
+                                  Cancelled
+                                </span>
+                              ) : isPaid ? (
+                                <span className="text-[11px] bg-[#6BAE41] text-white px-2 py-0.5 rounded-full font-semibold uppercase shrink-0">
+                                  Paid
+                                </span>
+                              ) : (
+                                <span className="text-[11px] bg-green-100 text-green-700 px-2.5 py-0.5 rounded-full font-medium shrink-0">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            {detailLabel && (
+                              <p className={`text-[12px] text-[#8E8E8E] truncate mt-0.5 ${isCancelled ? "line-through" : ""}`}>
+                                {detailLabel}
+                              </p>
+                            )}
+                            {addOns.length > 0 && (
+                              <p className={`text-[11px] text-[#8E8E8E] truncate mt-0.5 ${isCancelled ? "line-through" : ""}`}>
+                                Add-ons: {addOns.map((a: any) => a.title).filter(Boolean).join(", ")}
+                              </p>
                             )}
                           </div>
 

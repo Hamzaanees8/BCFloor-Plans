@@ -8,11 +8,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Check, Copy, ClipboardCheck, Loader2, AlertTriangle, Send } from "lucide-react";
+import {
+  Check,
+  Copy,
+  ClipboardCheck,
+  Loader2,
+  AlertTriangle,
+} from "lucide-react";
 import { toast } from "sonner";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Services } from "../../services/page";
 import { useFileManagerContext } from "../FileManagerContext";
+import SendToClientButton from "./SendToClientButton";
 import ManualPayment from "./ManualPayment";
 import { useAppContext } from "@/app/context/AppContext";
 import { Order, OrderService } from "../../orders/page";
@@ -177,7 +184,8 @@ function FileTab2({
     if (!currentService) return false;
     return (
       l.service_id === currentService.uuid ||
-      (currentService.id && String(l.service_id) === String(currentService.id)) ||
+      (currentService.id &&
+        String(l.service_id) === String(currentService.id)) ||
       (l.service?.uuid && l.service.uuid === currentService.uuid) ||
       (l.service?.id && String(l.service.id) === String(currentService.id)) ||
       (!l.service_id && !l.service)
@@ -186,7 +194,8 @@ function FileTab2({
 
   const brandedLinkObj =
     links.find((l) => l.type === "branded" && isLinkMatch(l)) ||
-    (filesData?.links && filesData.links.find((l) => l.type === "branded" && isLinkMatch(l))) ||
+    (filesData?.links &&
+      filesData.links.find((l) => l.type === "branded" && isLinkMatch(l))) ||
     links.find((l) => l.type === "branded") ||
     (filesData?.links && filesData.links.find((l) => l.type === "branded"));
   const brandedLink = brandedLinkObj?.link || "";
@@ -194,7 +203,8 @@ function FileTab2({
 
   const unbrandedLinkObj =
     links.find((l) => l.type === "unbranded" && isLinkMatch(l)) ||
-    (filesData?.links && filesData.links.find((l) => l.type === "unbranded" && isLinkMatch(l))) ||
+    (filesData?.links &&
+      filesData.links.find((l) => l.type === "unbranded" && isLinkMatch(l))) ||
     links.find((l) => l.type === "unbranded") ||
     (filesData?.links && filesData.links.find((l) => l.type === "unbranded"));
   const unbrandedLink = unbrandedLinkObj?.link || "";
@@ -220,7 +230,8 @@ function FileTab2({
     orderData?.services.find(
       (service) =>
         service.service.uuid === currentService?.uuid ||
-        (currentService?.id && String(service.service_id) === String(currentService.id)),
+        (currentService?.id &&
+          String(service.service_id) === String(currentService.id)),
     );
 
   const hasExplicitRevoke =
@@ -258,7 +269,8 @@ function FileTab2({
         (Boolean(bookingToUse?.is_completed) &&
           Boolean(brandedApiLinkObj?.is_admin_approved));
       if (
-        (brandedApiLink || brandedApiExpiry) &&
+        typeof brandedApiLink === "string" &&
+        brandedApiLink.trim() !== "" &&
         !brandedApiLinkObj?.is_hidden &&
         canShowBranded
       ) {
@@ -296,7 +308,8 @@ function FileTab2({
         (Boolean(bookingToUse?.is_completed) &&
           Boolean(unbrandedApiLinkObj?.is_admin_approved));
       if (
-        (unbrandedApiLink || unbrandedApiExpiry) &&
+        typeof unbrandedApiLink === "string" &&
+        unbrandedApiLink.trim() !== "" &&
         !unbrandedApiLinkObj?.is_hidden &&
         canShowUnbranded
       ) {
@@ -420,56 +433,71 @@ function FileTab2({
     });
   };
 
-  const handleFilesChange = useCallback((selectedFiles: File[]) => {
-    if (userType === "agent") return;
-    if (selectedFiles.length === 0) return;
+  const handleFilesChange = useCallback(
+    (selectedFiles: File[]) => {
+      if (userType === "agent") return;
+      if (selectedFiles.length === 0) return;
 
-    const newFiles = selectedFiles.map((f) => ({
-      file: f,
-      upload: true,
-    }));
+      const newFiles = selectedFiles.map((f) => ({
+        file: f,
+        upload: true,
+      }));
 
-    setPreviewFiles((prev) => [...prev, ...newFiles]);
-  }, [userType, setPreviewFiles]);
+      setPreviewFiles((prev) => [...prev, ...newFiles]);
+    },
+    [userType, setPreviewFiles],
+  );
 
   const isFilesDragEvent = (e: DragEvent): boolean => {
     if (!e.dataTransfer) return false;
     const types = e.dataTransfer.types;
     if (!types) return false;
-    return Array.from(types).some((t) => t.toLowerCase() === 'files');
+    return Array.from(types).some((t) => t.toLowerCase() === "files");
   };
 
-  const handleDrop = useCallback((e: DragEvent) => {
-    dragCounter.current = 0;
-    if (userType === "agent" || !isFilesDragEvent(e)) {
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-
-    const droppedFiles = Array.from(e.dataTransfer?.files || []);
-    handleFilesChange(droppedFiles);
-  }, [userType, handleFilesChange]);
-
-  const handleDragEnter = useCallback((e: DragEvent) => {
-    if (userType === "agent" || !isFilesDragEvent(e)) return;
-    e.preventDefault();
-    dragCounter.current += 1;
-  }, [userType]);
-
-  const handleDragLeave = useCallback((e: DragEvent) => {
-    if (userType === "agent" || !isFilesDragEvent(e)) return;
-    e.preventDefault();
-    dragCounter.current -= 1;
-    if (dragCounter.current <= 0) {
+  const handleDrop = useCallback(
+    (e: DragEvent) => {
       dragCounter.current = 0;
-    }
-  }, [userType]);
+      if (userType === "agent" || !isFilesDragEvent(e)) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
 
-  const handleDragOver = useCallback((e: DragEvent) => {
-    if (userType === "agent" || !isFilesDragEvent(e)) return;
-    e.preventDefault();
-  }, [userType]);
+      const droppedFiles = Array.from(e.dataTransfer?.files || []);
+      handleFilesChange(droppedFiles);
+    },
+    [userType, handleFilesChange],
+  );
+
+  const handleDragEnter = useCallback(
+    (e: DragEvent) => {
+      if (userType === "agent" || !isFilesDragEvent(e)) return;
+      e.preventDefault();
+      dragCounter.current += 1;
+    },
+    [userType],
+  );
+
+  const handleDragLeave = useCallback(
+    (e: DragEvent) => {
+      if (userType === "agent" || !isFilesDragEvent(e)) return;
+      e.preventDefault();
+      dragCounter.current -= 1;
+      if (dragCounter.current <= 0) {
+        dragCounter.current = 0;
+      }
+    },
+    [userType],
+  );
+
+  const handleDragOver = useCallback(
+    (e: DragEvent) => {
+      if (userType === "agent" || !isFilesDragEvent(e)) return;
+      e.preventDefault();
+    },
+    [userType],
+  );
 
   useEffect(() => {
     window.addEventListener("dragenter", handleDragEnter);
@@ -538,7 +566,7 @@ function FileTab2({
                   {isPackageUpgrading ? (
                     <Skeleton className="h-4 w-20 inline-block align-middle" />
                   ) : (
-                    bookingToUse?.option?.title ?? "1 Link"
+                    (bookingToUse?.option?.title ?? "1 Link")
                   )}
                 </span>
               )}
@@ -570,17 +598,13 @@ function FileTab2({
                 userType === "assistant" ||
                 (userType === "vendor" && !reviewFilesEnabled)) &&
               onSendToClient && (
-                <Button
+                <SendToClientButton
                   onClick={onSendToClient}
-                  className={`bg-blue-600 hover:bg-blue-700 text-white flex justify-center items-center font-alexandria transition-all duration-300 shadow-sm ${
-                    isScrolled
-                      ? "h-[24px] min-w-[100px] w-fit px-2 text-[10px]"
-                      : "h-[26px] min-w-[120px] text-[10px] md:h-[32px] md:min-w-[140px] w-fit px-2 md:px-4 md:text-[12px]"
-                  }`}
-                >
-                  <Send className="mr-1.5 h-3.5 w-3.5" />
-                  Send To Client
-                </Button>
+                  orderData={orderData}
+                  currentService={currentService}
+                  currentBookedService={currentBookedService}
+                  isScrolled={isScrolled}
+                />
               )}
 
             {userType === "admin" && (
@@ -599,20 +623,23 @@ function FileTab2({
                     ).toFixed(2)}
                   </p>
                   <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                    {gstRate
-                      ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                      : isPackageUpgrading ? (
-                          <Skeleton className="h-3 w-10 inline-block align-middle" />
-                        ) : (
-                          `${bookingToUse?.option?.quantity || 1} Link`
-                        )}
+                    {gstRate ? (
+                      `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                    ) : isPackageUpgrading ? (
+                      <Skeleton className="h-3 w-10 inline-block align-middle" />
+                    ) : (
+                      `${bookingToUse?.option?.quantity || 1} Link`
+                    )}
                   </p>
                 </div>
                 <Button
                   onClick={async () => {
                     setIsOpeningInvoice(true);
                     try {
-                      await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
+                      await onOpenInvoice?.(
+                        currentService?.name,
+                        bookingToUse?.uuid,
+                      );
                     } finally {
                       setIsOpeningInvoice(false);
                     }
@@ -636,12 +663,14 @@ function FileTab2({
                   {isOpeningInvoice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : bookingToUse?.payment_status === "REFUNDED" ||
-                  orderData?.payment_status === "REFUNDED"
-                    ? "REFUNDED"
-                    : bookingToUse?.payment_status == "PAID" ||
-                        orderData?.payment_status === "PAID"
-                      ? "PAID"
-                      : "UNPAID"}
+                    orderData?.payment_status === "REFUNDED" ? (
+                    "REFUNDED"
+                  ) : bookingToUse?.payment_status == "PAID" ||
+                    orderData?.payment_status === "PAID" ? (
+                    "PAID"
+                  ) : (
+                    "UNPAID"
+                  )}
                 </Button>
               </div>
             )}
@@ -667,25 +696,35 @@ function FileTab2({
                     ).toFixed(2)}
                   </p>
                   <p className="text-[#7D7D7D] text-[9px] md:text-[10px] leading-none">
-                    {gstRate
-                      ? `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
-                      : isPackageUpgrading ? (
-                          <Skeleton className="h-3 w-10 inline-block align-middle" />
-                        ) : (
-                          `${bookingToUse?.option?.quantity || 1} Link`
-                        )}
+                    {gstRate ? (
+                      `incl. $${(parseFloat(bookingToUse?.option?.amount || "0") * gstRate).toFixed(2)} GST`
+                    ) : isPackageUpgrading ? (
+                      <Skeleton className="h-3 w-10 inline-block align-middle" />
+                    ) : (
+                      `${bookingToUse?.option?.quantity || 1} Link`
+                    )}
                   </p>
                 </div>
                 <Button
                   onClick={async () => {
                     setIsOpeningInvoice(true);
                     try {
-                      await onOpenInvoice?.(currentService?.name, bookingToUse?.uuid);
+                      await onOpenInvoice?.(
+                        currentService?.name,
+                        bookingToUse?.uuid,
+                      );
                     } finally {
                       setIsOpeningInvoice(false);
                     }
                   }}
-                  disabled={isOpeningInvoice || (!bookingToUse?.is_completed && bookingToUse?.payment_status !== "PAID" && orderData?.payment_status !== "PAID" && bookingToUse?.payment_status !== "REFUNDED" && orderData?.payment_status !== "REFUNDED")}
+                  disabled={
+                    isOpeningInvoice ||
+                    (!bookingToUse?.is_completed &&
+                      bookingToUse?.payment_status !== "PAID" &&
+                      orderData?.payment_status !== "PAID" &&
+                      bookingToUse?.payment_status !== "REFUNDED" &&
+                      orderData?.payment_status !== "REFUNDED")
+                  }
                   className={`h-[24px] min-w-[60px] text-[10px] md:h-[32px] md:min-w-[100px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white rounded-md font-semibold
                                         ${
                                           bookingToUse?.payment_status ===
@@ -714,14 +753,16 @@ function FileTab2({
                   {isOpeningInvoice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : bookingToUse?.payment_status === "REFUNDED" ||
-                  orderData?.payment_status === "REFUNDED"
-                    ? "Refunded"
-                    : bookingToUse?.payment_status == "PAID" ||
-                        orderData?.payment_status === "PAID"
-                      ? "Paid"
-                      : !bookingToUse?.is_completed
-                        ? "In Progress"
-                        : "Pay to Download"}
+                    orderData?.payment_status === "REFUNDED" ? (
+                    "Refunded"
+                  ) : bookingToUse?.payment_status == "PAID" ||
+                    orderData?.payment_status === "PAID" ? (
+                    "Paid"
+                  ) : !bookingToUse?.is_completed ? (
+                    "In Progress"
+                  ) : (
+                    "Pay to Download"
+                  )}
                 </Button>
               </div>
             )}
@@ -1048,15 +1089,20 @@ function FileTab2({
                       visit/view Matterport.
                     </div>
                   )}
-                  {canAgentView && (
-                    brandedApiLinkObj?.is_hidden || isLinkExpired(brandedExpiry) ? (
+                  {canAgentView &&
+                    (brandedApiLinkObj?.is_hidden ||
+                    isLinkExpired(brandedExpiry) ? (
                       <div className="w-[90%] md:w-[80%] bg-amber-50 border border-amber-300 text-amber-900 px-6 py-8 rounded-xl text-center space-y-2 shadow-xs">
                         <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-1">
                           <AlertTriangle className="w-5 h-5" />
                         </div>
-                        <h4 className="font-bold text-sm text-amber-950">3D Tour Hosting Unavailable</h4>
+                        <h4 className="font-bold text-sm text-amber-950">
+                          3D Tour Hosting Unavailable
+                        </h4>
                         <p className="text-xs text-amber-800 max-w-md mx-auto">
-                          3D Tour hosting is currently unavailable or has expired. Please contact your administrator or renew hosting to restore access.
+                          3D Tour hosting is currently unavailable or has
+                          expired. Please contact your administrator or renew
+                          hosting to restore access.
                         </p>
                       </div>
                     ) : (
@@ -1067,8 +1113,7 @@ function FileTab2({
                           allowFullScreen
                         ></iframe>
                       </div>
-                    )
-                  )}
+                    ))}
                 </div>
               </AccordionContent>
             </AccordionItem>
@@ -1092,15 +1137,20 @@ function FileTab2({
                       visit/view Matterport.
                     </div>
                   )}
-                  {canAgentView && (
-                    unbrandedApiLinkObj?.is_hidden || isLinkExpired(unbrandedExpiry) ? (
+                  {canAgentView &&
+                    (unbrandedApiLinkObj?.is_hidden ||
+                    isLinkExpired(unbrandedExpiry) ? (
                       <div className="w-[90%] md:w-[80%] bg-amber-50 border border-amber-300 text-amber-900 px-6 py-8 rounded-xl text-center space-y-2 shadow-xs">
                         <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-1">
                           <AlertTriangle className="w-5 h-5" />
                         </div>
-                        <h4 className="font-bold text-sm text-amber-950">3D Tour Hosting Unavailable</h4>
+                        <h4 className="font-bold text-sm text-amber-950">
+                          3D Tour Hosting Unavailable
+                        </h4>
                         <p className="text-xs text-amber-800 max-w-md mx-auto">
-                          3D Tour hosting is currently unavailable or has expired. Please contact your administrator or renew hosting to restore access.
+                          3D Tour hosting is currently unavailable or has
+                          expired. Please contact your administrator or renew
+                          hosting to restore access.
                         </p>
                       </div>
                     ) : (
@@ -1111,8 +1161,7 @@ function FileTab2({
                           allowFullScreen
                         ></iframe>
                       </div>
-                    )
-                  )}
+                    ))}
                 </div>
               </AccordionContent>
             </AccordionItem>

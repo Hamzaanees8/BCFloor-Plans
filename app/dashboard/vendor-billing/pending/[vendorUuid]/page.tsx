@@ -82,6 +82,7 @@ export default function PendingItemsPage() {
 
             pendingResponse.items.forEach(item => {
                 const serviceAmount = item.vendor_pay_amount !== undefined ? Number(item.vendor_pay_amount) : parseFloat(String(item.service.amount || 0));
+                if (serviceAmount <= 0) return;
 
                 const svcObj = (item.service as any)?.service || {};
                 const svcName = svcObj.name || 'Service';
@@ -100,14 +101,48 @@ export default function PendingItemsPage() {
                     descParts.push(`Order #${orderIdVal}`);
                 }
 
+                let quantity = 1;
+                let unitPrice = serviceAmount;
+
+                if (item.pay_type === 'per_sq_ft') {
+                    const propSqFt = Number(item.property_sq_ft ?? 0);
+                    const payableSqFt = Number(item.payable_sq_ft ?? propSqFt);
+                    const sqFtRate = Number(item.sq_ft_rate ?? 0);
+                    const otherSqFt = Number(item.other_areas_sq_ft ?? 0);
+                    const freeLimit = Number(item.free_allowance_limit ?? 0);
+
+                    const sqftNotes: string[] = [];
+                    if (propSqFt > 0) sqftNotes.push(`Property: ${propSqFt.toLocaleString()} sq ft`);
+                    if (payableSqFt > 0) sqftNotes.push(`Payable: ${payableSqFt.toLocaleString()} sq ft`);
+                    if (item.allowance_enabled && otherSqFt > 0) {
+                        sqftNotes.push(`Other Areas: ${otherSqFt.toLocaleString()} sq ft (Free limit: ${freeLimit.toLocaleString()} sq ft)`);
+                    }
+                    if (item.min_price_applied) {
+                        sqftNotes.push(`Min Price applied`);
+                    } else if (payableSqFt > 0 && sqFtRate > 0) {
+                        quantity = payableSqFt;
+                        unitPrice = sqFtRate;
+                    }
+                    if (sqftNotes.length > 0) {
+                        descParts.push(sqftNotes.join(' | '));
+                    }
+                }
+
                 const compactDescription = descParts.join('\n');
 
                 mappedItems.push({
                     description: compactDescription,
-                    quantity: 1,
-                    unit_price: serviceAmount,
+                    quantity,
+                    unit_price: unitPrice,
                     amount: serviceAmount,
                     type: 'service',
+                    pay_type: item.pay_type,
+                    property_sq_ft: item.property_sq_ft,
+                    payable_sq_ft: item.payable_sq_ft,
+                    other_areas_sq_ft: item.other_areas_sq_ft,
+                    free_allowance_limit: item.free_allowance_limit,
+                    allowance_enabled: item.allowance_enabled,
+                    min_price_applied: item.min_price_applied,
                     order_service_id: item.service?.uuid,
                     property_address: propAddress
                 });
@@ -584,8 +619,8 @@ export default function PendingItemsPage() {
     };
 
     return (
-        <div className="font-alexandria pb-24 overflow-x-hidden" style={{ backgroundColor: roleSettings.pageBg, minHeight: '100vh' }}>
-            <div className="sticky top-0 z-40 w-full min-h-[80px] py-3 md:py-0 md:h-[80px] flex flex-col md:flex-row md:items-center justify-between gap-3 px-3 md:px-[20px] border-b bg-white" style={{ backgroundColor: headerBg, boxShadow: "0px 4px 4px #0000001F" }}>
+        <div className="font-alexandria pb-24 overflow-x-clip" style={{ backgroundColor: roleSettings.pageBg, minHeight: '100vh' }}>
+            <div className="sticky top-0 z-50 w-full min-h-[80px] py-3 md:py-0 md:h-[80px] flex flex-col md:flex-row md:items-center justify-between gap-3 px-3 md:px-[20px] border-b bg-white" style={{ backgroundColor: headerBg, boxShadow: "0px 4px 4px #0000001F" }}>
                 <div className="flex items-center gap-2 md:gap-4 truncate w-full md:w-auto min-w-0">
                     <h1 className="text-[15px] md:text-[24px] font-[400] tracking-tight shrink-0 hidden sm:block" style={{ color: roleSettings.pageTabColor }}>Review & Map Billing › </h1>
                     <h1 className="text-[15px] md:text-[24px] font-[400] tracking-tight shrink-0 sm:hidden" style={{ color: roleSettings.pageTabColor }}>Review Billing › </h1>
@@ -595,8 +630,8 @@ export default function PendingItemsPage() {
                 </div>
                 <div className="flex items-center gap-2 md:gap-3 w-full md:w-auto shrink-0 min-w-0">
                     <Button 
-                        variant="default" 
-                        className="bg-white/10 hover:bg-white/20 text-white border-0 flex-1 md:flex-none h-9 md:h-10 text-[11px] md:text-sm px-2 md:px-4 min-w-0"
+                        variant="outline" 
+                        className="bg-white/80 hover:bg-white text-gray-700 border-gray-300 flex-1 md:flex-none h-9 md:h-10 text-[11px] md:text-sm px-2 md:px-4 min-w-0"
                         onClick={() => router.push('/dashboard/vendor-billing')}
                         disabled={generating}
                     >

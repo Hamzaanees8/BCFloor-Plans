@@ -76,6 +76,10 @@ interface TourConfimation {
 import { useOptionalAppContext } from "@/app/context/AppContext";
 import { useOptionalWhiteLabel } from "@/app/context/Whitelabel";
 import { PublishTour, featureSheetService } from "../file-manager";
+import { GetOneOrder } from "../../orders/orders";
+import { GetInvoicesByOrder } from "@/app/dashboard/invoice/invoice_api";
+import { isMainInvoice } from "@/app/dashboard/invoice/invoice_utils";
+import { isPaidOrSucceeded } from "@/app/dashboard/billing/billing";
 import ActionNotificationPrompt from "@/components/ActionNotificationPrompt";
 import RuntimeEmailEditorModal from "@/components/RuntimeEmailEditorModal";
 import { RecipientRole } from "@/app/dashboard/global-settings/templates";
@@ -92,6 +96,16 @@ import { getTourDomainUrl } from "@/lib/config/domains";
 const DEFAULT_ROLE_SETTINGS = {
   pageTabColor: "#4290E9",
   activeColor: "#4290E9",
+};
+
+const parseBooleanSetting = (value: unknown, fallback: boolean): boolean => {
+  if (value === true || value === 1 || value === "1" || value === "true") {
+    return true;
+  }
+  if (value === false || value === 0 || value === "0" || value === "false") {
+    return false;
+  }
+  return fallback;
 };
 
 const TourConfirm = ({
@@ -136,6 +150,7 @@ const TourConfirm = ({
     return {
       pageBg: raw.pageBg || undefined,
       pageText: raw.pageText || undefined,
+      propertyTitleColor: raw.propertyTitleColor || undefined,
       sidebarBg: raw.sidebarBg || undefined,
       sidebarText: raw.sidebarText || undefined,
       sidebarHoverBg: raw.sidebarHoverBg || undefined,
@@ -146,6 +161,9 @@ const TourConfirm = ({
       logoWidth: raw.logoWidth || undefined,
     };
   }, [orderData]);
+  const effectiveTourSettings =
+    (orderData as any)?.tours?.[0]?.effective_tour_settings ||
+    (orderData as any)?.effective_tour_settings;
 
   const activeTabColor = React.useMemo(() => {
     // 0. Check agent/org/global effective_tour_appearance
@@ -182,10 +200,24 @@ const TourConfirm = ({
   const transition =
     fileManagerContext?.transition ||
     orderData?.tours?.[0]?.slide_show?.transitions ||
+    effectiveTourSettings?.transition_effect?.[0] ||
     "fade-in";
   const audioUrl = isPublicView ? publicAudioUrl : fileManagerContext?.audioUrl;
   const links = fileManagerContext?.links || [];
   const filesData = fileManagerContext?.filesData || null;
+  const parsedSlideShow = React.useMemo(() => {
+    const raw =
+      (orderData?.tours?.[0]?.slide_show as any) ||
+      (filesData as any)?.slide_show;
+    if (typeof raw === "string") {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    }
+    return raw || null;
+  }, [orderData?.tours, filesData]);
   const selectedVideoFiles = React.useMemo(
     () => fileManagerContext?.selectedVideoFiles || [],
     [fileManagerContext?.selectedVideoFiles],
@@ -330,18 +362,35 @@ const TourConfirm = ({
     (playing: boolean) => {
       setIsHomeSlideshowPlaying(playing);
       if (isPublicView && setIsAudioPlaying) {
-        setIsAudioPlaying(playing);
+        setIsAudioPlaying(
+          playing &&
+            parseBooleanSetting(effectiveTourSettings?.music_enabled, true),
+        );
       }
     },
-    [isPublicView, setIsAudioPlaying],
+    [isPublicView, setIsAudioPlaying, effectiveTourSettings?.music_enabled],
   );
 
   useEffect(() => {
     if (activeTab === "Home") {
       setCurrentImageIndex(0);
-      setIsHomeSlideshowPlaying(true);
+      const autoPlayConfigured = parseBooleanSetting(
+        parsedSlideShow?.auto_play_configured,
+        false,
+      );
+      const shouldAutoplay = autoPlayConfigured
+        ? parseBooleanSetting(parsedSlideShow?.auto_play, true)
+        : parseBooleanSetting(
+            effectiveTourSettings?.autoplay_enabled,
+            true,
+          );
+      const shouldPlayMusic = parseBooleanSetting(
+        effectiveTourSettings?.music_enabled,
+        true,
+      );
+      setIsHomeSlideshowPlaying(shouldAutoplay);
       if (setIsAudioPlaying) {
-        setIsAudioPlaying(true);
+        setIsAudioPlaying(shouldAutoplay && shouldPlayMusic);
       }
       if (hasUserClosedSideContact) {
         setIsSideContactOpen(false);
@@ -371,6 +420,9 @@ const TourConfirm = ({
     hasUserClosedSideContact,
     resetLightboxZoom,
     isHeroVideoPlaying,
+    parsedSlideShow,
+    effectiveTourSettings?.autoplay_enabled,
+    effectiveTourSettings?.music_enabled,
   ]);
 
   useEffect(() => {
@@ -511,6 +563,11 @@ const TourConfirm = ({
 
   const getAgentLogo = () => {
     if (!orderData?.agent) return undefined;
+    const customTourLogo =
+      (orderData as any)?.tours?.[0]?.effective_tour_appearance?.logo ||
+      (orderData as any)?.effective_tour_appearance?.logo;
+    if (customTourLogo) return customTourLogo;
+
     const API_URL =
       process.env.NEXT_PUBLIC_FILES_API_URL ||
       "https://bcf-media.s3.amazonaws.com";
@@ -531,10 +588,14 @@ const TourConfirm = ({
     return agent.logo_url || agent.company_logo_url || agent.avatar_url;
   };
 
-  const actualWatermarkLogo = isPublicView
-    ? watermarkLogo
-    : activeTourType === "branded"
-      ? getAgentLogo()
+  const actualWatermarkLogo =
+    activeTourType === "branded" &&
+    (isPublicView
+      ? Boolean(watermarkLogo)
+      : Boolean(fileManagerContext?.realtorBranding))
+      ? isPublicView
+        ? watermarkLogo
+        : getAgentLogo()
       : undefined;
 
   useEffect(() => {
@@ -605,20 +666,6 @@ const TourConfirm = ({
     }
     return files;
   }, [isPublicView, publicVideoFiles, filesData?.files, isMediaApprovedByAgent]);
-
-  const parsedSlideShow = React.useMemo(() => {
-    const raw =
-      (orderData?.tours?.[0]?.slide_show as any) ||
-      (filesData as any)?.slide_show;
-    if (typeof raw === "string") {
-      try {
-        return JSON.parse(raw);
-      } catch {
-        return null;
-      }
-    }
-    return raw || null;
-  }, [orderData?.tours, filesData]);
 
   const heroType =
     fileManagerContext?.heroType ||
@@ -848,18 +895,60 @@ const TourConfirm = ({
     try {
       const nextStatus = !isPublished;
 
-      // Prevent publishing if order is not paid (only for non-admin users, unless release_media_before_payment is true)
-      if (
-        nextStatus &&
-        userType !== "admin" &&
-        !orderData?.release_media_before_payment &&
-        orderData?.payment_status !== "PAID"
-      ) {
-        toast.error(
-          "This order must be paid in full before the tour can be published.",
+      if (nextStatus && userType !== "admin") {
+        if (!orderData?.uuid) {
+          throw new Error("Unable to verify payment status for this order.");
+        }
+
+        const latestOrderResponse = await GetOneOrder(token, orderData.uuid);
+        const latestOrder = latestOrderResponse?.data;
+        const isOrderPaid =
+          String(latestOrder?.payment_status || "")
+            .trim()
+            .toUpperCase() === "PAID";
+        const allowsPublishingBeforePayment = parseBooleanSetting(
+          latestOrder?.release_media_before_payment,
+          false,
         );
-        setIsPublishing(false);
-        return;
+
+        let isMainInvoicePaid = false;
+        if (!isOrderPaid && !allowsPublishingBeforePayment) {
+          const invoicesResponse = await GetInvoicesByOrder(orderData.uuid);
+          if (invoicesResponse?.success === false || !Array.isArray(invoicesResponse?.data)) {
+            throw new Error("Unable to verify payment status for this order.");
+          }
+
+          const mainInvoices = invoicesResponse.data.filter(isMainInvoice);
+          isMainInvoicePaid =
+            mainInvoices.length > 0 &&
+            mainInvoices.every((invoice: any) => {
+              const status = String(invoice.status || "").trim().toLowerCase();
+              const refundedAmount = Number(invoice.refunded_amount) || 0;
+              const total = Number(invoice.total) || 0;
+              const netPaid =
+                (Number(invoice.paid_amount) || 0) - refundedAmount;
+
+              if (refundedAmount > 0) {
+                return total > 0 && netPaid >= total - 0.01;
+              }
+
+              return (
+                isPaidOrSucceeded(status) ||
+                (total > 0 && netPaid >= total - 0.01)
+              );
+            });
+        }
+
+        if (
+          !isOrderPaid &&
+          !isMainInvoicePaid &&
+          !allowsPublishingBeforePayment
+        ) {
+          toast.error(
+            "This order must be paid in full before the tour can be published.",
+          );
+          return;
+        }
       }
 
       await PublishTour(token, tourUuid, nextStatus);
@@ -1075,8 +1164,18 @@ const TourConfirm = ({
                         : "text-[#1b365d]"
                     }`}
                     style={
-                      tourAppearance?.pageText
-                        ? { color: tourAppearance.pageText }
+                      tourAppearance?.propertyTitleColor || tourAppearance?.pageText
+                        ? {
+                            color:
+                              tourAppearance.propertyTitleColor ||
+                              tourAppearance.pageText,
+                            ...(activeTab === "Home"
+                              ? {
+                                  textShadow:
+                                    "0px 3px 10px rgba(0, 0, 0, 0.4), 0px 1px 4px rgba(0, 0, 0, 0.4)",
+                                }
+                              : {}),
+                          }
                         : activeTab === "Home"
                           ? {
                               textShadow:
@@ -1095,8 +1194,19 @@ const TourConfirm = ({
                         : "text-gray-600"
                     }`}
                     style={
-                      tourAppearance?.pageText
-                        ? { color: tourAppearance.pageText, opacity: 0.85 }
+                      tourAppearance?.propertyTitleColor || tourAppearance?.pageText
+                        ? {
+                            color:
+                              tourAppearance.propertyTitleColor ||
+                              tourAppearance.pageText,
+                            opacity: 0.85,
+                            ...(activeTab === "Home"
+                              ? {
+                                  textShadow:
+                                    "0px 2px 6px rgba(0, 0, 0, 0.35), 0px 1px 3px rgba(0, 0, 0, 0.35)",
+                                }
+                              : {}),
+                          }
                         : activeTab === "Home"
                           ? {
                               textShadow:
@@ -1312,6 +1422,7 @@ const TourConfirm = ({
                         propSetIsPlaying={handleHomeSlideshowPlayChange}
                         propSetIsMuted={setIsAudioMuted}
                         watermarkUrl={actualWatermarkLogo}
+                        watermarkWidth={tourAppearance?.logoWidth}
                         panAdjust={panAdjust}
                       />
                     </div>
@@ -2756,6 +2867,7 @@ const TourConfirm = ({
                           {userType === "agent" &&
                           !orderData?.release_media_before_payment &&
                           !(
+                            orderData?.public_media_access_allowed === true ||
                             orderData?.payment_status === "PAID" ||
                             orderData?.services?.some(
                               (s) =>

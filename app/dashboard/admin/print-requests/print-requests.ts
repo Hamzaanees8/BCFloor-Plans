@@ -31,7 +31,17 @@ export interface PrintRequest {
     address: string;
     uuid: string;
   };
-  feature_sheet: {
+  feature_sheet_id?: string | null;
+  tour_file_id?: string | null;
+  tour_file?: {
+    uuid: string;
+    name?: string;
+    service_id?: number;
+    is_agent_approved?: boolean;
+    is_paid?: boolean;
+    url?: string | null;
+  } | null;
+  feature_sheet?: {
     template_key: string;
     uuid: string;
     order_id?: string;
@@ -43,7 +53,7 @@ export interface PrintRequest {
       payment_status?: string;
       status?: string;
     };
-  };
+  } | null;
 }
 
 export async function GetPrintRequests() {

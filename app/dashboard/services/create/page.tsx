@@ -285,24 +285,45 @@ const ServicesFrom = () => {
     const header = headerRef.current;
     if (!header) return;
 
+    const modified: Array<{
+      el: HTMLElement;
+      prevX: string;
+      prevY: string;
+    }> = [];
+
     let ancestor = header.parentElement;
     while (ancestor) {
       const style = window.getComputedStyle(ancestor);
-      if (
+      const hasHiddenX =
         style.overflowX === "hidden" ||
-        ancestor.classList.contains("overflow-x-hidden")
-      ) {
-        ancestor.style.setProperty("overflow-x", "visible", "important");
-        ancestor.style.setProperty("overflow-y", "visible", "important");
+        ancestor.classList.contains("overflow-x-hidden");
+      const hasHiddenY = style.overflowY === "hidden";
 
-        const target = ancestor;
-        return () => {
-          target.style.removeProperty("overflow-x");
-          target.style.removeProperty("overflow-y");
-        };
+      if (hasHiddenX || hasHiddenY) {
+        modified.push({
+          el: ancestor,
+          prevX: ancestor.style.getPropertyValue("overflow-x"),
+          prevY: ancestor.style.getPropertyValue("overflow-y"),
+        });
+        if (hasHiddenX) {
+          ancestor.style.setProperty("overflow-x", "clip", "important");
+        }
+        if (hasHiddenY) {
+          ancestor.style.setProperty("overflow-y", "visible", "important");
+        }
       }
       ancestor = ancestor.parentElement;
     }
+
+    return () => {
+      modified.forEach(({ el, prevX, prevY }) => {
+        if (prevX) el.style.setProperty("overflow-x", prevX);
+        else el.style.removeProperty("overflow-x");
+
+        if (prevY) el.style.setProperty("overflow-y", prevY);
+        else el.style.removeProperty("overflow-y");
+      });
+    };
   }, []);
 
   const addOption = () => {

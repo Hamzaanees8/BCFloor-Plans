@@ -32,9 +32,15 @@ export interface PendingItem {
     };
     vendor_pay_amount?: number;
     pay_type?: string;
-    sq_ft_rate?: number;
-    min_price?: number;
+    sq_ft_rate?: number | null;
+    min_price?: number | null;
+    min_price_applied?: boolean;
     property_sq_ft?: number;
+    payable_sq_ft?: number;
+    other_areas_sq_ft?: number;
+    free_allowance_limit?: number;
+    excess_other_sq_ft?: number;
+    allowance_enabled?: boolean;
     travel_cost: number;
     slot: {
         distance: number;
@@ -192,7 +198,7 @@ class VendorBillingService {
         return response.data.data;
     }
 
-    async getPendingItems(vendorUuid: string, token: string, filters?: { start_date?: string; end_date?: string }): Promise<PendingResponse> {
+    async getPendingItems(vendorUuid: string, token: string, filters?: { start_date?: string; end_date?: string; include_all?: boolean | number }): Promise<PendingResponse> {
         const response = await api.get(`/vendor-billing/pending/${vendorUuid}`, {
             headers: this.getHeaders(token),
             params: filters,

@@ -439,7 +439,7 @@ export default function OneDayCalendar({
         ? !vendorHasNextBookingFlag
         : (scheduleOverride === 1) && !(isSpecialService && vendorHasNextBookingFlag);
 
-      const allowBookingThroughLunch = portalSettings?.allow_booking_through_lunch ?? false;
+      const allowBookingThroughLunch = userType === 'admin' && (portalSettings?.allow_booking_through_lunch ?? false);
 
       if (useFullDay) {
         const fullDayWorkHours: WorkHours = {
@@ -617,7 +617,7 @@ export default function OneDayCalendar({
 
     setEvents(finalSlots);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vendors, currentDate, selectedVendors, selectedSlots, service.service.uuid, service.service.id, recommendTimeMap, calendarIdx, scheduleOverrideMap, scheduleOverride, twilightData, servicesData, effectiveSquareFootage, propertyTimezone, AllBookedSlots, orderData, getServiceDurationForVendor]);
+  }, [vendors, currentDate, selectedVendors, selectedSlots, service.service.uuid, service.service.id, recommendTimeMap, calendarIdx, scheduleOverrideMap, scheduleOverride, twilightData, servicesData, effectiveSquareFootage, propertyTimezone, AllBookedSlots, orderData, getServiceDurationForVendor, userType, portalSettings?.allow_booking_through_lunch]);
 
   // Reset scroll ref when service or date changes
   useEffect(() => {
@@ -697,6 +697,18 @@ export default function OneDayCalendar({
   const onEventClick = async (info: import('@fullcalendar/core').EventClickArg, forceProceed = false) => {
     if (!info.event.start || !info.event.end) return;
     if (userType === 'vendor') return;
+
+    const classNames = info.event.classNames || [];
+    const isBooked = classNames.includes('slot-booked');
+    const isVendorBreak = classNames.includes('slot-vendor-break');
+    const isUnavailable = classNames.includes('slot-unavailable');
+    const isExternalEvent = classNames.includes('slot-external-event');
+    const isTravelAdjustment = classNames.includes('slot-travel-adjustment');
+
+    if (isBooked) return;
+    if (userType !== 'admin' && (isVendorBreak || isUnavailable || isExternalEvent || isTravelAdjustment)) {
+      return;
+    }
 
     const clicked = { start: info.event.start.toISOString(), end: info.event.end.toISOString() };
     const slotStart = dayjs(info.event.start).format('HH:mm:ss');
@@ -829,7 +841,7 @@ export default function OneDayCalendar({
     const isFloorPlanClick = isFloorPlanService(service.title, service.service.uuid, service.service.id, servicesData);
     const isMatterportClick = isMatterportService(service.title, service.service.uuid, service.service.id, servicesData);
     const isSpecialServiceClick = isFloorPlanClick || isMatterportClick;
-    const allowBookingThroughLunch = portalSettings?.allow_booking_through_lunch ?? false;
+    const allowBookingThroughLunch = userType === 'admin' && (portalSettings?.allow_booking_through_lunch ?? false);
 
     const getMatchingVendorsForClick = (startISO: string) => {
       const candidates: { vendor: VendorData; proposedSlots: { start: string; end: string }[] }[] = [];
@@ -1199,7 +1211,7 @@ export default function OneDayCalendar({
                             const isFloorPlanModal = isFloorPlanService(service.title, service.service.uuid, service.service.id, servicesData);
                             const isMatterportModal = isMatterportService(service.title, service.service.uuid, service.service.id, servicesData);
                             const isSpecialServiceModal = isFloorPlanModal || isMatterportModal;
-                            const allowBookingThroughLunchModal = portalSettings?.allow_booking_through_lunch ?? false;
+                            const allowBookingThroughLunchModal = userType === 'admin' && (portalSettings?.allow_booking_through_lunch ?? false);
 
                             const vendorHasNextBookingFlag = isNextBookingSlotOnlyEnabled(vendor);
                             const shouldEnforceForVendor = isSpecialServiceModal ? vendorHasNextBookingFlag : true;

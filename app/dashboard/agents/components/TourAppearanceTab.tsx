@@ -38,6 +38,7 @@ import {
 export interface TourAppearanceSettings {
   pageBg: string;
   pageText: string;
+  propertyTitleColor: string;
   sidebarBg: string;
   sidebarText: string;
   sidebarHoverBg: string;
@@ -51,6 +52,7 @@ export interface TourAppearanceSettings {
 const DEFAULT_TOUR_APPEARANCE: TourAppearanceSettings = {
   pageBg: "#EFEFEF",
   pageText: "#6D6D6D",
+  propertyTitleColor: "#FFFFFF",
   sidebarBg: "#E4E4E4",
   sidebarText: "#6D6D6D",
   sidebarHoverBg: "#F4F4F5",
@@ -133,7 +135,8 @@ const COLOR_FIELDS: {
   hint: string;
 }[] = [
   { key: "pageBg", label: "Page Background", hint: "Main background on Overview, Photos, Contact & Media" },
-  { key: "pageText", label: "Page Text & Heading Color", hint: "Headings, agent name, property address & body text" },
+  { key: "pageText", label: "Page Text & Heading Color", hint: "Headings, agent name & body text" },
+  { key: "propertyTitleColor", label: "Property Address Title Color", hint: "Property address & location heading at the top of the tour" },
   { key: "pageTabColor", label: "Buttons & Accent Color", hint: "Email/Contact buttons, Share icons, View Fullscreen & Contact tab" },
   { key: "activeColor", label: "Active Tab Color", hint: "Currently selected tour navigation tab" },
   { key: "sidebarBg", label: "Tab / Menu Background", hint: "Inactive tour navigation tab background" },
@@ -148,6 +151,7 @@ const sanitizeAppearance = (
 ): TourAppearanceSettings => ({
   pageBg: raw?.pageBg || fallback.pageBg,
   pageText: raw?.pageText || fallback.pageText,
+  propertyTitleColor: raw?.propertyTitleColor || fallback.propertyTitleColor,
   sidebarBg: raw?.sidebarBg || fallback.sidebarBg,
   sidebarText: raw?.sidebarText || fallback.sidebarText,
   sidebarHoverBg: raw?.sidebarHoverBg || fallback.sidebarHoverBg,
@@ -174,6 +178,7 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
   const [orgDefaults, setOrgDefaults] = useState<TourAppearanceSettings>(DEFAULT_TOUR_APPEARANCE);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
+  const [resetting, setResetting] = useState<boolean>(false);
   const [previewTab, setPreviewTab] = useState<string>("Home");
   const [hoveredTab, setHoveredTab] = useState<string | null>(null);
   const [photoGridSize, setPhotoGridSize] = useState<"small" | "medium" | "large">("medium");
@@ -245,8 +250,36 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
   };
 
   const handleReset = () => {
-    setAppearance(orgDefaults);
-    toast.success("Reset to organization/default tour colors. Click Save to apply.");
+    setAppearance({ ...savedAppearance });
+  };
+
+  const handleResetToOrgDefaults = async () => {
+    setResetting(true);
+    try {
+      const endpoint = agentUuid
+        ? `/agents/${agentUuid}/tour-appearance`
+        : `/agent/tour-appearance`;
+      const res = await api.delete(endpoint);
+      if (res.data?.status === false) {
+        throw new Error(res.data?.message || "Failed to reset tour appearance");
+      }
+
+      const next = sanitizeAppearance(
+        res.data?.data?.effective_tour_appearance,
+        orgDefaults
+      );
+      setAppearance(next);
+      setSavedAppearance(next);
+      setOrgDefaults(
+        sanitizeAppearance(res.data?.data?.org_defaults, orgDefaults)
+      );
+      toast.success("Reset to organization defaults");
+    } catch (err) {
+      console.error("Failed to reset agent tour appearance:", err);
+      toast.error("Failed to reset tour appearance");
+    } finally {
+      setResetting(false);
+    }
   };
 
   const handleSave = async (): Promise<boolean> => {
@@ -264,6 +297,7 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
       const payload: TourAppearanceSettings = {
         pageBg: appearance.pageBg,
         pageText: appearance.pageText,
+        propertyTitleColor: appearance.propertyTitleColor,
         sidebarBg: appearance.sidebarBg,
         sidebarText: appearance.sidebarText,
         sidebarHoverBg: appearance.sidebarHoverBg,
@@ -306,6 +340,7 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
     !loading &&
     (appearance.pageBg !== savedAppearance.pageBg ||
       appearance.pageText !== savedAppearance.pageText ||
+      appearance.propertyTitleColor !== savedAppearance.propertyTitleColor ||
       appearance.sidebarBg !== savedAppearance.sidebarBg ||
       appearance.sidebarText !== savedAppearance.sidebarText ||
       appearance.sidebarHoverBg !== savedAppearance.sidebarHoverBg ||
@@ -431,12 +466,16 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
               <Button
                 type="button"
                 variant="outline"
-                onClick={handleReset}
-                disabled={saving}
+                onClick={handleResetToOrgDefaults}
+                disabled={saving || resetting}
                 className="w-full text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200 flex items-center justify-center gap-1.5 text-xs"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset to Default
+                {resetting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" />
+                )}
+                Reset to Organization Defaults
               </Button>
             </div>
           </div>
@@ -456,13 +495,20 @@ const TourAppearanceTab = forwardRef<TourAppearanceTabHandle, TourAppearanceTabP
               <div className="flex flex-col items-center text-center bg-transparent px-2 py-1">
                 <span
                   className="font-bold text-[18px] md:text-[24px] leading-tight tracking-wide"
-                  style={{ color: appearance.pageText }}
+                  style={{
+                    color: appearance.propertyTitleColor,
+                    textShadow: "0px 2px 8px rgba(0, 0, 0, 0.35)",
+                  }}
                 >
                   11815 173 Avenue North West
                 </span>
                 <span
                   className="font-semibold text-[11px] md:text-[13px] leading-tight mt-0.5"
-                  style={{ color: appearance.pageText, opacity: 0.85 }}
+                  style={{
+                    color: appearance.propertyTitleColor,
+                    opacity: 0.9,
+                    textShadow: "0px 1px 6px rgba(0, 0, 0, 0.3)",
+                  }}
                 >
                   Edmonton, AB
                 </span>

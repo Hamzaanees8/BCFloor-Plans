@@ -474,9 +474,13 @@ export async function GetMediaSettings() {
   }
 }
 
-export async function GetTourDefaultSettings(orgUuid?: string) {
+export async function GetTourDefaultSettings(orgUuid?: string, agentUuid?: string) {
   try {
-    const url = orgUuid ? `/settings/tour_settings?org_uuid=${orgUuid}` : `/settings/tour_settings`;
+    const params = new URLSearchParams();
+    if (orgUuid) params.set("org_uuid", orgUuid);
+    if (agentUuid) params.set("agent_uuid", agentUuid);
+    const qs = params.toString();
+    const url = qs ? `/settings/tour_settings?${qs}` : `/settings/tour_settings`;
     const response = await api.get(url);
     const data = await response.data;
     return data;
