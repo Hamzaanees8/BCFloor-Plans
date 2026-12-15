@@ -756,7 +756,10 @@ export interface TwilightResponse {
 export async function fetchBackendTwilightWindow(
   date: string,
   propertyId?: string,
-  address?: string
+  address?: string,
+  latitude?: number | null,
+  longitude?: number | null,
+  timezone?: string | null
 ): Promise<TwilightResponse | null> {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
   try {
@@ -764,6 +767,15 @@ export async function fetchBackendTwilightWindow(
     if (date) params.append('date', date);
     if (propertyId) params.append('property_id', propertyId);
     if (address) params.append('address', address);
+    if (typeof latitude === 'number' && Number.isFinite(latitude)) {
+      params.append('latitude', String(latitude));
+    }
+    if (typeof longitude === 'number' && Number.isFinite(longitude)) {
+      params.append('longitude', String(longitude));
+    }
+    if (timezone) {
+      params.append('timezone', timezone);
+    }
 
     const res = await fetch(`${API_URL}/twilight-window?${params.toString()}`);
     if (!res.ok) return null;
@@ -777,14 +789,17 @@ export async function fetchBackendTwilightWindow(
 
     return {
       address: address || '',
-      coordinates: { latitude: 49.2827, longitude: -123.1207 },
+      coordinates: {
+        latitude: typeof data.latitude === 'number' ? data.latitude : (latitude ?? 49.2827),
+        longitude: typeof data.longitude === 'number' ? data.longitude : (longitude ?? -123.1207),
+      },
       date: dateStr,
-      sunrise: `${dateStr}T06:00:00Z`,
+      sunrise: `${dateStr}T06:00:00`,
       sunset: sunsetISO,
-      civil_twilight_begin: `${dateStr}T${data.window_start}:00Z`,
-      civil_twilight_end: `${dateStr}T${data.window_end}:00Z`,
-      nautical_twilight_begin: `${dateStr}T${data.window_start}:00Z`,
-      nautical_twilight_end: `${dateStr}T${data.window_end}:00Z`,
+      civil_twilight_begin: `${dateStr}T${data.window_start}:00`,
+      civil_twilight_end: `${dateStr}T${data.window_end}:00`,
+      nautical_twilight_begin: `${dateStr}T${data.window_start}:00`,
+      nautical_twilight_end: `${dateStr}T${data.window_end}:00`,
       window_start: data.window_start,
       window_end: data.window_end,
       formatted_window: data.formatted_window,

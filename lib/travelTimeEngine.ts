@@ -73,6 +73,39 @@ const memoryCache = new Map<string, CachedEntry>();
 const inflightRequests = new Map<string, Promise<TravelLegMetrics>>();
 let sessionCacheHydrated = false;
 
+export interface TravelDiagnosticEntry {
+  timestamp: string;
+  origin: string;
+  destination: string;
+  source: TravelLegSource | "api_error";
+  status: string;
+  durationMins: number;
+  distanceKm: number;
+  isFallback: boolean;
+  note?: string;
+}
+
+const travelDiagnosticsLog: TravelDiagnosticEntry[] = [];
+const MAX_DIAGNOSTIC_ENTRIES = 200;
+
+export function recordTravelDiagnostic(entry: Omit<TravelDiagnosticEntry, "timestamp">) {
+  travelDiagnosticsLog.push({
+    ...entry,
+    timestamp: new Date().toISOString(),
+  });
+  if (travelDiagnosticsLog.length > MAX_DIAGNOSTIC_ENTRIES) {
+    travelDiagnosticsLog.splice(0, travelDiagnosticsLog.length - MAX_DIAGNOSTIC_ENTRIES);
+  }
+}
+
+export function getTravelDiagnostics(): TravelDiagnosticEntry[] {
+  return [...travelDiagnosticsLog];
+}
+
+export function clearTravelDiagnostics() {
+  travelDiagnosticsLog.length = 0;
+}
+
 export function normalizeAddress(addr?: string | null): string {
   if (!addr) return "";
   return String(addr)
@@ -417,12 +450,36 @@ export async function batchResolveTravelPairs(
     return results;
   }
 
-  const googleAvailable =
+  let googleAvailable =
     typeof window !== "undefined" && Boolean(window.google?.maps?.DistanceMatrixService);
+
+  if (
+    !googleAvailable &&
+    typeof window !== "undefined" &&
+    typeof (window.google?.maps as any)?.importLibrary === "function"
+  ) {
+    try {
+      await (window.google.maps as any).importLibrary("routes");
+      googleAvailable = Boolean(window.google?.maps?.DistanceMatrixService);
+    } catch {
+      // Ignore importLibrary failure and fall through to fallback
+    }
+  }
 
   if (!googleAvailable) {
     pendingByKey.forEach((pair, key) => {
-      results.set(key, estimateFallbackMetrics(pair));
+      const fallback = estimateFallbackMetrics(pair);
+      results.set(key, fallback);
+      recordTravelDiagnostic({
+        origin: pair.origin,
+        destination: pair.destination,
+        source: "fallback",
+        status: "GOOGLE_MAPS_UNAVAILABLE",
+        durationMins: fallback.durationMins,
+        distanceKm: fallback.distanceKm,
+        isFallback: true,
+        note: "window.google.maps.DistanceMatrixService not ready yet",
+      });
     });
     return results;
   }
@@ -489,8 +546,27 @@ export async function batchResolveTravelPairs(
                   status: "OK",
                 };
                 setCachedLeg(item.key, metrics);
+                recordTravelDiagnostic({
+                  origin: item.pair.origin,
+                  destination: item.pair.destination,
+                  source: "google",
+                  status: "OK",
+                  durationMins,
+                  distanceKm,
+                  isFallback: false,
+                });
               } else {
                 metrics = estimateFallbackMetrics(item.pair);
+                recordTravelDiagnostic({
+                  origin: item.pair.origin,
+                  destination: item.pair.destination,
+                  source: "api_error",
+                  status: element?.status || status || "UNKNOWN_ERROR",
+                  durationMins: metrics.durationMins,
+                  distanceKm: metrics.distanceKm,
+                  isFallback: true,
+                  note: `DistanceMatrix chunk status=${status}, elementStatus=${element?.status || "N/A"}`,
+                });
               }
 
               results.set(item.key, metrics);
@@ -613,12 +689,9 @@ export function buildTwilightWindowFromSunsetMinutes(
   const overflowSlots = Math.max(0, requiredSlotsCount - windowSlots);
 
   let expandedStartMins = windowStartMins;
-  let expandedEndMins = windowEndMins;
+  const expandedEndMins = windowEndMins;
   if (overflowSlots > 0) {
-    const extraEnd = Math.floor(overflowSlots / 2);
-    const extraStart = overflowSlots - extraEnd;
-    expandedStartMins = windowStartMins - extraStart * 15;
-    expandedEndMins = windowEndMins + extraEnd * 15;
+    expandedStartMins = windowStartMins - overflowSlots * 15;
   }
 
   return {
@@ -770,19 +843,12 @@ export function isProposedTwilightBlockValid(
   const lastEndMins =
     lastEndRaw <= firstStartMins ? lastEndRaw + 1440 : lastEndRaw;
 
-  for (const slot of proposedSlots) {
-    const startRaw = getLocalWallClockMinutes(slot.start);
-    if (startRaw < 0) return false;
-    const slotStartMins = startRaw < firstStartMins ? startRaw + 1440 : startRaw;
-    if (
-      slotStartMins < window.expandedStartMins ||
-      slotStartMins > window.expandedEndMins
-    ) {
-      return false;
-    }
-  }
+  const durationMins = Math.max(15, lastEndMins - firstStartMins);
+  const windowMins = Math.max(15, window.windowEndMins - window.windowStartMins);
+  const prepMins = Math.max(0, durationMins - windowMins);
+  const shootStartMins = firstStartMins + prepMins;
 
-  const midMins = Math.round((firstStartMins + lastEndMins) / 2);
+  const midMins = Math.round((shootStartMins + lastEndMins) / 2);
   return (
     midMins >= window.windowStartMins && midMins <= window.windowEndMins
   );

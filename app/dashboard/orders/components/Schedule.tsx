@@ -23,8 +23,18 @@ import {
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   AlertTriangle,
+  Bug,
   CalendarIcon,
+  Check,
+  Copy,
   Images,
   Info,
   Loader2,
@@ -34,6 +44,7 @@ import FloorplanAreasModal from "./FloorplanAreasModal";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import React, { useEffect, useState } from "react";
+import { useLoadScript } from "@react-google-maps/api";
 import OneDayCalendar, {
   getDistanceColor,
   parseToPropertyTimezone,
@@ -42,11 +53,18 @@ import {
   getPropertyTimezone,
   PropertyLocation,
   getCachedGeocode,
-  fetchTwilightTime,
+  geocodeCache,
   fetchBackendTwilightWindow,
   TwilightResponse,
   GetVendors,
 } from "../orders";
+import {
+  buildVendorHomeAddress,
+  calculateSunsetWindowForDate,
+  getTravelDiagnostics,
+  getVendorMaxCommuteMinutes,
+  roundTravelToSlotBuffer,
+} from "@/lib/travelTimeEngine";
 import { VendorData } from "../[id]/page";
 import { useOrderContext, Slot } from "../context/OrderContext";
 import VendorWorkCarousel from "./VendorWorkCarousel";
@@ -122,8 +140,13 @@ const Schedule = ({
   const { organization } = useOrganization();
   const searchParams = useSearchParams();
   const isEdit = searchParams.get("isEdit") === "true";
+  const { isLoaded: isGoogleScriptLoaded, loadError: googleScriptError } = useLoadScript({
+    id: "google-map-script",
+    googleMapsApiKey: process.env.NEXT_PUBLIC_PLACES_API_KEY || "",
+    version: "3.64",
+  });
   const [googleReady, setGoogleReady] = useState(
-    typeof window !== "undefined" && !!window.google && !!window.google.maps,
+    typeof window !== "undefined" && !!window.google?.maps?.DistanceMatrixService,
   );
   const [selectedVendorMap, setSelectedVendorMap] = React.useState<
     Record<string, string | string[]>
@@ -171,17 +194,32 @@ const Schedule = ({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (window.google && window.google.maps) return;
+    if (isGoogleScriptLoaded && window.google?.maps) {
+      if (window.google.maps.DistanceMatrixService) {
+        setGoogleReady(true);
+        return;
+      }
+      if (typeof (window.google.maps as any).importLibrary === "function") {
+        (window.google.maps as any)
+          .importLibrary("routes")
+          .then(() => {
+            if (window.google?.maps?.DistanceMatrixService) {
+              setGoogleReady(true);
+            }
+          })
+          .catch(() => {});
+      }
+    }
 
     const interval = setInterval(() => {
-      if (window.google && window.google.maps) {
+      if (window.google?.maps?.DistanceMatrixService) {
         setGoogleReady(true);
         clearInterval(interval);
       }
-    }, 500);
+    }, 300);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [isGoogleScriptLoaded]);
   const [selectedVendorForModal, setSelectedVendorForModal] =
     useState<VendorData | null>(null);
   const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
@@ -202,6 +240,7 @@ const Schedule = ({
     setSelectedServices,
     vendorsData,
     setVendorsData,
+    ordersData,
     servicesData,
     tempPropertyData,
     selectedSlots,
@@ -458,6 +497,8 @@ const Schedule = ({
   const [twilightData, setTwilightData] = useState<TwilightResponse | null>(
     null,
   );
+  const [showLoggerModal, setShowLoggerModal] = useState(false);
+  const [copiedLog, setCopiedLog] = useState(false);
   const lastAddressRef = React.useRef<string>("");
   const isRunningRef = React.useRef<boolean>(false);
   // Capture the initial selected slots once for edit-mode and tab-navigation vendor force-injection.
@@ -503,21 +544,62 @@ const Schedule = ({
   }, [selectedCurrentListing, tempPropertyData]);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadTwilight() {
       const formattedDate = format(masterDate, "yyyy-MM-dd");
       const propId = selectedCurrentListing?.uuid;
+      const cachedCoords = addressString
+        ? geocodeCache.get(addressString) || null
+        : null;
+      const lat =
+        (selectedCurrentListing as any)?.latitude ??
+        cachedCoords?.lat ??
+        null;
+      const lng =
+        (selectedCurrentListing as any)?.longitude ??
+        cachedCoords?.lng ??
+        null;
       let result = await fetchBackendTwilightWindow(
         formattedDate,
         propId,
         addressString,
+        lat,
+        lng,
+        propertyLocation?.timeZoneId,
       );
-      if (!result && addressString) {
-        result = await fetchTwilightTime(addressString, formattedDate);
+      if (!result) {
+        const fallbackWin = calculateSunsetWindowForDate(
+          formattedDate,
+          lat,
+          lng,
+          propertyLocation?.timeZoneId || "America/Vancouver",
+        );
+        result = {
+          address: addressString || "",
+          coordinates: {
+            latitude: lat ?? 49.2827,
+            longitude: lng ?? -123.1207,
+          },
+          date: formattedDate,
+          sunrise: `${formattedDate}T06:00:00`,
+          sunset: `${formattedDate}T${fallbackWin.sunsetHHmm}:00`,
+          civil_twilight_begin: `${formattedDate}T${String(Math.floor(fallbackWin.windowStartMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowStartMins % 60).padStart(2, "0")}:00`,
+          civil_twilight_end: `${formattedDate}T${String(Math.floor(fallbackWin.windowEndMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowEndMins % 60).padStart(2, "0")}:00`,
+          nautical_twilight_begin: `${formattedDate}T${String(Math.floor(fallbackWin.windowStartMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowStartMins % 60).padStart(2, "0")}:00`,
+          nautical_twilight_end: `${formattedDate}T${String(Math.floor(fallbackWin.windowEndMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowEndMins % 60).padStart(2, "0")}:00`,
+          window_start: `${String(Math.floor(fallbackWin.windowStartMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowStartMins % 60).padStart(2, "0")}`,
+          window_end: `${String(Math.floor(fallbackWin.windowEndMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowEndMins % 60).padStart(2, "0")}`,
+          formatted_sunset: fallbackWin.formattedSunset,
+          formatted_window: fallbackWin.formattedWindow,
+        };
       }
-      if (result) setTwilightData(result);
+      if (!cancelled && result) setTwilightData(result);
     }
     loadTwilight();
-  }, [addressString, masterDate, selectedCurrentListing]);
+    return () => {
+      cancelled = true;
+    };
+  }, [addressString, masterDate, selectedCurrentListing, propertyLocation?.timeZoneId]);
 
   useEffect(() => {
     async function loadAndCalculate() {
@@ -828,6 +910,49 @@ const Schedule = ({
     setVendorDistances((prev) => ({ ...prev, ...estimatedTimes }));
   }
 
+  const checkVendorBookableForAgent = (
+    v: VendorData,
+    dateStr: string,
+    isTravelReq: boolean,
+    srvSlots: Slot[],
+    selVendor: string | string[],
+  ): boolean => {
+    if (!isAgent || !isTravelReq) return true;
+    if (
+      srvSlots.some((s) => (s.vendor?.uuid || s.vendor_id) === v.uuid) ||
+      (selVendor &&
+        selVendor !== "all" &&
+        selVendor !== "none" &&
+        v.uuid === selVendor)
+    ) {
+      return true;
+    }
+    const homeDist = vendorDistances[v.uuid ?? ""];
+    const maxCommute = getVendorMaxCommuteMinutes(v, null);
+    if (homeDist !== undefined && homeDist > maxCommute) {
+      const hasOrderOnDate = (ordersData || []).some((ord: any) =>
+        (ord.slots || []).some(
+          (sl: any) =>
+            (sl.vendor?.uuid || sl.vendor_id) === v.uuid &&
+            sl.date === dateStr,
+        ),
+      );
+      const hasEventOnDate = (v.calendar_events || []).some(
+        (ev: any) =>
+          ev &&
+          ev.status !== "cancelled" &&
+          String(ev.start || "").slice(0, 10) === dateStr,
+      );
+      const hasSelectedOrderOnDate = selectedSlots.some(
+        (sl) =>
+          (sl.vendor?.uuid || sl.vendor_id) === v.uuid &&
+          sl.date === dateStr,
+      );
+      return hasOrderOnDate || hasEventOnDate || hasSelectedOrderOnDate;
+    }
+    return true;
+  };
+
   return (
     <div className="font-alexandria">
       <div className="px-4 md:px-16 py-4 bg-white border-b border-[#EEEEEE]">
@@ -897,6 +1022,16 @@ const Schedule = ({
               </PopoverContent>
             </Popover>
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowLoggerModal(true)}
+            className="flex items-center gap-1.5 text-xs border-slate-300 text-slate-700 hover:bg-slate-100"
+          >
+            <Bug className="w-3.5 h-3.5 text-slate-600" />
+            <span>Schedule Logger</span>
+          </Button>
         </div>
       )}
       {servicesToSchedule.length === 0 ? (
@@ -1328,10 +1463,22 @@ const Schedule = ({
                                     v.uuid === selectedVendor)) &&
                                 !visibleUUIDs.has(v.uuid),
                             );
+                            const vDateStr = format(
+                              serviceDates[serviceKey] || masterDate,
+                              "yyyy-MM-dd",
+                            );
                             const allVisibleVendors = [
                               ...visibleVendors,
                               ...bookedVendorsForService,
-                            ];
+                            ].filter((v) =>
+                              checkVendorBookableForAgent(
+                                v,
+                                vDateStr,
+                                isTravelRequired,
+                                serviceSlots,
+                                selectedVendor,
+                              ),
+                            );
                             const allVisibleUUIDs = new Set(
                               allVisibleVendors.map((v) => v.uuid),
                             );
@@ -1453,24 +1600,55 @@ const Schedule = ({
                                               </SelectLabel>
                                             )}
                                             {[...allVisibleVendors]
+                                              .map((vendor) => {
+                                                const vDate = format(
+                                                  serviceDates[serviceKey] ||
+                                                    masterDate,
+                                                  "yyyy-MM-dd",
+                                                );
+                                                const isAlreadyOnOrder =
+                                                  selectedSlots.some(
+                                                    (s) =>
+                                                      (s.vendor?.uuid ||
+                                                        s.vendor_id) ===
+                                                        vendor.uuid &&
+                                                      s.date === vDate &&
+                                                      String(s.service_id) !==
+                                                        String(service.uuid) &&
+                                                      (!service.id ||
+                                                        String(s.service_id) !==
+                                                          String(service.id)),
+                                                  );
+                                                const effectiveTravel =
+                                                  isAlreadyOnOrder
+                                                    ? 0
+                                                    : vendorDistances[
+                                                        vendor.uuid ?? ""
+                                                      ];
+                                                return {
+                                                  vendor,
+                                                  travelTime: effectiveTravel,
+                                                };
+                                              })
                                               .sort((a, b) => {
                                                 const timeA =
-                                                  vendorDistances[
-                                                    a.uuid ?? ""
-                                                  ] ?? Infinity;
+                                                  a.travelTime ?? Infinity;
                                                 const timeB =
-                                                  vendorDistances[
-                                                    b.uuid ?? ""
-                                                  ] ?? Infinity;
+                                                  b.travelTime ?? Infinity;
                                                 return timeA - timeB;
                                               })
-                                              .map((vendor, vidx) => {
-                                                const travelTime =
-                                                  vendorDistances[
-                                                    vendor.uuid ?? ""
-                                                  ];
-                                                const color =
-                                                  getDistanceColor(travelTime);
+                                              .map(
+                                                (
+                                                  {
+                                                    vendor,
+                                                    travelTime,
+                                                  },
+                                                  vidx,
+                                                ) => {
+                                                  const color =
+                                                    getDistanceColor(
+                                                      travelTime,
+                                                    );
                                                 const isOverride =
                                                   overridableUUIDs.has(
                                                     vendor.uuid,
@@ -2054,6 +2232,7 @@ const Schedule = ({
                                     onVendorSelected={handleVendorChange}
                                     isCalculating={isCalculating}
                                     twilightData={twilightData}
+                                    googleReady={googleReady}
                                     minRequiredDuration={
                                       isAgent ? minRequiredDuration : undefined
                                     }
@@ -2358,6 +2537,315 @@ const Schedule = ({
         confirmText="Confirm"
         cancelText="Cancel"
       />
+
+      <Dialog open={showLoggerModal} onOpenChange={setShowLoggerModal}>
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto font-alexandria">
+          <DialogHeader>
+            <div className="flex items-center justify-between pr-6">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-base">
+                  <Bug className="w-4 h-4 text-slate-700" />
+                  <span>Schedule & Travel Diagnostic Logger</span>
+                </DialogTitle>
+                <DialogDescription className="text-xs mt-1">
+                  Detailed breakdown of property, vendor addresses, API calls, travel calculations, buffer rounding, and twilight windows.
+                </DialogDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-xs flex items-center gap-1.5"
+                onClick={() => {
+                  const diagEntries = getTravelDiagnostics();
+                  const payload = {
+                    timestamp: new Date().toISOString(),
+                    userType,
+                    googleReady,
+                    isCalculating,
+                    masterDate: format(masterDate, "yyyy-MM-dd"),
+                    property: {
+                      uuid: selectedCurrentListing?.uuid || null,
+                      address: fullAddress || addressString || "(none)",
+                      timezone: propertyLocation?.timeZoneId || "America/Vancouver (default)",
+                      coords:
+                        (selectedCurrentListing as any)?.latitude != null
+                          ? {
+                              lat: (selectedCurrentListing as any).latitude,
+                              lng: (selectedCurrentListing as any).longitude,
+                            }
+                          : geocodeCache.get(addressString) || null,
+                    },
+                    twilightData,
+                    services: servicesToSchedule.map((srv, idx) => {
+                      const sKey = srv.uuid || `service-${idx}`;
+                      const isTravelReq = isServiceRequiringTravel(srv, servicesData);
+                      const selVendorId = selectedVendorMap[sKey] || "all";
+                      const sDate = format(serviceDates[sKey] || masterDate, "yyyy-MM-dd");
+                      const srvSlots = selectedSlots.filter(
+                        (s) =>
+                          String(s.service_id) === String(srv.uuid) ||
+                          s.service_id === srv.uuid,
+                      );
+                      const matchedVendor =
+                        selVendorId !== "all" && selVendorId !== "none"
+                          ? vendorsData.find((v) => v.uuid === selVendorId)
+                          : vendorsData.find((v) => v.uuid === (srvSlots[0]?.vendor?.uuid || srvSlots[0]?.vendor_id));
+                      return {
+                        title: srv.title,
+                        uuid: srv.uuid,
+                        isTravelRequired: isTravelReq,
+                        serviceDate: sDate,
+                        recommendTime: !!recommendTimeMap[sKey],
+                        scheduleOverride: !!scheduleOverrideMap[sKey],
+                        showAllVendors: !!showAllVendorsMap[sKey],
+                        selectedVendorFilter: selVendorId,
+                        vendor: matchedVendor
+                          ? {
+                              uuid: matchedVendor.uuid,
+                              name: `${matchedVendor.first_name} ${matchedVendor.last_name}`,
+                              homeAddress: buildVendorHomeAddress(matchedVendor) || "(no start_location)",
+                              homeToPropertyMins:
+                                matchedVendor.uuid && vendorDistances[matchedVendor.uuid] !== undefined
+                                  ? vendorDistances[matchedVendor.uuid]
+                                  : null,
+                              maxCommuteMins: getVendorMaxCommuteMinutes(matchedVendor, null),
+                              nextBookingSlotOnly: Boolean(matchedVendor.settings?.next_booking_slot_only),
+                            }
+                          : null,
+                        selectedSlots: srvSlots.map((sl) => ({
+                          date: sl.date,
+                          start_time: sl.start_time,
+                          end_time: sl.end_time,
+                          vendor_id: sl.vendor_id || sl.vendor?.uuid,
+                          travel: sl.travel || null,
+                          est_time: sl.est_time ?? null,
+                          distance_km: sl.distance ?? null,
+                          buffer_minutes: sl.buffer_minutes ?? null,
+                        })),
+                      };
+                    }),
+                    apiDiagnostics: diagEntries,
+                  };
+                  navigator.clipboard?.writeText(JSON.stringify(payload, null, 2));
+                  setCopiedLog(true);
+                  setTimeout(() => setCopiedLog(false), 2000);
+                }}
+              >
+                {copiedLog ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-green-600" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy JSON</span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </DialogHeader>
+
+          {(() => {
+            const diagEntries = getTravelDiagnostics();
+            const failedApis = diagEntries.filter(
+              (d) => d.source === "api_error" || d.isFallback,
+            );
+            const propCoords =
+              (selectedCurrentListing as any)?.latitude != null
+                ? {
+                    lat: (selectedCurrentListing as any).latitude,
+                    lng: (selectedCurrentListing as any).longitude,
+                  }
+                : geocodeCache.get(addressString) || null;
+
+            return (
+              <div className="space-y-4 text-xs">
+                {/* Property & System Status */}
+                <div className="p-3 rounded-md border bg-slate-50 space-y-1.5">
+                  <div className="font-semibold text-slate-800">Property & Environment</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-slate-700">
+                    <div><span className="font-medium">Property Address:</span> {fullAddress || addressString || "(none)"}</div>
+                    <div><span className="font-medium">Timezone:</span> {propertyLocation?.timeZoneId || "America/Vancouver (fallback)"}</div>
+                    <div><span className="font-medium">Coordinates:</span> {propCoords ? `${propCoords.lat}, ${propCoords.lng}` : "Not geocoded"}</div>
+                    <div>
+                      <span className="font-medium">Google Maps API:</span>{" "}
+                      <span className={googleReady ? "text-green-700 font-semibold" : "text-red-600 font-semibold"}>
+                        {googleReady
+                          ? "Loaded (DistanceMatrix Ready)"
+                          : googleScriptError
+                            ? `Load Error: ${googleScriptError.message}`
+                            : isGoogleScriptLoaded
+                              ? "Script Loaded (Waiting for DistanceMatrixService)"
+                              : "Loading Google Maps Script..."}
+                      </span>
+                    </div>
+                    <div><span className="font-medium">Master Date:</span> {format(masterDate, "yyyy-MM-dd")}</div>
+                    <div><span className="font-medium">User Role:</span> {userType || "unknown"}</div>
+                  </div>
+                </div>
+
+                {/* Twilight Summary */}
+                <div className="p-3 rounded-md border bg-amber-50/70 space-y-1">
+                  <div className="font-semibold text-amber-900">Twilight Sunset Window</div>
+                  {twilightData ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1 text-amber-800">
+                      <div><span className="font-medium">Sunset:</span> {twilightData.formatted_sunset || twilightData.sunset}</div>
+                      <div><span className="font-medium">Allowed Window:</span> {twilightData.formatted_window || `${twilightData.window_start || "?"} – ${twilightData.window_end || "?"}`}</div>
+                      <div><span className="font-medium">Window Coords:</span> {twilightData.coordinates ? `${twilightData.coordinates.latitude}, ${twilightData.coordinates.longitude}` : "Default"}</div>
+                      <div><span className="font-medium">Date:</span> {twilightData.date}</div>
+                    </div>
+                  ) : (
+                    <div className="text-amber-700">No twilight data loaded yet.</div>
+                  )}
+                </div>
+
+                {/* Per-Service Breakdown */}
+                <div className="space-y-2">
+                  <div className="font-semibold text-slate-800">Services ({servicesToSchedule.length})</div>
+                  {servicesToSchedule.map((srv, idx) => {
+                    const sKey = srv.uuid || `service-${idx}`;
+                    const isTravelReq = isServiceRequiringTravel(srv, servicesData);
+                    const selVendorId = selectedVendorMap[sKey] || "all";
+                    const sDate = format(serviceDates[sKey] || masterDate, "yyyy-MM-dd");
+                    const srvSlots = selectedSlots.filter(
+                      (s) =>
+                        String(s.service_id) === String(srv.uuid) ||
+                        s.service_id === srv.uuid,
+                    );
+                    const assignedVendorId =
+                      selVendorId !== "all" && selVendorId !== "none"
+                        ? selVendorId
+                        : (srvSlots[0]?.vendor?.uuid || srvSlots[0]?.vendor_id);
+                    const vendor = assignedVendorId
+                      ? vendorsData.find((v) => v.uuid === assignedVendorId)
+                      : undefined;
+                    const homeAddr = vendor ? buildVendorHomeAddress(vendor) : "";
+                    const homeDist = vendor?.uuid ? vendorDistances[vendor.uuid] : undefined;
+                    const firstSlot = srvSlots[0];
+                    const lastSlot = srvSlots[srvSlots.length - 1];
+                    const estMins = firstSlot?.est_time;
+                    const bufMins = firstSlot?.buffer_minutes;
+
+                    return (
+                      <div key={sKey} className="p-3 rounded-md border bg-white space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {idx + 1}. {srv.title}
+                          </span>
+                          <div className="flex flex-wrap gap-1.5 text-[11px]">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">Date: {sDate}</span>
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                              Travel Req: {isTravelReq ? "Yes" : "No"}
+                            </span>
+                            {recommendTimeMap[sKey] === 1 && (
+                              <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800">Recommend ON</span>
+                            )}
+                            {scheduleOverrideMap[sKey] === 1 && (
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">Override ON</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-1 text-slate-700">
+                          <div>
+                            <span className="font-medium">Vendor Selected:</span>{" "}
+                            {vendor
+                              ? `${vendor.first_name} ${vendor.last_name}`
+                              : selVendorId === "all"
+                                ? "All Eligible (not assigned yet)"
+                                : selVendorId}
+                          </div>
+                          <div>
+                            <span className="font-medium">Vendor Home Address:</span>{" "}
+                            {homeAddr || "(not configured)"}
+                          </div>
+                          <div>
+                            <span className="font-medium">Home → Property (Schedule):</span>{" "}
+                            {homeDist !== undefined ? `${homeDist} min` : "Not calculated / N/A"}
+                          </div>
+                          <div>
+                            <span className="font-medium">Vendor Max Commute:</span>{" "}
+                            {vendor ? `${getVendorMaxCommuteMinutes(vendor, null)} min` : "N/A"}
+                          </div>
+                        </div>
+
+                        {srvSlots.length > 0 ? (
+                          <div className="mt-1.5 p-2 rounded bg-emerald-50/70 border border-emerald-200 text-emerald-900 space-y-1">
+                            <div>
+                              <span className="font-medium">Booked Range:</span>{" "}
+                              {firstSlot.date} · {firstSlot.start_time} – {lastSlot.end_time} ({srvSlots.length} × 15m slots)
+                            </div>
+                            <div>
+                              <span className="font-medium">Travel Type:</span>{" "}
+                              <code className="bg-white px-1 rounded">{firstSlot.travel || "N/A"}</code>{" "}
+                              | <span className="font-medium">Drive Time:</span>{" "}
+                              {estMins !== null && estMins !== undefined ? `${estMins} min` : "N/A"}{" "}
+                              | <span className="font-medium">Distance:</span>{" "}
+                              {firstSlot.distance !== null && firstSlot.distance !== undefined ? `${firstSlot.distance} km` : "N/A"}{" "}
+                              | <span className="font-medium">Slot Buffer:</span>{" "}
+                              {bufMins !== null && bufMins !== undefined ? `${bufMins} min` : "N/A"}
+                            </div>
+                            <div className="text-[11px] text-emerald-800">
+                              <span className="font-medium">Calculation Formula:</span>{" "}
+                              {firstSlot.travel === "same_property" || firstSlot.travel === "no_travel_required"
+                                ? "0 min buffer (same property or no travel required)"
+                                : firstSlot.travel === "from_home"
+                                  ? `First booking of day from Home (${estMins ?? "?"}m drive) → 0m pre-start slot buffer`
+                                  : estMins !== null && estMins !== undefined
+                                    ? `ceil(${estMins}m / 15) × 15 = ${roundTravelToSlotBuffer(estMins, false)}m slot buffer`
+                                    : "Fallback buffer applied (see API Diagnostics below)"}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-slate-500 italic">No slot selected yet for this service.</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* API Failures & Travel Matrix Calls */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800">
+                      Distance Matrix & Fallback Log ({diagEntries.length} calls, {failedApis.length} fallbacks/errors)
+                    </span>
+                  </div>
+                  {diagEntries.length === 0 ? (
+                    <div className="p-3 rounded border bg-slate-50 text-slate-500">
+                      No Distance Matrix API calls recorded in this session yet (cached pairs or no travel legs evaluated yet).
+                    </div>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto border rounded divide-y">
+                      {diagEntries.slice().reverse().map((entry, i) => (
+                        <div
+                          key={`${entry.timestamp}-${i}`}
+                          className={`p-2 text-[11px] ${
+                            entry.source === "api_error" || entry.isFallback
+                              ? "bg-red-50 text-red-900"
+                              : "bg-white text-slate-700"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-medium">
+                            <span>
+                              [{entry.source.toUpperCase()} · {entry.status}] {Math.ceil(entry.durationMins)}m ({entry.distanceKm.toFixed(1)} km)
+                            </span>
+                            <span className="text-[10px] opacity-70">{entry.timestamp.slice(11, 19)}</span>
+                          </div>
+                          <div className="truncate">From: {entry.origin || "(empty)"} → To: {entry.destination || "(empty)"}</div>
+                          {entry.note && <div className="text-[10px] text-red-700 mt-0.5">{entry.note}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

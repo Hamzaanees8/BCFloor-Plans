@@ -22,7 +22,7 @@ import { Order } from "../page";
 import {
   convertVendorWorkHoursToPropertyTimezone,
   convertVendorBreaksToPropertyTimezone,
-  fetchTwilightTime,
+  fetchBackendTwilightWindow,
   TwilightResponse,
   formatTwilightTime,
   convertUTCToTimezone,
@@ -141,6 +141,7 @@ interface CalendarProps {
   squareFootage?: number | string;
   hideStatusBorder?: boolean;
   minRequiredDuration?: number;
+  googleReady?: boolean;
 }
 
 interface MinimalSlot {
@@ -1485,40 +1486,54 @@ export function getVendorValidStartSlots(
         slotTravelMetaMap.set(startISO, travelInfo.slotTravelMeta);
       }
 
-      // Check strict adjacency to an existing internal booking or external Google event
+      // Check strict adjacency to an existing internal booking, external Google event, or same-order slot
       const collectedEnd = dayjs(collected[collected.length - 1].end);
-      const allNonOrderBookings = [
+      const allCandidateAnchors = [
         ...relevantBookedSlots.map((b) => ({
           start: b.start,
           end: b.end,
           isSameProperty: b.isSameProperty,
+          isSameOrder: false,
           bufferAfterMins: b.bufferAfterMins,
           bufferBeforeMins: b.bufferBeforeMins,
-          driveAfterMins: b.driveAfterMins,
-          driveBeforeMins: b.driveBeforeMins,
-          isFallbackAfter: b.isFallbackAfter,
-          isFallbackBefore: b.isFallbackBefore,
+          driveAfterMins: b.isSameProperty ? 0 : b.driveAfterMins,
+          driveBeforeMins: b.isSameProperty ? 0 : b.driveBeforeMins,
+          isFallbackAfter: b.isSameProperty ? false : b.isFallbackAfter,
+          isFallbackBefore: b.isSameProperty ? false : b.isFallbackBefore,
           label: b.address ? b.address.split(",")[0] : "Booked shoot",
         })),
         ...relevantCalendarEvents.map((e) => ({
           start: e.start,
           end: e.end,
           isSameProperty: e.isSameProperty,
+          isSameOrder: false,
           bufferAfterMins: e.bufferAfterMins,
           bufferBeforeMins: e.bufferBeforeMins,
-          driveAfterMins: e.driveAfterMins,
-          driveBeforeMins: e.driveBeforeMins,
-          isFallbackAfter: e.isFallbackAfter,
-          isFallbackBefore: e.isFallbackBefore,
+          driveAfterMins: e.isSameProperty ? 0 : e.driveAfterMins,
+          driveBeforeMins: e.isSameProperty ? 0 : e.driveBeforeMins,
+          isFallbackAfter: e.isSameProperty ? false : e.isFallbackAfter,
+          isFallbackBefore: e.isSameProperty ? false : e.isFallbackBefore,
           label: e.address ? e.address.split(",")[0] : e.summary,
+        })),
+        ...relevantOtherSlots.map((o) => ({
+          start: o.start,
+          end: o.end,
+          isSameProperty: true,
+          isSameOrder: true,
+          bufferAfterMins: 0,
+          bufferBeforeMins: 0,
+          driveAfterMins: 0,
+          driveBeforeMins: 0,
+          isFallbackAfter: false,
+          isFallbackBefore: false,
+          label: "Current order",
         })),
       ];
 
-      const exactAfter = allNonOrderBookings.find(
-        (b) =>
-          !b.isSameProperty &&
-          candidate.start.diff(b.end, "minute") === b.bufferAfterMins,
-      );
+      const exactAfter = allCandidateAnchors.find((b) => {
+        const gap = candidate.start.diff(b.end, "minute");
+        return gap >= b.bufferAfterMins && gap < b.bufferAfterMins + 15;
+      });
       if (exactAfter) {
         travelAdjacencyMap.set(startISO, {
           driveMins: exactAfter.driveAfterMins,
@@ -1530,11 +1545,10 @@ export function getVendorValidStartSlots(
           adjacentEnd: exactAfter.end.format("h:mm A"),
         });
       } else {
-        const exactBefore = allNonOrderBookings.find(
-          (b) =>
-            !b.isSameProperty &&
-            b.start.diff(collectedEnd, "minute") === b.bufferBeforeMins,
-        );
+        const exactBefore = allCandidateAnchors.find((b) => {
+          const gap = b.start.diff(collectedEnd, "minute");
+          return gap >= b.bufferBeforeMins && gap < b.bufferBeforeMins + 15;
+        });
         if (exactBefore) {
           travelAdjacencyMap.set(startISO, {
             driveMins: exactBefore.driveBeforeMins,
@@ -1954,7 +1968,6 @@ export function getVendorDayBounds(
   twilightData: TwilightResponse | null,
   selectedSlotsOnDate: Slot[] = [],
   scheduleOverride: number = 0,
-  requiredSlotsCount: number = 1,
 ): { startTime: string; endTime: string } {
   let earliestMinutes = 24 * 60;
   let latestMinutes = 0;
@@ -2023,7 +2036,7 @@ export function getVendorDayBounds(
             twilightData.sunset,
             targetTimezone,
           );
-          const twEnd = dayjs(`${date}T${sunsetLocalStr}`).add(30, "minute");
+          const twEnd = dayjs(`${date}T${sunsetLocalStr}`).add(15, "minute");
           windowEndStr = twEnd.format("HH:mm:ss");
         }
 
@@ -2043,12 +2056,10 @@ export function getVendorDayBounds(
 
         const coreStart = dayjs(`${date}T${windowStartStr}`);
         const coreEnd = dayjs(`${date}T${windowEndStr}`);
-        const windowMinutes = coreEnd.diff(coreStart, "minute");
-        const windowSlots = Math.max(1, Math.round(windowMinutes / 15));
-        const overflowSlots = Math.max(0, requiredSlotsCount - windowSlots);
-        const extraEnd = Math.floor(overflowSlots / 2);
-        const expandedEnd = coreEnd.add(extraEnd * 15, "minute");
-        const expandedEndStr = expandedEnd.format("HH:mm:ss");
+        const expandedEnd = coreEnd.add(30, "minute");
+        const expandedEndStr = !expandedEnd.isSame(coreStart, "day")
+          ? "24:00:00"
+          : expandedEnd.format("HH:mm:ss");
 
         if (!endTimeStr || expandedEndStr > endTimeStr) {
           endTimeStr = expandedEndStr;
@@ -2149,7 +2160,31 @@ export default function OneDayCalendar({
   squareFootage,
   hideStatusBorder,
   minRequiredDuration,
+  googleReady,
 }: CalendarProps) {
+  const [internalGoogleReady, setInternalGoogleReady] = useState<boolean>(
+    () =>
+      typeof window !== "undefined" &&
+      Boolean(window.google?.maps?.DistanceMatrixService),
+  );
+  useEffect(() => {
+    if (googleReady || internalGoogleReady) return;
+    if (
+      typeof window !== "undefined" &&
+      window.google?.maps?.DistanceMatrixService
+    ) {
+      setInternalGoogleReady(true);
+      return;
+    }
+    const interval = window.setInterval(() => {
+      if (window.google?.maps?.DistanceMatrixService) {
+        setInternalGoogleReady(true);
+        window.clearInterval(interval);
+      }
+    }, 400);
+    return () => window.clearInterval(interval);
+  }, [googleReady, internalGoogleReady]);
+  const isGoogleMapsReady = Boolean(googleReady) || internalGoogleReady;
   const {
     selectedSlots: contextSelectedSlots,
     setSelectedSlots: contextSetSelectedSlots,
@@ -2806,6 +2841,7 @@ export default function OneDayCalendar({
     isFallback: boolean;
     relationText: string;
     proposedSlots: { start: string; end: string }[];
+    isSameOrderVendor?: boolean;
   }
   const [recommendedMatches, setRecommendedMatches] = useState<
     RecommendedMatchItem[]
@@ -2892,6 +2928,7 @@ export default function OneDayCalendar({
     async function resolveVisibleDateTravel() {
       const currentSvc = getServiceDurationForVendor(null).matchedService;
       if (currentSvc?.is_travel_required === false) return;
+      if (!isGoogleMapsReady) return;
       if (!destinationAddress || !vendorsData.length || !selectedVendors?.length) {
         return;
       }
@@ -2995,6 +3032,7 @@ export default function OneDayCalendar({
     AllBookedSlots,
     propertyTimezone,
     getServiceDurationForVendor,
+    isGoogleMapsReady,
   ]);
 
   // Multi-day "Recommend Best Time" scan (7 days default, expandable to 14 days)
@@ -3005,6 +3043,9 @@ export default function OneDayCalendar({
       const currentSvc = getServiceDurationForVendor(null).matchedService;
       if (!isRecommendActive || currentSvc?.is_travel_required === false) {
         setRecommendedMatches([]);
+        return;
+      }
+      if (!isGoogleMapsReady) {
         return;
       }
       if (!destinationAddress || !vendorsData.length || !selectedVendors?.length) {
@@ -3123,6 +3164,16 @@ export default function OneDayCalendar({
         }
 
         const matches: RecommendedMatchItem[] = [];
+        const orderSelectedVendorIds = new Set<string>(
+          selectedSlots
+            .filter(
+              (s: Slot) =>
+                s.service_id !== service.uuid &&
+                String(s.service_id) !== String(service.id),
+            )
+            .map((s: Slot) => s.vendor?.uuid || s.vendor_id)
+            .filter((v): v is string => Boolean(v)),
+        );
 
         for (const dateStr of targetDates) {
           const otherSlotsOnDate = selectedSlots.filter(
@@ -3223,14 +3274,17 @@ export default function OneDayCalendar({
                   isFallback: bestTwilightMatch.isFallback,
                   relationText: bestTwilightMatch.relationText,
                   proposedSlots: bestTwilightMatch.proposedSlots,
+                  isSameOrderVendor: orderSelectedVendorIds.has(vendorId),
                 });
               }
             } else {
+              let vendorHasAdjOnDate = false;
               validRes.travelAdjacencyMap?.forEach((adjInfo, startISO) => {
                 if (adjInfo.driveMins > maxRecommendTravel) return;
                 const proposed = validRes.proposedSlotsMap.get(startISO);
                 if (!proposed || proposed.length === 0) return;
 
+                vendorHasAdjOnDate = true;
                 const roundedDrive = Math.ceil(adjInfo.driveMins);
                 matches.push({
                   id: `${dateStr}_${vendorId}_${startISO}`,
@@ -3243,20 +3297,71 @@ export default function OneDayCalendar({
                   driveMins: roundedDrive,
                   bufferMins: adjInfo.bufferMins,
                   isFallback: adjInfo.isFallback,
-                  relationText: `${roundedDrive}m drive ${adjInfo.relationType} ${
-                    adjInfo.relationType === "after"
-                      ? adjInfo.adjacentEnd
-                      : adjInfo.adjacentStart
-                  } (${adjInfo.adjacentLabel})`,
+                  relationText:
+                    adjInfo.driveMins === 0
+                      ? `0m drive · ${adjInfo.relationType} ${
+                          adjInfo.relationType === "after"
+                            ? adjInfo.adjacentEnd
+                            : adjInfo.adjacentStart
+                        } (${adjInfo.adjacentLabel})`
+                      : `${roundedDrive}m drive ${adjInfo.relationType} ${
+                          adjInfo.relationType === "after"
+                            ? adjInfo.adjacentEnd
+                            : adjInfo.adjacentStart
+                        } (${adjInfo.adjacentLabel})`,
                   proposedSlots: proposed,
+                  isSameOrderVendor: orderSelectedVendorIds.has(vendorId),
                 });
               });
+
+              // Also include from-Home candidates when within maxRecommendTravel (e.g., vendor has no prior bookings)
+              if (!vendorHasAdjOnDate && validRes.startSlots.length > 0) {
+                const homeAddr = buildVendorHomeAddress(vendor);
+                if (homeAddr && destinationAddress) {
+                  const homeMetrics = mergedLookup.get(
+                    makeTravelPairKey(homeAddr, destinationAddress),
+                  );
+                  const homeDriveRaw =
+                    homeMetrics && !homeMetrics.isFallback
+                      ? homeMetrics.durationMins
+                      : vendorDistances[vendorId];
+                  if (
+                    homeDriveRaw !== undefined &&
+                    Number.isFinite(homeDriveRaw) &&
+                    homeDriveRaw <= maxRecommendTravel
+                  ) {
+                    const firstStartISO = validRes.startSlots[0].start;
+                    const proposed = validRes.proposedSlotsMap.get(firstStartISO);
+                    if (proposed && proposed.length > 0) {
+                      const roundedHomeDrive = Math.ceil(homeDriveRaw);
+                      matches.push({
+                        id: `${dateStr}_${vendorId}_${firstStartISO}_home`,
+                        date: dateStr,
+                        dayLabel: dayjs(dateStr).format("ddd, MMM D"),
+                        timeLabel: dayjs(firstStartISO).format("h:mm A"),
+                        startISO: firstStartISO,
+                        endISO: proposed[proposed.length - 1].end,
+                        vendor,
+                        driveMins: roundedHomeDrive,
+                        bufferMins: 0,
+                        isFallback: false,
+                        relationText: `${roundedHomeDrive}m drive from Home`,
+                        proposedSlots: proposed,
+                        isSameOrderVendor: orderSelectedVendorIds.has(vendorId),
+                      });
+                    }
+                  }
+                }
+              }
             }
           }
         }
 
         matches.sort((a, b) => {
           if (a.driveMins !== b.driveMins) return a.driveMins - b.driveMins;
+          const sameOrderDiff =
+            (a.isSameOrderVendor ? 0 : 1) - (b.isSameOrderVendor ? 0 : 1);
+          if (sameOrderDiff !== 0) return sameOrderDiff;
           const slackDiff = (a.slackMins ?? 0) - (b.slackMins ?? 0);
           if (slackDiff !== 0) return slackDiff;
           if (a.date !== b.date) return a.date.localeCompare(b.date);
@@ -3291,6 +3396,7 @@ export default function OneDayCalendar({
     isAdmin,
     isTwilightService,
     twilightData,
+    isGoogleMapsReady,
   ]);
 
   const computedEvents = useMemo(() => {
@@ -3340,7 +3446,6 @@ export default function OneDayCalendar({
       twilightData,
       selectedSlotsOnCurrentDate,
       scheduleOverride,
-      requiredSlotsCountForService,
     );
 
     const groupSelectedSlotsForEvents = (slotsList: Slots[]): Slots[] => {
@@ -4142,11 +4247,10 @@ export default function OneDayCalendar({
       }
     });
 
-    // --- Twilight Window Calculation with Symmetrical Overflow Distribution ---
+    // --- Twilight Window Calculation with Prep-at-Start Overflow ---
     let twilightWindowStart: dayjs.Dayjs | null = null;
     let twilightWindowEnd: dayjs.Dayjs | null = null;
     let expandedWindowStart: dayjs.Dayjs | null = null;
-    let expandedWindowEnd: dayjs.Dayjs | null = null;
 
     const currentServiceDataForTwilight = servicesData.find(
       (s) => s.uuid === service.uuid || String(s.id) === String(service.id),
@@ -4189,20 +4293,78 @@ export default function OneDayCalendar({
       );
 
       if (overflowSlots > 0) {
-        const extraEnd = Math.floor(overflowSlots / 2);
-        const extraStart = overflowSlots - extraEnd; // odd -> extra slot goes to start
         expandedWindowStart = twilightWindowStart.subtract(
-          extraStart * 15,
+          overflowSlots * 15,
           "minute",
         );
-        expandedWindowEnd = twilightWindowEnd.add(extraEnd * 15, "minute");
       } else {
         expandedWindowStart = twilightWindowStart;
-        expandedWindowEnd = twilightWindowEnd;
       }
     }
 
-    let availableSlotsCount = 0;
+    let bestRecommendedStartISO: string | null = null;
+    if (isRecommendActive) {
+      const topMatchOnDate = recommendedMatches.find((m) => m.date === date);
+      if (topMatchOnDate) {
+        bestRecommendedStartISO = topMatchOnDate.startISO;
+      } else if (!isTwilightService && adjacentRecommendedMap.size > 0) {
+        let minDrive = Infinity;
+        adjacentRecommendedMap.forEach((driveMins, startISO) => {
+          if (
+            driveMins < minDrive ||
+            (driveMins === minDrive &&
+              (!bestRecommendedStartISO || startISO < bestRecommendedStartISO))
+          ) {
+            minDrive = driveMins;
+            bestRecommendedStartISO = startISO;
+          }
+        });
+      }
+    }
+
+    const recommendedBlockSet = new Set<string>();
+    const addRecommendedBlockFrom = (startISO: string) => {
+      const base = dayjs(startISO);
+      for (let k = 0; k < requiredSlotsCountForService; k++) {
+        recommendedBlockSet.add(base.add(k * 15, "minute").toISOString());
+      }
+    };
+    if (bestRecommendedStartISO && isTwilightService) {
+      addRecommendedBlockFrom(bestRecommendedStartISO);
+    } else if (bestRecommendedStartISO) {
+      recommendedBlockSet.add(bestRecommendedStartISO);
+    } else if (isTwilightService && twilightWindowStart && twilightWindowEnd) {
+      const windowMins = Math.max(
+        15,
+        twilightWindowEnd.diff(twilightWindowStart, "minute"),
+      );
+      const durationMins = requiredSlotsCountForService * 15;
+      const prepMins = Math.max(0, durationMins - windowMins);
+      const windowCenterMs = Math.round(
+        (twilightWindowStart.valueOf() + twilightWindowEnd.valueOf()) / 2,
+      );
+      let bestTwilightStart: string | null = null;
+      let bestCenterDist = Infinity;
+      fullDaySlots.forEach((s) => {
+        const vIds = slotVendorsMap.get(`${s.start}_${s.end}`) || [];
+        if (vIds.length === 0) return;
+        const st = dayjs(s.start);
+        const shootStart = st.add(prepMins, "minute");
+        const pEnd = st.add(durationMins, "minute");
+        const mid = dayjs(Math.round((shootStart.valueOf() + pEnd.valueOf()) / 2));
+        if (!mid.isBefore(twilightWindowStart) && !mid.isAfter(twilightWindowEnd)) {
+          const dist = Math.abs(mid.valueOf() - windowCenterMs);
+          if (dist < bestCenterDist) {
+            bestCenterDist = dist;
+            bestTwilightStart = s.start;
+          }
+        }
+      });
+      if (bestTwilightStart) {
+        addRecommendedBlockFrom(bestTwilightStart);
+      }
+    }
+
     const finalSlots = fullDaySlots.map((slot) => {
       const key = `${slot.start}_${slot.end}`;
       const availableVendorIds = slotVendorsMap.get(key) || [];
@@ -4218,13 +4380,25 @@ export default function OneDayCalendar({
 
       if (
         isTwilightServiceForSlot &&
-        expandedWindowStart &&
-        expandedWindowEnd
+        twilightWindowStart &&
+        twilightWindowEnd
       ) {
         const slotStartTime = dayjs(slot.start);
+        const durationMins = requiredSlotsCountForService * 15;
+        const windowMins = Math.max(
+          15,
+          twilightWindowEnd.diff(twilightWindowStart, "minute"),
+        );
+        const prepMins = Math.max(0, durationMins - windowMins);
+        const shootStart = slotStartTime.add(prepMins, "minute");
+        const proposedEnd = slotStartTime.add(durationMins, "minute");
+        const midTime = dayjs(
+          Math.round((shootStart.valueOf() + proposedEnd.valueOf()) / 2),
+        );
         if (
-          slotStartTime.isBefore(expandedWindowStart) ||
-          slotStartTime.isAfter(expandedWindowEnd)
+          (expandedWindowStart && slotStartTime.isBefore(expandedWindowStart)) ||
+          midTime.isBefore(twilightWindowStart) ||
+          midTime.isAfter(twilightWindowEnd)
         ) {
           isTwilightRestricted = true;
         }
@@ -4355,36 +4529,26 @@ export default function OneDayCalendar({
         }
       }
 
-      // 4. Available Slots check (either valid start slot or free working slot within vendor hours)
+      // 4. Available Slots check (either valid start slot, free working slot, or continuation of recommended block)
       const isAvailableStart = availableVendorIds.length > 0 && !isTwilightRestricted;
       const freeWorkingVendorIds = freeWorkingVendorsMap.get(slot.start) || [];
       const isFreeWorking = freeWorkingVendorIds.length > 0 && !isTwilightRestricted;
+      const isInRecommendedBlock = recommendedBlockSet.has(slot.start);
 
-      if (isAvailableStart || isFreeWorking) {
+      if (isAvailableStart || isFreeWorking || isInRecommendedBlock) {
         const effectiveVendorIds = isAvailableStart ? availableVendorIds : freeWorkingVendorIds;
         let isRecommended = false;
         const isTwilightService =
           currentServiceData?.category?.name === "Twilight Photos" ||
           service?.title?.includes("Twilight");
 
-        let maxRecommended = 1;
-        if (isTwilightService) {
-          const firstRecommendedVendor =
-            effectiveVendorIds.length > 0
-              ? vendorsData.find((v) => v.uuid === effectiveVendorIds[0])
-              : undefined;
-          maxRecommended = getServiceDurationForVendor(
-            firstRecommendedVendor,
-          ).slotsCount;
-        }
-
-        if (isAvailableStart && isTwilightService && availableSlotsCount < maxRecommended) {
+        if (recommendedBlockSet.has(slot.start)) {
           isRecommended = true;
-          availableSlotsCount++;
         } else if (
           isAvailableStart &&
           isRecommendActive &&
           !isTwilightService &&
+          !bestRecommendedStartISO &&
           adjacentRecommendedMap.has(slot.start)
         ) {
           isRecommended = true;
@@ -4406,7 +4570,7 @@ export default function OneDayCalendar({
             extendedProps: {
               availableVendorIds: effectiveVendorIds,
               twilightRecommended: isTwilightService,
-              isShortDuration: false,
+              isShortDuration: !isAvailableStart,
               slotTravelMetaByVendor,
             },
           };
@@ -4451,8 +4615,20 @@ export default function OneDayCalendar({
         const firstIdx = activeIndices[0].idx;
         const lastIdx = activeIndices[activeIndices.length - 1].idx;
 
-        finalMinTime = dayjs(finalSlots[firstIdx].start).format("HH:mm:ss");
-        finalMaxTime = dayjs(finalSlots[lastIdx].end).format("HH:mm:ss");
+        const firstStart = dayjs(finalSlots[firstIdx].start);
+        finalMinTime = firstStart.format("HH:mm:ss");
+        const lastSlot = finalSlots[lastIdx];
+        const endByDuration = lastSlot.className?.includes("slot-available")
+          ? dayjs(lastSlot.start).add(requiredSlotsCountForService * 15, "minute")
+          : dayjs(lastSlot.end);
+        const endRaw = dayjs(lastSlot.end);
+        const maxEnd = endByDuration.isAfter(endRaw) ? endByDuration : endRaw;
+        finalMaxTime = !maxEnd.isSame(firstStart, "day")
+          ? "24:00:00"
+          : maxEnd.format("HH:mm:ss");
+        if (finalMaxTime <= finalMinTime) {
+          finalMaxTime = "24:00:00";
+        }
       }
     }
 
@@ -4484,6 +4660,7 @@ export default function OneDayCalendar({
     isAgent,
     vendorDistances,
     travelLookup,
+    recommendedMatches,
     getServiceDurationForVendor,
   ]);
 
@@ -4500,7 +4677,53 @@ export default function OneDayCalendar({
       const address = selectedCurrentListing
         ? `${selectedCurrentListing.address}, ${selectedCurrentListing.city}, ${selectedCurrentListing.country}`
         : `${tempPropertyData?.address}, ${tempPropertyData?.city}, ${tempPropertyData?.country}`;
-      const result = await fetchTwilightTime(address, currentDate);
+      const propId = selectedCurrentListing?.uuid;
+      const cachedCoords = destinationAddress
+        ? geocodeCache.get(destinationAddress) || null
+        : null;
+      const lat =
+        (selectedCurrentListing as any)?.latitude ??
+        cachedCoords?.lat ??
+        null;
+      const lng =
+        (selectedCurrentListing as any)?.longitude ??
+        cachedCoords?.lng ??
+        null;
+
+      let result = await fetchBackendTwilightWindow(
+        currentDate,
+        propId,
+        address,
+        lat,
+        lng,
+        propertyTimezone,
+      );
+      if (!result) {
+        const fallbackWin = calculateSunsetWindowForDate(
+          currentDate,
+          lat,
+          lng,
+          propertyTimezone || "America/Vancouver",
+        );
+        result = {
+          address,
+          coordinates: {
+            latitude: lat ?? 49.2827,
+            longitude: lng ?? -123.1207,
+          },
+          date: currentDate,
+          sunrise: `${currentDate}T06:00:00`,
+          sunset: `${currentDate}T${fallbackWin.sunsetHHmm}:00`,
+          civil_twilight_begin: `${currentDate}T${String(Math.floor(fallbackWin.windowStartMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowStartMins % 60).padStart(2, "0")}:00`,
+          civil_twilight_end: `${currentDate}T${String(Math.floor(fallbackWin.windowEndMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowEndMins % 60).padStart(2, "0")}:00`,
+          nautical_twilight_begin: `${currentDate}T${String(Math.floor(fallbackWin.windowStartMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowStartMins % 60).padStart(2, "0")}:00`,
+          nautical_twilight_end: `${currentDate}T${String(Math.floor(fallbackWin.windowEndMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowEndMins % 60).padStart(2, "0")}:00`,
+          window_start: `${String(Math.floor(fallbackWin.windowStartMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowStartMins % 60).padStart(2, "0")}`,
+          window_end: `${String(Math.floor(fallbackWin.windowEndMins / 60)).padStart(2, "0")}:${String(fallbackWin.windowEndMins % 60).padStart(2, "0")}`,
+          formatted_sunset: fallbackWin.formattedSunset,
+          formatted_window: fallbackWin.formattedWindow,
+        };
+      }
       if (result) setTwilightData(result);
     }
 
@@ -4521,6 +4744,8 @@ export default function OneDayCalendar({
     currentDate,
     externalTwilightData,
     masterDate,
+    destinationAddress,
+    propertyTimezone,
   ]);
 
   useEffect(() => {
@@ -4758,12 +4983,38 @@ export default function OneDayCalendar({
     if (existingSlot) return;
     if (hasJumpedToInitialDate.current) return;
     if (!calendarRef.current) return;
-    if (isCalculating || vendorsData.length === 0 || selectedVendors.length === 0) return;
+    const isTravelReq =
+      getServiceDurationForVendor(null).matchedService?.is_travel_required !==
+      false;
+    if (
+      isCalculating ||
+      isLoadingTravel ||
+      !isGoogleMapsReady ||
+      (isTravelReq && destinationAddress && travelLookup.size === 0) ||
+      vendorsData.length === 0 ||
+      selectedVendors.length === 0
+    ) {
+      return;
+    }
 
     if (!isDateAvailable(currentDate)) {
+      const candidates: string[] = [];
+      if (minDate) {
+        const minD = dayjs(minDate).startOf("day");
+        const curD = dayjs(currentDate).startOf("day");
+        let d = minD;
+        while (d.isBefore(curD)) {
+          candidates.push(d.format("YYYY-MM-DD"));
+          d = d.add(1, "day");
+        }
+      }
       let nextDate = dayjs(currentDate).add(1, "day");
       for (let i = 0; i < 30; i++) {
-        const dateStr = nextDate.format("YYYY-MM-DD");
+        candidates.push(nextDate.format("YYYY-MM-DD"));
+        nextDate = nextDate.add(1, "day");
+      }
+
+      for (const dateStr of candidates) {
         if (isDateAvailable(dateStr)) {
           lastMasterDateStr.current = dateStr;
           setCurrentDate(dateStr);
@@ -4771,11 +5022,24 @@ export default function OneDayCalendar({
           calendarRef.current.getApi().gotoDate(dateStr);
           break;
         }
-        nextDate = nextDate.add(1, "day");
       }
     }
     hasJumpedToInitialDate.current = true;
-  }, [existingSlot, isDateAvailable, currentDate, setSelectedDate, isCalculating, vendorsData.length, selectedVendors.length]);
+  }, [
+    existingSlot,
+    isDateAvailable,
+    currentDate,
+    minDate,
+    setSelectedDate,
+    isCalculating,
+    isLoadingTravel,
+    isGoogleMapsReady,
+    destinationAddress,
+    travelLookup.size,
+    vendorsData.length,
+    selectedVendors.length,
+    getServiceDurationForVendor,
+  ]);
 
   const vendorsKey = JSON.stringify(selectedVendors);
   const recommendVal = recommendTimeMap?.[serviceKey];
