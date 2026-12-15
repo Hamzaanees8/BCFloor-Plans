@@ -26,6 +26,8 @@ import {
   TwilightResponse,
   formatTwilightTime,
   convertUTCToTimezone,
+  getCachedGeocode,
+  geocodeCache,
 } from "../orders";
 import { toast } from "sonner";
 import { Services } from "../../services/page";
@@ -36,8 +38,34 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { getEffectiveServiceDuration, getVendorServiceTimeAdjustment } from "../utils/serviceTimeUtils";
-import { Loader2, X } from "lucide-react";
+import { Loader2, X, AlertTriangle, CheckCircle2 } from "lucide-react";
 import ConfirmationDialog from "@/components/ConfirmationDialog";
+import {
+  batchResolveTravelPairs,
+  buildBookedSlotAddress,
+  buildFullAddress,
+  buildTwilightWindowFromSunsetMinutes,
+  buildVendorHomeAddress,
+  calculateSunsetWindowForDate,
+  DEFAULT_MAX_COMMUTE_MINUTES,
+  EXTERNAL_NO_LOCATION_BUFFER_MINS,
+  getSlotTravelColor,
+  getVendorMaxCommuteMinutes,
+  INTERNAL_FALLBACK_BUFFER_MINS,
+  isProposedTwilightBlockValid,
+  isSamePropertyAddress,
+  makeTravelPairKey,
+  normalizeAddress,
+  parseHHmmToMinutes,
+  RECOMMEND_MAX_TRAVEL_MINUTES,
+  resolveTravelToDestination,
+  roundTravelToSlotBuffer,
+  SlotTravelMeta,
+  TravelLegMetrics,
+  TWILIGHT_MAX_POST_SUNSET_SLACK_MINS,
+  TWILIGHT_MAX_PRE_SUNSET_SLACK_MINS,
+  TwilightSunsetWindow,
+} from "@/lib/travelTimeEngine";
 
 declare global {
   interface Window {
@@ -71,8 +99,17 @@ interface Slots {
   vendor_id?: string;
   extendedProps?: {
     availableVendorIds?: string[];
+    slotTravelMetaByVendor?: Record<string, SlotTravelMeta>;
+    [key: string]: any;
   };
-  [key: string]: string | undefined | { availableVendorIds?: string[] };
+  [key: string]:
+    | string
+    | undefined
+    | {
+        availableVendorIds?: string[];
+        slotTravelMetaByVendor?: Record<string, SlotTravelMeta>;
+        [key: string]: any;
+      };
 }
 interface CalendarProps {
   selectedVendors: string[];
@@ -249,12 +286,33 @@ function isMatterportService(
   return /matterport|3d\s*tour|3dtour|iguide/.test(searchable);
 }
 
+export interface TravelEvaluationOptions {
+  travelLookup?: Map<string, TravelLegMetrics>;
+  vendorHomeAddress?: string;
+  maxCommuteMins?: number;
+  enforceMaxCommute?: boolean;
+  ignoreTravelBuffers?: boolean;
+}
+
 export interface ValidStartSlotResult {
   startSlots: Slots[];
   proposedSlotsMap: Map<string, { start: string; end: string }[]>;
   travelSlotsSet: Set<string>;
   freeWorkingSlotsSet: Set<string>;
   bookableSlotsSet?: Set<string>;
+  slotTravelMetaMap?: Map<string, SlotTravelMeta>;
+  travelAdjacencyMap?: Map<
+    string,
+    {
+      driveMins: number;
+      bufferMins: number;
+      isFallback: boolean;
+      relationType: "after" | "before";
+      adjacentLabel: string;
+      adjacentStart: string;
+      adjacentEnd: string;
+    }
+  >;
 }
 
 export function parseToPropertyTimezone(
@@ -300,6 +358,327 @@ export interface TravelBufferInfo {
   travelAfterMins: number;
   serviceSlotsNeeded: number;
   totalSlotsNeeded: number;
+  slotTravelMeta?: SlotTravelMeta;
+  exceededMaxCommute?: boolean;
+}
+
+export function resolveLegBuffer(
+  originAddress: string,
+  destinationAddress: string,
+  isSameProperty: boolean,
+  isExternal: boolean,
+  travelLookup?: Map<string, TravelLegMetrics>,
+): {
+  driveMins: number;
+  bufferMins: number;
+  distanceKm: number | null;
+  isFallback: boolean;
+} {
+  if (isSameProperty) {
+    return { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+  }
+
+  const cleanOrig = normalizeAddress(originAddress);
+  const cleanDest = normalizeAddress(destinationAddress);
+
+  if (isExternal && !cleanOrig) {
+    return {
+      driveMins: EXTERNAL_NO_LOCATION_BUFFER_MINS,
+      bufferMins: EXTERNAL_NO_LOCATION_BUFFER_MINS,
+      distanceKm: null,
+      isFallback: true,
+    };
+  }
+
+  if (cleanOrig && cleanDest && isSamePropertyAddress(cleanOrig, cleanDest)) {
+    return { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+  }
+
+  if (cleanOrig && cleanDest && travelLookup) {
+    const metrics = travelLookup.get(makeTravelPairKey(cleanOrig, cleanDest));
+    if (metrics) {
+      const bufferMins = roundTravelToSlotBuffer(metrics.durationMins, false);
+      return {
+        driveMins: metrics.durationMins,
+        bufferMins:
+          bufferMins > 0
+            ? bufferMins
+            : isExternal
+              ? EXTERNAL_NO_LOCATION_BUFFER_MINS
+              : INTERNAL_FALLBACK_BUFFER_MINS,
+        distanceKm: metrics.isFallback ? null : metrics.distanceKm,
+        isFallback: metrics.isFallback,
+      };
+    }
+  }
+
+  const fallbackMins = isExternal
+    ? EXTERNAL_NO_LOCATION_BUFFER_MINS
+    : INTERNAL_FALLBACK_BUFFER_MINS;
+  return {
+    driveMins: fallbackMins,
+    bufferMins: fallbackMins,
+    distanceKm: null,
+    isFallback: true,
+  };
+}
+
+interface TwilightDayClusterMatch {
+  startISO: string;
+  endISO: string;
+  driveMins: number;
+  bufferMins: number;
+  slackMins: number;
+  isFallback: boolean;
+  relationText: string;
+  proposedSlots: { start: string; end: string }[];
+}
+
+/**
+ * Evaluates a vendor's valid start slots on a single future date for a Twilight service,
+ * filtering strictly to valid sunset-window blocks near a late-afternoon (or evening) booking
+ * and returning the single best match for that (date, vendor) pair.
+ */
+function findBestTwilightRecommendationForVendorDay(params: {
+  vendorId: string;
+  dateStr: string;
+  destinationAddress: string;
+  targetTimezone: string;
+  maxRecommendTravel: number;
+  allBookedSlots: MinimalSlot[];
+  otherSlotsOnDate: Slot[];
+  calendarEvents: CalendarEvent[];
+  validRes: ValidStartSlotResult;
+  twilightWindow: TwilightSunsetWindow;
+  travelLookup: Map<string, TravelLegMetrics>;
+}): TwilightDayClusterMatch | null {
+  const {
+    vendorId,
+    dateStr,
+    destinationAddress,
+    targetTimezone,
+    maxRecommendTravel,
+    allBookedSlots,
+    otherSlotsOnDate,
+    calendarEvents,
+    validRes,
+    twilightWindow,
+    travelLookup,
+  } = params;
+
+  type ClusterBookingRef = {
+    start: dayjs.Dayjs;
+    end: dayjs.Dayjs;
+    address: string;
+    isSame: boolean;
+    isExternal: boolean;
+    isCurrentOrder: boolean;
+    label: string;
+  };
+
+  const bookingsOnDate: ClusterBookingRef[] = [];
+
+  (allBookedSlots || [])
+    .filter(
+      (s) => (s?.vendor?.uuid || s?.vendor_id) === vendorId && s?.date === dateStr,
+    )
+    .forEach((s) => {
+      const addr = buildBookedSlotAddress(s);
+      bookingsOnDate.push({
+        start: dayjs(`${s.date}T${s.start_time}`),
+        end: dayjs(`${s.date}T${s.end_time}`),
+        address: addr,
+        isSame: isSamePropertyAddress(destinationAddress, addr),
+        isExternal: false,
+        isCurrentOrder: false,
+        label: addr ? addr.split(",")[0] : "Booked shoot",
+      });
+    });
+
+  (otherSlotsOnDate || [])
+    .filter((s) => (s?.vendor?.uuid || s?.vendor_id) === vendorId)
+    .forEach((s) => {
+      bookingsOnDate.push({
+        start: dayjs(`${s.date}T${s.start_time}`),
+        end: dayjs(`${s.date}T${s.end_time}`),
+        address: destinationAddress,
+        isSame: true,
+        isExternal: false,
+        isCurrentOrder: true,
+        label: "Current order",
+      });
+    });
+
+  (calendarEvents || [])
+    .filter((ev) => {
+      if (!ev || ev.status === "cancelled") return false;
+      const summary = (ev.summary || "").trim();
+      if (
+        /^Order\s*#\d+/i.test(summary) ||
+        /^External:\s*Order\s*#\d+/i.test(summary)
+      ) {
+        return false;
+      }
+      return (
+        parseToPropertyTimezone(ev.start, targetTimezone).format("YYYY-MM-DD") ===
+        dateStr
+      );
+    })
+    .forEach((ev) => {
+      const addr = normalizeAddress((ev as any).location || "");
+      bookingsOnDate.push({
+        start: parseToPropertyTimezone(ev.start, targetTimezone),
+        end: parseToPropertyTimezone(ev.end, targetTimezone),
+        address: addr,
+        isSame: isSamePropertyAddress(destinationAddress, addr),
+        isExternal: true,
+        isCurrentOrder: false,
+        label: addr ? addr.split(",")[0] : ev.summary || "External Event",
+      });
+    });
+
+  if (bookingsOnDate.length === 0) return null;
+  bookingsOnDate.sort((a, b) => a.start.valueOf() - b.start.valueOf());
+
+  interface RankedCandidate extends TwilightDayClusterMatch {
+    relationType: "after" | "before";
+    sunsetDistMins: number;
+  }
+
+  let best: RankedCandidate | null = null;
+
+  for (const slot of validRes.startSlots) {
+    const proposed = validRes.proposedSlotsMap.get(slot.start);
+    if (!proposed || proposed.length === 0) continue;
+    if (!isProposedTwilightBlockValid(proposed, twilightWindow)) continue;
+
+    const candStart = dayjs(slot.start);
+    const candEnd = dayjs(proposed[proposed.length - 1].end);
+    const startMins = candStart.hour() * 60 + candStart.minute();
+    const midMins = Math.round(
+      startMins + candEnd.diff(candStart, "minute") / 2,
+    );
+    const sunsetDistMins = Math.abs(midMins - twilightWindow.sunsetMins);
+
+    // 1. Prefer a late-afternoon booking finishing shortly before sunset
+    let matched: RankedCandidate | null = null;
+    const priorBookings = bookingsOnDate.filter((b) =>
+      b.end.isSameOrBefore(candStart),
+    );
+    if (priorBookings.length > 0) {
+      const prior = priorBookings[priorBookings.length - 1];
+      const leg = resolveLegBuffer(
+        prior.address,
+        destinationAddress,
+        prior.isSame,
+        prior.isExternal,
+        travelLookup,
+      );
+      const gapMins = candStart.diff(prior.end, "minute");
+      const slackMins = gapMins - leg.bufferMins;
+      if (
+        leg.driveMins <= maxRecommendTravel &&
+        gapMins >= leg.bufferMins &&
+        slackMins >= 0 &&
+        slackMins <= TWILIGHT_MAX_PRE_SUNSET_SLACK_MINS
+      ) {
+        const roundedDrive = Math.ceil(leg.driveMins);
+        const priorEndText = prior.end.format("h:mm A");
+        let relationText: string;
+        if (prior.isCurrentOrder) {
+          relationText = `0m drive · stays on-site after ${priorEndText} · Sunset ${twilightWindow.formattedSunset}`;
+        } else if (prior.isSame) {
+          relationText = `0m drive · same property after ${priorEndText} · Sunset ${twilightWindow.formattedSunset}`;
+        } else if (slackMins === 0) {
+          relationText = `${roundedDrive}m drive after ${priorEndText} (${prior.label}) · Sunset ${twilightWindow.formattedSunset}`;
+        } else {
+          relationText = `${roundedDrive}m drive after ${priorEndText} (${prior.label}, ${slackMins}m wait) · Sunset ${twilightWindow.formattedSunset}`;
+        }
+        matched = {
+          startISO: slot.start,
+          endISO: proposed[proposed.length - 1].end,
+          driveMins: roundedDrive,
+          bufferMins: leg.bufferMins,
+          slackMins,
+          isFallback: leg.isFallback,
+          relationText,
+          proposedSlots: proposed,
+          relationType: "after",
+          sunsetDistMins,
+        };
+      }
+    }
+
+    // 2. Fallback: an evening booking shortly after twilight
+    if (!matched) {
+      const nextBookings = bookingsOnDate.filter((b) =>
+        b.start.isSameOrAfter(candEnd),
+      );
+      if (nextBookings.length > 0) {
+        const subsequent = nextBookings[0];
+        const leg = resolveLegBuffer(
+          destinationAddress,
+          subsequent.address,
+          subsequent.isSame,
+          subsequent.isExternal,
+          travelLookup,
+        );
+        const gapMins = subsequent.start.diff(candEnd, "minute");
+        const slackMins = gapMins - leg.bufferMins;
+        if (
+          leg.driveMins <= maxRecommendTravel &&
+          gapMins >= leg.bufferMins &&
+          slackMins >= 0 &&
+          slackMins <= TWILIGHT_MAX_POST_SUNSET_SLACK_MINS
+        ) {
+          const roundedDrive = Math.ceil(leg.driveMins);
+          const nextStartText = subsequent.start.format("h:mm A");
+          const relationText = subsequent.isSame
+            ? `0m drive · same property before ${nextStartText} · Sunset ${twilightWindow.formattedSunset}`
+            : `${roundedDrive}m drive before ${nextStartText} (${subsequent.label}) · Sunset ${twilightWindow.formattedSunset}`;
+          matched = {
+            startISO: slot.start,
+            endISO: proposed[proposed.length - 1].end,
+            driveMins: roundedDrive,
+            bufferMins: leg.bufferMins,
+            slackMins,
+            isFallback: leg.isFallback,
+            relationText,
+            proposedSlots: proposed,
+            relationType: "before",
+            sunsetDistMins,
+          };
+        }
+      }
+    }
+
+    if (!matched) continue;
+
+    if (!best) {
+      best = matched;
+    } else {
+      const compareScore = () => {
+        if (matched!.driveMins !== best!.driveMins) {
+          return matched!.driveMins - best!.driveMins;
+        }
+        const aTypeRank = matched!.relationType === "after" ? 0 : 1;
+        const bTypeRank = best!.relationType === "after" ? 0 : 1;
+        if (aTypeRank !== bTypeRank) return aTypeRank - bTypeRank;
+        if (matched!.slackMins !== best!.slackMins) {
+          return matched!.slackMins - best!.slackMins;
+        }
+        if (matched!.sunsetDistMins !== best!.sunsetDistMins) {
+          return matched!.sunsetDistMins - best!.sunsetDistMins;
+        }
+        return matched!.startISO.localeCompare(best!.startISO);
+      };
+      if (compareScore() < 0) {
+        best = matched;
+      }
+    }
+  }
+
+  return best;
 }
 
 export function getRequiredTravelBufferInfo(
@@ -315,27 +694,36 @@ export function getRequiredTravelBufferInfo(
   calendarEvents: CalendarEvent[] = [],
   targetTimezone?: string,
   currentServiceUuid?: string,
+  travelOptions?: TravelEvaluationOptions,
 ): TravelBufferInfo {
   const serviceSlotsNeeded = Math.ceil(serviceDurationMins / 15);
   const serviceEnd = candidateStart.add(serviceDurationMins, "minute");
 
-  if (!isTravelRequired) {
-    // Case 6: Service does not require travel -> 0 travel mins
+  if (!isTravelRequired || travelOptions?.ignoreTravelBuffers) {
+    // Service does not require travel (or admin schedule override ignores travel blocks)
     return {
       isValid: true,
       travelBeforeMins: 0,
       travelAfterMins: 0,
       serviceSlotsNeeded,
       totalSlotsNeeded: serviceSlotsNeeded,
+      slotTravelMeta: {
+        driveMins: 0,
+        bufferMins: 0,
+        isFromHome: false,
+        isSameProperty: !isTravelRequired,
+        isFallback: false,
+      },
     };
   }
 
   type BookingRef = {
     start: dayjs.Dayjs;
     end: dayjs.Dayjs;
-    address?: string;
-    isSameProperty?: boolean;
-    isExternal?: boolean;
+    address: string;
+    isSameProperty: boolean;
+    isExternal: boolean;
+    label: string;
   };
 
   const vendorBookings: BookingRef[] = [];
@@ -347,24 +735,15 @@ export function getRequiredTravelBufferInfo(
     .forEach((s) => {
       const bStart = dayjs(`${s.date}T${s.start_time}`);
       const bEnd = dayjs(`${s.date}T${s.end_time}`);
-      const addr =
-        (s as any).property_address ||
-        (s as any).order?.property?.address ||
-        (s as any).address ||
-        "";
-      const normalizeStreet = (a: string) =>
-        a.split(",")[0].trim().toLowerCase();
-      const isSame = !!(
-        currentPropertyAddress &&
-        addr &&
-        normalizeStreet(currentPropertyAddress) === normalizeStreet(addr)
-      );
+      const addr = buildBookedSlotAddress(s);
+      const isSame = isSamePropertyAddress(currentPropertyAddress, addr);
       vendorBookings.push({
         start: bStart,
         end: bEnd,
         address: addr,
         isSameProperty: isSame,
         isExternal: false,
+        label: addr ? addr.split(",")[0] : "Previous shoot",
       });
     });
 
@@ -385,6 +764,8 @@ export function getRequiredTravelBufferInfo(
         end: bEnd,
         address: currentPropertyAddress || "",
         isSameProperty: true,
+        isExternal: false,
+        label: "Current order",
       });
     });
 
@@ -402,6 +783,8 @@ export function getRequiredTravelBufferInfo(
         end: bEnd,
         address: currentPropertyAddress || "",
         isSameProperty: true,
+        isExternal: false,
+        label: "Current order",
       });
     });
 
@@ -417,18 +800,15 @@ export function getRequiredTravelBufferInfo(
     .forEach((event) => {
       const bStart = parseToPropertyTimezone(event.start, targetTimezone);
       const bEnd = parseToPropertyTimezone(event.end, targetTimezone);
-      const addr = (event as any).location || "";
-      const isSame = !!(
-        currentPropertyAddress &&
-        addr &&
-        currentPropertyAddress.trim().toLowerCase() === addr.trim().toLowerCase()
-      );
+      const addr = normalizeAddress((event as any).location || "");
+      const isSame = isSamePropertyAddress(currentPropertyAddress, addr);
       vendorBookings.push({
         start: bStart,
         end: bEnd,
         address: addr,
         isSameProperty: isSame,
         isExternal: true,
+        label: addr ? addr.split(",")[0] : (event.summary || "External Event"),
       });
     });
 
@@ -462,37 +842,132 @@ export function getRequiredTravelBufferInfo(
   const subsequentBooking =
     subsequentBookings.length > 0 ? subsequentBookings[0] : null;
 
+  const travelLookup = travelOptions?.travelLookup;
+  const maxCommuteMins =
+    travelOptions?.maxCommuteMins ?? DEFAULT_MAX_COMMUTE_MINUTES;
+  const enforceMaxCommute = Boolean(travelOptions?.enforceMaxCommute);
+
   let travelBeforeMins = 0;
   let travelAfterMins = 0;
+  let slotTravelMeta: SlotTravelMeta;
 
-  if (!priorBooking || priorBooking.isExternal) {
-    // Case 1: First booking of the day -> 0 mins travel before
+  if (!priorBooking) {
+    // First booking of the day -> 0 mins pre-start travel buffer (does not eat into morning work start)
     travelBeforeMins = 0;
-  } else if (priorBooking.isSameProperty) {
-    // Case 3: Same property -> 0 mins travel before
-    travelBeforeMins = 0;
+    const homeAddr = normalizeAddress(travelOptions?.vendorHomeAddress || "");
+    const homeLeg = homeAddr && currentPropertyAddress
+      ? resolveLegBuffer(
+          homeAddr,
+          currentPropertyAddress,
+          isSamePropertyAddress(homeAddr, currentPropertyAddress),
+          false,
+          travelLookup,
+        )
+      : { driveMins: 0, bufferMins: 0, distanceKm: null, isFallback: !homeAddr };
+
+    if (
+      enforceMaxCommute &&
+      homeAddr &&
+      !homeLeg.isFallback &&
+      homeLeg.driveMins > maxCommuteMins
+    ) {
+      return {
+        isValid: false,
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        serviceSlotsNeeded,
+        totalSlotsNeeded: serviceSlotsNeeded,
+        exceededMaxCommute: true,
+      };
+    }
+
+    slotTravelMeta = {
+      driveMins: homeAddr ? homeLeg.driveMins : null,
+      bufferMins: 0,
+      isFromHome: true,
+      isSameProperty: false,
+      isFallback: !homeAddr || homeLeg.isFallback,
+      originLabel: "Home",
+      originAddress: homeAddr || undefined,
+      distanceKm: homeLeg.distanceKm,
+    };
   } else {
+    const legBefore = resolveLegBuffer(
+      priorBooking.address,
+      currentPropertyAddress || "",
+      priorBooking.isSameProperty,
+      priorBooking.isExternal,
+      travelLookup,
+    );
+
+    if (
+      enforceMaxCommute &&
+      !priorBooking.isSameProperty &&
+      !legBefore.isFallback &&
+      legBefore.driveMins > maxCommuteMins
+    ) {
+      return {
+        isValid: false,
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        serviceSlotsNeeded,
+        totalSlotsNeeded: serviceSlotsNeeded,
+        exceededMaxCommute: true,
+      };
+    }
+
     const gapBeforeMins = candidateStart.diff(priorBooking.end, "minute");
-    if (gapBeforeMins >= 30) {
-      // Case 5A: Existing gap (>= 30 mins) before candidateStart covers travel
-      travelBeforeMins = 0;
-    } else {
-      travelBeforeMins = 30;
+    if (gapBeforeMins < legBefore.bufferMins) {
+      return {
+        isValid: false,
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        serviceSlotsNeeded,
+        totalSlotsNeeded: serviceSlotsNeeded,
+      };
     }
+
+    // Existing gap covers the required travel buffer before candidateStart
+    travelBeforeMins = 0;
+    slotTravelMeta = {
+      driveMins: legBefore.driveMins,
+      bufferMins: legBefore.bufferMins,
+      isFromHome: false,
+      isSameProperty: priorBooking.isSameProperty,
+      isFallback: legBefore.isFallback,
+      originLabel: priorBooking.label,
+      originAddress: priorBooking.address || undefined,
+      distanceKm: legBefore.distanceKm,
+    };
   }
 
-  if (!subsequentBooking || subsequentBooking.isExternal) {
-    travelAfterMins = 0;
-  } else if (subsequentBooking.isSameProperty) {
-    // Case 3: Same property next booking -> 0 travel after
-    travelAfterMins = 0;
-  } else {
+  if (subsequentBooking) {
+    const legAfter = resolveLegBuffer(
+      currentPropertyAddress || "",
+      subsequentBooking.address,
+      subsequentBooking.isSameProperty,
+      subsequentBooking.isExternal,
+      travelLookup,
+    );
+
+    if (
+      enforceMaxCommute &&
+      !subsequentBooking.isSameProperty &&
+      !legAfter.isFallback &&
+      legAfter.driveMins > maxCommuteMins
+    ) {
+      return {
+        isValid: false,
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        serviceSlotsNeeded,
+        totalSlotsNeeded: serviceSlotsNeeded,
+        exceededMaxCommute: true,
+      };
+    }
+
     const gapAfterMins = subsequentBooking.start.diff(serviceEnd, "minute");
-    if (gapAfterMins >= 30) {
-      // Case 5A: Gap after is >= 30 mins -> covers travel
-      travelAfterMins = 0;
-    } else {
-      // Case 5B: Insufficient travel time to reach next booking at diff property
+    if (gapAfterMins < legAfter.bufferMins) {
       return {
         isValid: false,
         travelBeforeMins: 0,
@@ -501,19 +976,7 @@ export function getRequiredTravelBufferInfo(
         totalSlotsNeeded: serviceSlotsNeeded,
       };
     }
-  }
-
-  if (travelBeforeMins > 0 && priorBooking) {
-    const travelStart = candidateStart.subtract(travelBeforeMins, "minute");
-    if (travelStart.isBefore(priorBooking.end)) {
-      return {
-        isValid: false,
-        travelBeforeMins: 0,
-        travelAfterMins: 0,
-        serviceSlotsNeeded,
-        totalSlotsNeeded: serviceSlotsNeeded,
-      };
-    }
+    travelAfterMins = 0;
   }
 
   const travelBeforeSlots = Math.ceil(travelBeforeMins / 15);
@@ -527,6 +990,7 @@ export function getRequiredTravelBufferInfo(
     travelAfterMins,
     serviceSlotsNeeded,
     totalSlotsNeeded,
+    slotTravelMeta,
   };
 }
 
@@ -569,6 +1033,7 @@ export function getVendorValidStartSlots(
   isTravelRequired: boolean = true,
   currentPropertyAddress?: string,
   propertyTimezone?: string,
+  travelOptions?: TravelEvaluationOptions,
 ): ValidStartSlotResult {
   if (!workHours)
     return {
@@ -658,6 +1123,9 @@ export function getVendorValidStartSlots(
     breakEnd.isAfter(breakStart)
   );
 
+  const ignoreTravelBuffers = Boolean(travelOptions?.ignoreTravelBuffers);
+  const resolvedTravelLookup = travelOptions?.travelLookup;
+
   const relevantBookedSlots =
     allBookedSlots
       ?.filter(
@@ -667,26 +1135,49 @@ export function getVendorValidStartSlots(
       .map((s) => {
         const bStart = dayjs(`${s.date}T${s.start_time}`);
         const bEnd = dayjs(`${s.date}T${s.end_time}`);
-        const rawAddr =
-          (s as any).property_address ||
-          (s as any).order?.property?.address ||
-          (s as any).address ||
-          "";
-        const normalizeStreet = (a: string) =>
-          a.split(",")[0].trim().toLowerCase();
-        const isSame = !!(
-          currentPropertyAddress &&
-          rawAddr &&
-          normalizeStreet(currentPropertyAddress) === normalizeStreet(rawAddr)
-        );
-        // Internal bookings require 30 mins travel buffer unless at the exact same property
-        const travelMins = isSame ? 0 : 30;
+        const fullAddr = buildBookedSlotAddress(s);
+        const isSame = isSamePropertyAddress(currentPropertyAddress, fullAddr);
+
+        const toBookingLeg =
+          isTravelRequired && !ignoreTravelBuffers
+            ? resolveLegBuffer(
+                currentPropertyAddress || "",
+                fullAddr,
+                isSame,
+                false,
+                resolvedTravelLookup,
+              )
+            : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+        const fromBookingLeg =
+          isTravelRequired && !ignoreTravelBuffers
+            ? resolveLegBuffer(
+                fullAddr,
+                currentPropertyAddress || "",
+                isSame,
+                false,
+                resolvedTravelLookup,
+              )
+            : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+
         return {
           start: bStart,
           end: bEnd,
+          address: fullAddr,
+          isSameProperty: isSame,
+          bufferBeforeMins: toBookingLeg.bufferMins,
+          bufferAfterMins: fromBookingLeg.bufferMins,
+          driveAfterMins: fromBookingLeg.driveMins,
+          isFallbackAfter: fromBookingLeg.isFallback,
+          driveBeforeMins: toBookingLeg.driveMins,
+          isFallbackBefore: toBookingLeg.isFallback,
           travelStart:
-            travelMins > 0 ? bStart.subtract(travelMins, "minute") : bStart,
-          travelEnd: travelMins > 0 ? bEnd.add(travelMins, "minute") : bEnd,
+            toBookingLeg.bufferMins > 0
+              ? bStart.subtract(toBookingLeg.bufferMins, "minute")
+              : bStart,
+          travelEnd:
+            fromBookingLeg.bufferMins > 0
+              ? bEnd.add(fromBookingLeg.bufferMins, "minute")
+              : bEnd,
         };
       }) || [];
 
@@ -749,10 +1240,55 @@ export function getVendorValidStartSlots(
       const bStart = parseToPropertyTimezone(event.start, targetTimezone);
       return bStart.format("YYYY-MM-DD") === date;
     })
-    .map((e) => ({
-      start: parseToPropertyTimezone(e.start, targetTimezone),
-      end: parseToPropertyTimezone(e.end, targetTimezone),
-    }));
+    .map((e) => {
+      const evStart = parseToPropertyTimezone(e.start, targetTimezone);
+      const evEnd = parseToPropertyTimezone(e.end, targetTimezone);
+      const evLoc = normalizeAddress((e as any).location || "");
+      const isSame = isSamePropertyAddress(currentPropertyAddress, evLoc);
+
+      const toEvLeg =
+        isTravelRequired && !ignoreTravelBuffers
+          ? resolveLegBuffer(
+              currentPropertyAddress || "",
+              evLoc,
+              isSame,
+              true,
+              resolvedTravelLookup,
+            )
+          : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+      const fromEvLeg =
+        isTravelRequired && !ignoreTravelBuffers
+          ? resolveLegBuffer(
+              evLoc,
+              currentPropertyAddress || "",
+              isSame,
+              true,
+              resolvedTravelLookup,
+            )
+          : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+
+      return {
+        start: evStart,
+        end: evEnd,
+        address: evLoc,
+        summary: e.summary || "External Event",
+        isSameProperty: isSame,
+        bufferBeforeMins: toEvLeg.bufferMins,
+        bufferAfterMins: fromEvLeg.bufferMins,
+        driveAfterMins: fromEvLeg.driveMins,
+        isFallbackAfter: fromEvLeg.isFallback,
+        driveBeforeMins: toEvLeg.driveMins,
+        isFallbackBefore: toEvLeg.isFallback,
+        travelStart:
+          toEvLeg.bufferMins > 0
+            ? evStart.subtract(toEvLeg.bufferMins, "minute")
+            : evStart,
+        travelEnd:
+          fromEvLeg.bufferMins > 0
+            ? evEnd.add(fromEvLeg.bufferMins, "minute")
+            : evEnd,
+      };
+    });
 
   const now = parseToPropertyTimezone(new Date().toISOString(), targetTimezone);
   const isToday = currentDateObj.isSame(now, "day");
@@ -817,7 +1353,8 @@ export function getVendorValidStartSlots(
       return (
         (cur.isSameOrAfter(event.start) && cur.isBefore(event.end)) ||
         (nxt.isAfter(event.start) && nxt.isSameOrBefore(event.end)) ||
-        (cur.isBefore(event.start) && nxt.isAfter(event.end))
+        (cur.isBefore(event.start) && nxt.isAfter(event.end)) ||
+        (cur.isSameOrAfter(event.travelStart) && nxt.isSameOrBefore(event.travelEnd))
       );
     });
 
@@ -851,6 +1388,25 @@ export function getVendorValidStartSlots(
   const validStartSlots: Slots[] = [];
   const proposedSlotsMap = new Map<string, { start: string; end: string }[]>();
   const travelSlotsSet = new Set<string>();
+  const slotTravelMetaMap = new Map<string, SlotTravelMeta>();
+  const travelAdjacencyMap = new Map<
+    string,
+    {
+      driveMins: number;
+      bufferMins: number;
+      isFallback: boolean;
+      relationType: "after" | "before";
+      adjacentLabel: string;
+      adjacentStart: string;
+      adjacentEnd: string;
+    }
+  >();
+
+  const effectiveTravelOptions: TravelEvaluationOptions = {
+    vendorHomeAddress: buildVendorHomeAddress(vendor),
+    maxCommuteMins: getVendorMaxCommuteMinutes(vendor),
+    ...travelOptions,
+  };
 
   for (let i = 0; i < intervals.length; i++) {
     const candidate = intervals[i];
@@ -869,9 +1425,17 @@ export function getVendorValidStartSlots(
       calendarEvents,
       targetTimezone,
       currentServiceUuid,
+      effectiveTravelOptions,
     );
 
     if (!travelInfo.isValid) continue;
+
+    if (travelInfo.slotTravelMeta) {
+      slotTravelMetaMap.set(
+        candidate.start.toISOString(),
+        travelInfo.slotTravelMeta,
+      );
+    }
 
     const travelBeforeSlots = Math.ceil(travelInfo.travelBeforeMins / 15);
     const serviceStartIdx = i + travelBeforeSlots;
@@ -917,6 +1481,72 @@ export function getVendorValidStartSlots(
         vendor_id: vendorId,
       });
       proposedSlotsMap.set(startISO, collected);
+      if (travelInfo.slotTravelMeta) {
+        slotTravelMetaMap.set(startISO, travelInfo.slotTravelMeta);
+      }
+
+      // Check strict adjacency to an existing internal booking or external Google event
+      const collectedEnd = dayjs(collected[collected.length - 1].end);
+      const allNonOrderBookings = [
+        ...relevantBookedSlots.map((b) => ({
+          start: b.start,
+          end: b.end,
+          isSameProperty: b.isSameProperty,
+          bufferAfterMins: b.bufferAfterMins,
+          bufferBeforeMins: b.bufferBeforeMins,
+          driveAfterMins: b.driveAfterMins,
+          driveBeforeMins: b.driveBeforeMins,
+          isFallbackAfter: b.isFallbackAfter,
+          isFallbackBefore: b.isFallbackBefore,
+          label: b.address ? b.address.split(",")[0] : "Booked shoot",
+        })),
+        ...relevantCalendarEvents.map((e) => ({
+          start: e.start,
+          end: e.end,
+          isSameProperty: e.isSameProperty,
+          bufferAfterMins: e.bufferAfterMins,
+          bufferBeforeMins: e.bufferBeforeMins,
+          driveAfterMins: e.driveAfterMins,
+          driveBeforeMins: e.driveBeforeMins,
+          isFallbackAfter: e.isFallbackAfter,
+          isFallbackBefore: e.isFallbackBefore,
+          label: e.address ? e.address.split(",")[0] : e.summary,
+        })),
+      ];
+
+      const exactAfter = allNonOrderBookings.find(
+        (b) =>
+          !b.isSameProperty &&
+          candidate.start.diff(b.end, "minute") === b.bufferAfterMins,
+      );
+      if (exactAfter) {
+        travelAdjacencyMap.set(startISO, {
+          driveMins: exactAfter.driveAfterMins,
+          bufferMins: exactAfter.bufferAfterMins,
+          isFallback: exactAfter.isFallbackAfter,
+          relationType: "after",
+          adjacentLabel: exactAfter.label,
+          adjacentStart: exactAfter.start.format("h:mm A"),
+          adjacentEnd: exactAfter.end.format("h:mm A"),
+        });
+      } else {
+        const exactBefore = allNonOrderBookings.find(
+          (b) =>
+            !b.isSameProperty &&
+            b.start.diff(collectedEnd, "minute") === b.bufferBeforeMins,
+        );
+        if (exactBefore) {
+          travelAdjacencyMap.set(startISO, {
+            driveMins: exactBefore.driveBeforeMins,
+            bufferMins: exactBefore.bufferBeforeMins,
+            isFallback: exactBefore.isFallbackBefore,
+            relationType: "before",
+            adjacentLabel: exactBefore.label,
+            adjacentStart: exactBefore.start.format("h:mm A"),
+            adjacentEnd: exactBefore.end.format("h:mm A"),
+          });
+        }
+      }
 
       // Record travel buffer slots ONLY when candidate slot is valid and bookable
       for (let k = 0; k < travelBeforeSlots && i + k < intervals.length; k++) {
@@ -975,6 +1605,8 @@ export function getVendorValidStartSlots(
         travelSlotsSet,
         freeWorkingSlotsSet,
         bookableSlotsSet: buildBookableSlotsSet(filteredStartSlots),
+        slotTravelMetaMap,
+        travelAdjacencyMap,
       };
     }
   }
@@ -985,6 +1617,8 @@ export function getVendorValidStartSlots(
     travelSlotsSet,
     freeWorkingSlotsSet,
     bookableSlotsSet: buildBookableSlotsSet(validStartSlots),
+    slotTravelMetaMap,
+    travelAdjacencyMap,
   };
 }
 
@@ -1495,6 +2129,7 @@ export default function OneDayCalendar({
   setSelectedDate,
   selectedVendors,
   service,
+  recommendTime,
   showAllVendorsMap,
   recommendTimeMap,
   serviceKey,
@@ -1535,6 +2170,9 @@ export default function OneDayCalendar({
   const vendorsData = externalVendorsData || contextVendorsData;
   const servicesData = externalServicesData || contextServicesData;
   const { userType } = useAppContext();
+  const globalCommuteMinutes = (portalSettings as any)?.commute_minutes as
+    | number
+    | undefined;
   const isAdmin =
     userType === "admin" || (userType as string)?.toLowerCase() === "admin";
   const isAgent =
@@ -2062,22 +2700,46 @@ export default function OneDayCalendar({
     );
   }, [selectedServices, setSelectedSlots, externalSetSelectedSlots]);
 
-  const destinationAddress = selectedCurrentListing
-    ? `${selectedCurrentListing.address},${selectedCurrentListing.city},${selectedCurrentListing.country}`
-    : tempPropertyData
-      ? `${tempPropertyData.address},${tempPropertyData.city},${tempPropertyData.country}`
-      : "";
+  const destinationAddress = useMemo(() => {
+    if (selectedCurrentListing) {
+      return buildFullAddress({
+        address: selectedCurrentListing.address,
+        city: selectedCurrentListing.city,
+        province: selectedCurrentListing.province,
+        country: selectedCurrentListing.country,
+      });
+    }
+    if (tempPropertyData) {
+      return buildFullAddress({
+        address: tempPropertyData.address,
+        city: tempPropertyData.city,
+        province: tempPropertyData.province,
+        country: tempPropertyData.country,
+      });
+    }
+    return "";
+  }, [selectedCurrentListing, tempPropertyData]);
 
   const orderIdParam = Array.isArray(id) ? id[0] : id;
 
   const AllBookedSlots = useMemo(() => {
     if (externalBookedSlots) {
-      return externalBookedSlots;
+      return externalBookedSlots.map((s: any) => ({
+        ...s,
+        property_full_address: buildBookedSlotAddress(s),
+      }));
     }
     return (
       ordersData
         ?.filter((order: Order) => order.uuid !== orderIdParam)
         .map((order: Order) => {
+          const orderFullAddress = buildFullAddress({
+            address: order.property_address || order.property?.address || "",
+            location: order.property_location || "",
+            city: order.property?.city || "",
+            province: order.property?.province || (order.property as any)?.state || "",
+            country: order.property?.country || "",
+          });
           return (order.slots || []).map((s) => {
             const serviceObj = servicesData.find(
               (srv) =>
@@ -2094,6 +2756,8 @@ export default function OneDayCalendar({
               order_id: order.id,
               order_uuid: order.uuid,
               property_address: order.property_address || "",
+              property_location: order.property_location || "",
+              property_full_address: orderFullAddress,
               agent_name: order.agent
                 ? `${order.agent.first_name} ${order.agent.last_name}`
                 : "N/A",
@@ -2115,6 +2779,518 @@ export default function OneDayCalendar({
     externalBookedSlots,
     servicesData,
     vendorsData,
+  ]);
+
+  const [travelLookup, setTravelLookup] = useState<Map<string, TravelLegMetrics>>(
+    () => new Map(),
+  );
+  const [isLoadingTravel, setIsLoadingTravel] = useState(false);
+  const [hasTravelFallback, setHasTravelFallback] = useState(false);
+  const [recommendWindowDays, setRecommendWindowDays] = useState<7 | 14>(7);
+  const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(false);
+  const [highlightedSlotStart, setHighlightedSlotStart] = useState<string | null>(
+    null,
+  );
+
+  interface RecommendedMatchItem {
+    id: string;
+    date: string;
+    dayLabel: string;
+    timeLabel: string;
+    startISO: string;
+    endISO: string;
+    vendor: VendorData;
+    driveMins: number;
+    bufferMins: number;
+    slackMins?: number;
+    isFallback: boolean;
+    relationText: string;
+    proposedSlots: { start: string; end: string }[];
+  }
+  const [recommendedMatches, setRecommendedMatches] = useState<
+    RecommendedMatchItem[]
+  >([]);
+
+  const resolveTwilightWindowForDate = useCallback(
+    (
+      dateStr: string,
+      reqSlotsCount: number,
+      coords?: { lat: number; lng: number } | null,
+    ): TwilightSunsetWindow => {
+      const targetTz = propertyTimezone || "America/Vancouver";
+      if (dateStr === currentDate && twilightData?.sunset) {
+        if (twilightData.window_start && twilightData.window_end) {
+          const explicitStart = parseHHmmToMinutes(twilightData.window_start);
+          const explicitEnd = parseHHmmToMinutes(twilightData.window_end);
+          const sunsetMins = twilightData.sunset.includes("T")
+            ? twilightData.sunset.endsWith("Z") ||
+              /[+-]\d{2}:\d{2}$/.test(twilightData.sunset)
+              ? parseHHmmToMinutes(
+                  convertUTCToTimezone(twilightData.sunset, targetTz),
+                )
+              : parseHHmmToMinutes(twilightData.sunset.split("T")[1] || "")
+            : parseHHmmToMinutes(twilightData.sunset);
+          return buildTwilightWindowFromSunsetMinutes(
+            dateStr,
+            Number.isFinite(sunsetMins) && sunsetMins > 0
+              ? sunsetMins
+              : explicitStart + 45,
+            reqSlotsCount,
+            explicitStart,
+            explicitEnd,
+          );
+        }
+        const sunsetLocalStr = convertUTCToTimezone(
+          twilightData.sunset,
+          targetTz,
+        );
+        const sunsetMins = parseHHmmToMinutes(sunsetLocalStr);
+        return buildTwilightWindowFromSunsetMinutes(
+          dateStr,
+          sunsetMins,
+          reqSlotsCount,
+        );
+      }
+
+      const fallbackCoords =
+        coords ||
+        (twilightData?.coordinates
+          ? {
+              lat: twilightData.coordinates.latitude,
+              lng: twilightData.coordinates.longitude,
+            }
+          : destinationAddress
+            ? geocodeCache.get(destinationAddress) || null
+            : null);
+
+      return calculateSunsetWindowForDate(
+        dateStr,
+        fallbackCoords?.lat,
+        fallbackCoords?.lng,
+        targetTz,
+        reqSlotsCount,
+      );
+    },
+    [currentDate, twilightData, propertyTimezone, destinationAddress],
+  );
+
+  const isRecommendActive = Boolean(
+    recommendTime || recommendTimeMap?.[serviceKey],
+  );
+
+  // Reset multi-day scan window when Recommend Best Time is turned off or address changes
+  useEffect(() => {
+    if (!isRecommendActive) {
+      setRecommendWindowDays(7);
+      setRecommendedMatches([]);
+    }
+  }, [isRecommendActive, destinationAddress]);
+
+  // Resolve real appointment-to-appointment & home-to-destination travel times for the visible date
+  useEffect(() => {
+    let cancelled = false;
+    async function resolveVisibleDateTravel() {
+      const currentSvc = getServiceDurationForVendor(null).matchedService;
+      if (currentSvc?.is_travel_required === false) return;
+      if (!destinationAddress || !vendorsData.length || !selectedVendors?.length) {
+        return;
+      }
+
+      const activeVendors = vendorsData.filter(
+        (v) => v.uuid && selectedVendors.includes(v.uuid),
+      );
+      if (activeVendors.length === 0) return;
+
+      const originsMap = new Map<string, { address: string; isExternal: boolean }>();
+      const targetTimezone = propertyTimezone || "America/Vancouver";
+
+      activeVendors.forEach((vendor) => {
+        const vId = vendor.uuid || "";
+        const homeAddr = buildVendorHomeAddress(vendor);
+        if (homeAddr) {
+          originsMap.set(homeAddr.toLowerCase(), {
+            address: homeAddr,
+            isExternal: false,
+          });
+        }
+
+        (AllBookedSlots || [])
+          .filter(
+            (s) =>
+              (s?.vendor?.uuid || s?.vendor_id) === vId && s?.date === currentDate,
+          )
+          .forEach((s) => {
+            const addr = buildBookedSlotAddress(s);
+            if (addr) {
+              originsMap.set(addr.toLowerCase(), {
+                address: addr,
+                isExternal: false,
+              });
+            }
+          });
+
+        (vendor.calendar_events || [])
+          .filter((ev) => {
+            if (!ev || ev.status === "cancelled") return false;
+            const summary = (ev.summary || "").trim();
+            if (
+              /^Order\s*#\d+/i.test(summary) ||
+              /^External:\s*Order\s*#\d+/i.test(summary)
+            ) {
+              return false;
+            }
+            return (
+              parseToPropertyTimezone(ev.start, targetTimezone).format(
+                "YYYY-MM-DD",
+              ) === currentDate
+            );
+          })
+          .forEach((ev) => {
+            const loc = normalizeAddress((ev as any).location || "");
+            if (loc) {
+              originsMap.set(loc.toLowerCase(), {
+                address: loc,
+                isExternal: true,
+              });
+            }
+          });
+      });
+
+      const origins = Array.from(originsMap.values());
+      if (origins.length === 0) return;
+
+      setIsLoadingTravel(true);
+      try {
+        const resolved = await resolveTravelToDestination(
+          origins,
+          destinationAddress,
+        );
+        if (cancelled) return;
+
+        let usedFallback = false;
+        resolved.forEach((m) => {
+          if (m.isFallback) usedFallback = true;
+        });
+
+        setTravelLookup((prev) => {
+          const next = new Map(prev);
+          resolved.forEach((val, key) => next.set(key, val));
+          return next;
+        });
+        setHasTravelFallback(usedFallback);
+      } finally {
+        if (!cancelled) setIsLoadingTravel(false);
+      }
+    }
+
+    resolveVisibleDateTravel();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentDate,
+    destinationAddress,
+    vendorsData,
+    selectedVendors,
+    AllBookedSlots,
+    propertyTimezone,
+    getServiceDurationForVendor,
+  ]);
+
+  // Multi-day "Recommend Best Time" scan (7 days default, expandable to 14 days)
+  useEffect(() => {
+    let cancelled = false;
+
+    async function computeRecommendations() {
+      const currentSvc = getServiceDurationForVendor(null).matchedService;
+      if (!isRecommendActive || currentSvc?.is_travel_required === false) {
+        setRecommendedMatches([]);
+        return;
+      }
+      if (!destinationAddress || !vendorsData.length || !selectedVendors?.length) {
+        setRecommendedMatches([]);
+        return;
+      }
+
+      const eligibleVendors = vendorsData.filter(
+        (v) => v.uuid && selectedVendors.includes(v.uuid),
+      );
+      if (eligibleVendors.length === 0) {
+        setRecommendedMatches([]);
+        return;
+      }
+
+      setIsLoadingRecommendations(true);
+      try {
+        const startBase = dayjs(minDate).startOf("day");
+        const targetDates: string[] = [];
+        for (let i = 0; i < recommendWindowDays; i++) {
+          targetDates.push(startBase.add(i, "day").format("YYYY-MM-DD"));
+        }
+
+        const targetTimezone = propertyTimezone || "America/Vancouver";
+        const originsMap = new Map<string, { address: string; isExternal: boolean }>();
+        const dateSet = new Set(targetDates);
+
+        eligibleVendors.forEach((vendor) => {
+          const vId = vendor.uuid || "";
+          const homeAddr = buildVendorHomeAddress(vendor);
+          if (homeAddr) {
+            originsMap.set(homeAddr.toLowerCase(), {
+              address: homeAddr,
+              isExternal: false,
+            });
+          }
+
+          (AllBookedSlots || []).forEach((s) => {
+            if (
+              (s?.vendor?.uuid || s?.vendor_id) === vId &&
+              dateSet.has(s?.date)
+            ) {
+              const addr = buildBookedSlotAddress(s);
+              if (addr) {
+                originsMap.set(addr.toLowerCase(), {
+                  address: addr,
+                  isExternal: false,
+                });
+              }
+            }
+          });
+
+          (vendor.calendar_events || []).forEach((ev) => {
+            if (!ev || ev.status === "cancelled") return;
+            const summary = (ev.summary || "").trim();
+            if (
+              /^Order\s*#\d+/i.test(summary) ||
+              /^External:\s*Order\s*#\d+/i.test(summary)
+            ) {
+              return;
+            }
+            const evDate = parseToPropertyTimezone(
+              ev.start,
+              targetTimezone,
+            ).format("YYYY-MM-DD");
+            if (dateSet.has(evDate)) {
+              const loc = normalizeAddress((ev as any).location || "");
+              if (loc) {
+                originsMap.set(loc.toLowerCase(), {
+                  address: loc,
+                  isExternal: true,
+                });
+              }
+            }
+          });
+        });
+
+        const resolvedMap = await resolveTravelToDestination(
+          Array.from(originsMap.values()),
+          destinationAddress,
+        );
+        if (cancelled) return;
+
+        // Merge into shared travelLookup for calendar reuse
+        const mergedLookup = new Map(travelLookup);
+        resolvedMap.forEach((val, key) => mergedLookup.set(key, val));
+        setTravelLookup(mergedLookup);
+
+        const isFloorPlan = isFloorPlanService(
+          service.title,
+          service.uuid,
+          service.id,
+          servicesData,
+        );
+        const isMatterport = isMatterportService(
+          service.title,
+          service.uuid,
+          service.id,
+          servicesData,
+        );
+        const isSpecialService = isFloorPlan || isMatterport;
+        const allowLunch =
+          isAdmin && (portalSettings?.allow_booking_through_lunch ?? false);
+        const globalCommute = globalCommuteMinutes;
+
+        let twilightCoords: { lat: number; lng: number } | null =
+          twilightData?.coordinates
+            ? {
+                lat: twilightData.coordinates.latitude,
+                lng: twilightData.coordinates.longitude,
+              }
+            : null;
+        if (isTwilightService && !twilightCoords && destinationAddress) {
+          twilightCoords = await getCachedGeocode(destinationAddress);
+          if (cancelled) return;
+        }
+
+        const matches: RecommendedMatchItem[] = [];
+
+        for (const dateStr of targetDates) {
+          const otherSlotsOnDate = selectedSlots.filter(
+            (s: Slot) =>
+              s.service_id !== service.uuid &&
+              String(s.service_id) !== String(service.id) &&
+              s.date === dateStr,
+          );
+
+          for (const vendor of eligibleVendors) {
+            if (!vendor.work_hours) continue;
+            const vendorId = vendor.uuid || "";
+            const { slotsCount: reqSlots } = getServiceDurationForVendor(vendor);
+            const vendorHasNextFlag = isNextBookingSlotOnlyEnabled(vendor);
+            const shouldEnforce = isSpecialService ? vendorHasNextFlag : true;
+            const vendorMaxCommute = getVendorMaxCommuteMinutes(
+              vendor,
+              globalCommute,
+            );
+            const maxRecommendTravel = Math.min(
+              RECOMMEND_MAX_TRAVEL_MINUTES,
+              vendorMaxCommute,
+            );
+
+            const vendorTimezone =
+              vendor.work_hours.timezone || "America/Vancouver";
+            const convertedWH = convertVendorWorkHoursToPropertyTimezone(
+              dateStr,
+              vendor.work_hours,
+              vendorTimezone,
+              targetTimezone,
+            );
+            const convertedBreaks = convertVendorBreaksToPropertyTimezone(
+              dateStr,
+              vendor.additional_breaks || [],
+              vendorTimezone,
+              targetTimezone,
+            );
+
+            const validRes = getVendorValidStartSlots(
+              vendor,
+              dateStr,
+              convertedWH,
+              AllBookedSlots,
+              otherSlotsOnDate,
+              convertedBreaks,
+              vendor.calendar_events || [],
+              reqSlots,
+              allowLunch,
+              shouldEnforce,
+              service.uuid,
+              selectedSlots,
+              15,
+              isTwilightService,
+              true,
+              destinationAddress,
+              targetTimezone,
+              {
+                travelLookup: mergedLookup,
+                vendorHomeAddress: buildVendorHomeAddress(vendor),
+                maxCommuteMins: vendorMaxCommute,
+                enforceMaxCommute: !isAdmin,
+                ignoreTravelBuffers: false,
+              },
+            );
+
+            if (isTwilightService) {
+              const twWindow = resolveTwilightWindowForDate(
+                dateStr,
+                reqSlots,
+                twilightCoords,
+              );
+              const bestTwilightMatch = findBestTwilightRecommendationForVendorDay({
+                vendorId,
+                dateStr,
+                destinationAddress,
+                targetTimezone,
+                maxRecommendTravel,
+                allBookedSlots: AllBookedSlots,
+                otherSlotsOnDate,
+                calendarEvents: vendor.calendar_events || [],
+                validRes,
+                twilightWindow: twWindow,
+                travelLookup: mergedLookup,
+              });
+              if (bestTwilightMatch) {
+                matches.push({
+                  id: `${dateStr}_${vendorId}_${bestTwilightMatch.startISO}`,
+                  date: dateStr,
+                  dayLabel: dayjs(dateStr).format("ddd, MMM D"),
+                  timeLabel: dayjs(bestTwilightMatch.startISO).format("h:mm A"),
+                  startISO: bestTwilightMatch.startISO,
+                  endISO: bestTwilightMatch.endISO,
+                  vendor,
+                  driveMins: bestTwilightMatch.driveMins,
+                  bufferMins: bestTwilightMatch.bufferMins,
+                  slackMins: bestTwilightMatch.slackMins,
+                  isFallback: bestTwilightMatch.isFallback,
+                  relationText: bestTwilightMatch.relationText,
+                  proposedSlots: bestTwilightMatch.proposedSlots,
+                });
+              }
+            } else {
+              validRes.travelAdjacencyMap?.forEach((adjInfo, startISO) => {
+                if (adjInfo.driveMins > maxRecommendTravel) return;
+                const proposed = validRes.proposedSlotsMap.get(startISO);
+                if (!proposed || proposed.length === 0) return;
+
+                const roundedDrive = Math.ceil(adjInfo.driveMins);
+                matches.push({
+                  id: `${dateStr}_${vendorId}_${startISO}`,
+                  date: dateStr,
+                  dayLabel: dayjs(dateStr).format("ddd, MMM D"),
+                  timeLabel: dayjs(startISO).format("h:mm A"),
+                  startISO,
+                  endISO: proposed[proposed.length - 1].end,
+                  vendor,
+                  driveMins: roundedDrive,
+                  bufferMins: adjInfo.bufferMins,
+                  isFallback: adjInfo.isFallback,
+                  relationText: `${roundedDrive}m drive ${adjInfo.relationType} ${
+                    adjInfo.relationType === "after"
+                      ? adjInfo.adjacentEnd
+                      : adjInfo.adjacentStart
+                  } (${adjInfo.adjacentLabel})`,
+                  proposedSlots: proposed,
+                });
+              });
+            }
+          }
+        }
+
+        matches.sort((a, b) => {
+          if (a.driveMins !== b.driveMins) return a.driveMins - b.driveMins;
+          const slackDiff = (a.slackMins ?? 0) - (b.slackMins ?? 0);
+          if (slackDiff !== 0) return slackDiff;
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          return a.startISO.localeCompare(b.startISO);
+        });
+
+        if (!cancelled) {
+          setRecommendedMatches(matches.slice(0, 15));
+        }
+      } finally {
+        if (!cancelled) setIsLoadingRecommendations(false);
+      }
+    }
+
+    computeRecommendations();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isRecommendActive,
+    recommendWindowDays,
+    destinationAddress,
+    vendorsData,
+    selectedVendors,
+    AllBookedSlots,
+    selectedSlots,
+    minDate,
+    propertyTimezone,
+    service.uuid,
+    service.id,
+    isAdmin,
+    isTwilightService,
+    twilightData,
   ]);
 
   const computedEvents = useMemo(() => {
@@ -2323,6 +3499,29 @@ export default function OneDayCalendar({
     const externalEventVendorsMap = new Map<string, Set<string>>();
     const travelVendorsMap = new Map<string, Set<string>>();
     const breakVendorsMap = new Map<string, Set<string>>();
+    const travelDetailMap = new Map<
+      string,
+      { vendorName: string; minutes: number; reason: string; isFallback: boolean }[]
+    >();
+    const slotVendorTravelMap = new Map<string, SlotTravelMeta>();
+    const adjacentRecommendedMap = new Map<string, number>();
+    const ignoreTravelForOverride = isAdmin && scheduleOverride === 1;
+    const isTravelReqForSvc =
+      currentServiceDataForSlots?.is_travel_required !== false;
+
+    const appendTravelDetail = (
+      slotKey: string,
+      detail: {
+        vendorName: string;
+        minutes: number;
+        reason: string;
+        isFallback: boolean;
+      },
+    ) => {
+      const list = travelDetailMap.get(slotKey) || [];
+      list.push(detail);
+      travelDetailMap.set(slotKey, list);
+    };
     const bookingInfoMap = new Map<
       string,
       { booking: any; isFirst: boolean; isLast: boolean }
@@ -2461,24 +3660,14 @@ export default function OneDayCalendar({
             }
           });
 
-          const rawAddr =
-            (s as any).property_address ||
-            (s as any).order?.property?.address ||
-            (s as any).address ||
-            "";
-          const normalizeStreet = (a: string) =>
-            a.split(",")[0].trim().toLowerCase();
-          const isSame = !!(
-            destinationAddress &&
-            rawAddr &&
-            normalizeStreet(destinationAddress) === normalizeStreet(rawAddr)
-          );
+          const fullAddr = buildBookedSlotAddress(s);
+          const isSame = isSamePropertyAddress(destinationAddress, fullAddr);
 
           return {
             rawSlot: s,
             start: bStart,
             end: bEnd,
-            address: rawAddr,
+            address: fullAddr,
             isSameProperty: isSame,
           };
         })
@@ -2510,56 +3699,95 @@ export default function OneDayCalendar({
         });
       });
 
-      // 3. Mark 30-minute travel buffer before & after each internal booking at a different property
+      // 3. Mark real travel buffers before & after each internal booking at a different property
       vendorBookings.forEach((b) => {
-        // Skip travel buffer if booking is at the exact same property
-        if (b.isSameProperty) return;
+        if (!isTravelReqForSvc || ignoreTravelForOverride || b.isSameProperty) {
+          return;
+        }
 
-        // Travel buffer BEFORE booking (transit to the shoot)
-        const tBeforeStart = b.start.subtract(30, "minute");
-        const tBeforeEnd = b.start;
+        const vendorLabel =
+          `${vendor.first_name || ""} ${vendor.last_name || ""}`.trim() ||
+          "Vendor";
 
-        fullDaySlots.forEach((slot) => {
-          const slotStart = dayjs(slot.start);
-          const slotEnd = dayjs(slot.end);
-          const slotKey = `${slot.start}_${slot.end}`;
+        // Travel buffer BEFORE booking (new property -> this booking)
+        const legBefore = resolveLegBuffer(
+          destinationAddress || "",
+          b.address,
+          false,
+          false,
+          travelLookup,
+        );
+        if (legBefore.bufferMins > 0) {
+          const tBeforeStart = b.start.subtract(legBefore.bufferMins, "minute");
+          const tBeforeEnd = b.start;
 
-          if (
-            slotStart.isSameOrAfter(tBeforeStart) &&
-            slotEnd.isSameOrBefore(tBeforeEnd)
-          ) {
-            const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
-            const isBooked = bookedVendorsMap.get(slotKey)?.has(vId);
-            if (!inBreak && !isBooked) {
-              if (!travelVendorsMap.has(slotKey))
-                travelVendorsMap.set(slotKey, new Set());
-              travelVendorsMap.get(slotKey)!.add(vId);
+          fullDaySlots.forEach((slot) => {
+            const slotStart = dayjs(slot.start);
+            const slotEnd = dayjs(slot.end);
+            const slotKey = `${slot.start}_${slot.end}`;
+
+            if (
+              slotStart.isSameOrAfter(tBeforeStart) &&
+              slotEnd.isSameOrBefore(tBeforeEnd)
+            ) {
+              const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
+              const isBooked = bookedVendorsMap.get(slotKey)?.has(vId);
+              if (!inBreak && !isBooked) {
+                if (!travelVendorsMap.has(slotKey))
+                  travelVendorsMap.set(slotKey, new Set());
+                travelVendorsMap.get(slotKey)!.add(vId);
+                appendTravelDetail(slotKey, {
+                  vendorName: vendorLabel,
+                  minutes: legBefore.bufferMins,
+                  reason: legBefore.isFallback
+                    ? `Fallback ${legBefore.bufferMins}m buffer to ${b.address || "next booking"}`
+                    : `${Math.ceil(legBefore.driveMins)}m drive → ${legBefore.bufferMins}m buffer to ${b.address.split(",")[0]}`,
+                  isFallback: legBefore.isFallback,
+                });
+              }
             }
-          }
-        });
+          });
+        }
 
-        // Travel buffer AFTER booking (transit from the shoot)
-        const tAfterStart = b.end;
-        const tAfterEnd = b.end.add(30, "minute");
+        // Travel buffer AFTER booking (this booking -> new property)
+        const legAfter = resolveLegBuffer(
+          b.address,
+          destinationAddress || "",
+          false,
+          false,
+          travelLookup,
+        );
+        if (legAfter.bufferMins > 0) {
+          const tAfterStart = b.end;
+          const tAfterEnd = b.end.add(legAfter.bufferMins, "minute");
 
-        fullDaySlots.forEach((slot) => {
-          const slotStart = dayjs(slot.start);
-          const slotEnd = dayjs(slot.end);
-          const slotKey = `${slot.start}_${slot.end}`;
+          fullDaySlots.forEach((slot) => {
+            const slotStart = dayjs(slot.start);
+            const slotEnd = dayjs(slot.end);
+            const slotKey = `${slot.start}_${slot.end}`;
 
-          if (
-            slotStart.isSameOrAfter(tAfterStart) &&
-            slotEnd.isSameOrBefore(tAfterEnd)
-          ) {
-            const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
-            const isBooked = bookedVendorsMap.get(slotKey)?.has(vId);
-            if (!inBreak && !isBooked) {
-              if (!travelVendorsMap.has(slotKey))
-                travelVendorsMap.set(slotKey, new Set());
-              travelVendorsMap.get(slotKey)!.add(vId);
+            if (
+              slotStart.isSameOrAfter(tAfterStart) &&
+              slotEnd.isSameOrBefore(tAfterEnd)
+            ) {
+              const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
+              const isBooked = bookedVendorsMap.get(slotKey)?.has(vId);
+              if (!inBreak && !isBooked) {
+                if (!travelVendorsMap.has(slotKey))
+                  travelVendorsMap.set(slotKey, new Set());
+                travelVendorsMap.get(slotKey)!.add(vId);
+                appendTravelDetail(slotKey, {
+                  vendorName: vendorLabel,
+                  minutes: legAfter.bufferMins,
+                  reason: legAfter.isFallback
+                    ? `Fallback ${legAfter.bufferMins}m buffer from ${b.address || "prev booking"}`
+                    : `${Math.ceil(legAfter.driveMins)}m drive → ${legAfter.bufferMins}m buffer from ${b.address.split(",")[0]}`,
+                  isFallback: legAfter.isFallback,
+                });
+              }
             }
-          }
-        });
+          });
+        }
       });
 
       // 4. Mark external Google Calendar events and travel buffers for this vendor
@@ -2575,7 +3803,7 @@ export default function OneDayCalendar({
           start: parseToPropertyTimezone(e.start, targetTimezone),
           end: parseToPropertyTimezone(e.end, targetTimezone),
           summary: e.summary || "External Event",
-          location: (e as any).location || "",
+          location: normalizeAddress((e as any).location || ""),
         }))
         .filter((e) => e.end.isAfter(e.start));
 
@@ -2604,43 +3832,98 @@ export default function OneDayCalendar({
           }
         });
 
-        // Add 30-minute travel buffer before & after external appointment if travel is required
-        if (false as boolean) { // No travel buffer for external appointments
-          // Travel buffer before external appointment
-          const tBeforeStart = ev.start.subtract(30, "minute");
-          const tBeforeEnd = ev.start;
-          fullDaySlots.forEach((slot) => {
-            const slotStart = dayjs(slot.start);
-            const slotEnd = dayjs(slot.end);
-            const slotKey = `${slot.start}_${slot.end}`;
+        // Travel buffer before & after external Google Calendar appointment
+        // Uses real Distance Matrix duration when location exists; 60m default when no location
+        if (isTravelReqForSvc && !ignoreTravelForOverride) {
+          const vendorLabel =
+            `${vendor.first_name || ""} ${vendor.last_name || ""}`.trim() ||
+            "Vendor";
+          const isSameExt = isSamePropertyAddress(destinationAddress, ev.location);
 
-            if (slotStart.isSameOrAfter(tBeforeStart) && slotEnd.isSameOrBefore(tBeforeEnd)) {
-              const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
-              if (!inBreak) {
-                if (!travelVendorsMap.has(slotKey))
-                  travelVendorsMap.set(slotKey, new Set());
-                travelVendorsMap.get(slotKey)!.add(vId);
+          const legBeforeExt = resolveLegBuffer(
+            destinationAddress || "",
+            ev.location,
+            isSameExt,
+            true,
+            travelLookup,
+          );
+          if (legBeforeExt.bufferMins > 0) {
+            const tBeforeStart = ev.start.subtract(
+              legBeforeExt.bufferMins,
+              "minute",
+            );
+            const tBeforeEnd = ev.start;
+            fullDaySlots.forEach((slot) => {
+              const slotStart = dayjs(slot.start);
+              const slotEnd = dayjs(slot.end);
+              const slotKey = `${slot.start}_${slot.end}`;
+
+              if (
+                slotStart.isSameOrAfter(tBeforeStart) &&
+                slotEnd.isSameOrBefore(tBeforeEnd)
+              ) {
+                const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
+                const isBooked = bookedVendorsMap.get(slotKey)?.has(vId);
+                const isExt = externalEventVendorsMap.get(slotKey)?.has(vId);
+                if (!inBreak && !isBooked && !isExt) {
+                  if (!travelVendorsMap.has(slotKey))
+                    travelVendorsMap.set(slotKey, new Set());
+                  travelVendorsMap.get(slotKey)!.add(vId);
+                  appendTravelDetail(slotKey, {
+                    vendorName: vendorLabel,
+                    minutes: legBeforeExt.bufferMins,
+                    reason: ev.location
+                      ? legBeforeExt.isFallback
+                        ? `Fallback ${legBeforeExt.bufferMins}m buffer to "${ev.summary}"`
+                        : `${Math.ceil(legBeforeExt.driveMins)}m drive → ${legBeforeExt.bufferMins}m buffer to "${ev.summary}"`
+                      : `External event "${ev.summary}" has no location → 60m default buffer`,
+                    isFallback: legBeforeExt.isFallback,
+                  });
+                }
               }
-            }
-          });
+            });
+          }
 
-          // Travel buffer after external appointment
-          const tStart = ev.end;
-          const tEnd = ev.end.add(30, "minute");
-          fullDaySlots.forEach((slot) => {
-            const slotStart = dayjs(slot.start);
-            const slotEnd = dayjs(slot.end);
-            const slotKey = `${slot.start}_${slot.end}`;
+          const legAfterExt = resolveLegBuffer(
+            ev.location,
+            destinationAddress || "",
+            isSameExt,
+            true,
+            travelLookup,
+          );
+          if (legAfterExt.bufferMins > 0) {
+            const tStart = ev.end;
+            const tEnd = ev.end.add(legAfterExt.bufferMins, "minute");
+            fullDaySlots.forEach((slot) => {
+              const slotStart = dayjs(slot.start);
+              const slotEnd = dayjs(slot.end);
+              const slotKey = `${slot.start}_${slot.end}`;
 
-            if (slotStart.isSameOrAfter(tStart) && slotEnd.isSameOrBefore(tEnd)) {
-              const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
-              if (!inBreak) {
-                if (!travelVendorsMap.has(slotKey))
-                  travelVendorsMap.set(slotKey, new Set());
-                travelVendorsMap.get(slotKey)!.add(vId);
+              if (
+                slotStart.isSameOrAfter(tStart) &&
+                slotEnd.isSameOrBefore(tEnd)
+              ) {
+                const inBreak = breakVendorsMap.get(slotKey)?.has(vId);
+                const isBooked = bookedVendorsMap.get(slotKey)?.has(vId);
+                const isExt = externalEventVendorsMap.get(slotKey)?.has(vId);
+                if (!inBreak && !isBooked && !isExt) {
+                  if (!travelVendorsMap.has(slotKey))
+                    travelVendorsMap.set(slotKey, new Set());
+                  travelVendorsMap.get(slotKey)!.add(vId);
+                  appendTravelDetail(slotKey, {
+                    vendorName: vendorLabel,
+                    minutes: legAfterExt.bufferMins,
+                    reason: ev.location
+                      ? legAfterExt.isFallback
+                        ? `Fallback ${legAfterExt.bufferMins}m buffer from "${ev.summary}"`
+                        : `${Math.ceil(legAfterExt.driveMins)}m drive → ${legAfterExt.bufferMins}m buffer from "${ev.summary}"`
+                      : `External event "${ev.summary}" has no location → 60m default buffer`,
+                    isFallback: legAfterExt.isFallback,
+                  });
+                }
               }
-            }
-          });
+            });
+          }
         }
       });
     });
@@ -2683,6 +3966,21 @@ export default function OneDayCalendar({
         scheduleOverride === 1 &&
         !(isSpecialService && vendorHasNextBookingFlag);
 
+      const vendorTravelOpts: TravelEvaluationOptions = {
+        travelLookup,
+        vendorHomeAddress: buildVendorHomeAddress(vendor),
+        maxCommuteMins: getVendorMaxCommuteMinutes(
+          vendor,
+          globalCommuteMinutes,
+        ),
+        enforceMaxCommute: !isAdmin,
+        ignoreTravelBuffers: ignoreTravelForOverride,
+      };
+      const maxRecommendForVendor = Math.min(
+        RECOMMEND_MAX_TRAVEL_MINUTES,
+        vendorTravelOpts.maxCommuteMins ?? DEFAULT_MAX_COMMUTE_MINUTES,
+      );
+
       if (useFullDay) {
         const fullDayWorkHours: WorkHours = {
           start_time: "00:00:00",
@@ -2699,28 +3997,48 @@ export default function OneDayCalendar({
           ],
         };
 
-        const { startSlots, travelSlotsSet: vendorTravelSlots, freeWorkingSlotsSet, bookableSlotsSet } =
-          getVendorValidStartSlots(
-            vendor,
-            currentDate,
-            fullDayWorkHours,
-            AllBookedSlots,
-            otherServiceSlots,
-            vendor.additional_breaks || [],
-            vendor.calendar_events || [],
-            vendorRequiredSlotsCount,
-            allowBookingThroughLunch,
-            shouldEnforceForVendor,
-            service.uuid,
-            selectedSlots,
-            15,
-            isTwilightService,
-            currentServiceDataForSlots?.is_travel_required !== false,
-            destinationAddress,
-          );
+        const {
+          startSlots,
+          travelSlotsSet: vendorTravelSlots,
+          freeWorkingSlotsSet,
+          bookableSlotsSet,
+          slotTravelMetaMap,
+          travelAdjacencyMap,
+        } = getVendorValidStartSlots(
+          vendor,
+          currentDate,
+          fullDayWorkHours,
+          AllBookedSlots,
+          otherServiceSlots,
+          vendor.additional_breaks || [],
+          vendor.calendar_events || [],
+          vendorRequiredSlotsCount,
+          allowBookingThroughLunch,
+          shouldEnforceForVendor,
+          service.uuid,
+          selectedSlots,
+          15,
+          isTwilightService,
+          currentServiceDataForSlots?.is_travel_required !== false,
+          destinationAddress,
+          propertyTimezone,
+          vendorTravelOpts,
+        );
+
+        slotTravelMetaMap?.forEach((meta, sISO) => {
+          slotVendorTravelMap.set(`${sISO}_${vendorId}`, meta);
+        });
+        travelAdjacencyMap?.forEach((adj, sISO) => {
+          if (adj.driveMins <= maxRecommendForVendor) {
+            const existing = adjacentRecommendedMap.get(sISO);
+            if (existing === undefined || adj.driveMins < existing) {
+              adjacentRecommendedMap.set(sISO, adj.driveMins);
+            }
+          }
+        });
 
         const effectiveFreeSlots =
-          userType === "admin"
+          isAdmin
             ? freeWorkingSlotsSet
             : (bookableSlotsSet ?? freeWorkingSlotsSet);
 
@@ -2760,28 +4078,48 @@ export default function OneDayCalendar({
           targetTimezone,
         );
 
-        const { startSlots, travelSlotsSet: vendorTravelSlots, freeWorkingSlotsSet, bookableSlotsSet } =
-          getVendorValidStartSlots(
-            vendor,
-            currentDate,
-            convertedWorkHours,
-            AllBookedSlots,
-            otherServiceSlots,
-            convertedBreaks,
-            vendor.calendar_events || [],
-            vendorRequiredSlotsCount,
-            allowBookingThroughLunch,
-            shouldEnforceForVendor,
-            service.uuid,
-            selectedSlots,
-            15,
-            isTwilightService,
-            currentServiceDataForSlots?.is_travel_required !== false,
-            destinationAddress,
-          );
+        const {
+          startSlots,
+          travelSlotsSet: vendorTravelSlots,
+          freeWorkingSlotsSet,
+          bookableSlotsSet,
+          slotTravelMetaMap,
+          travelAdjacencyMap,
+        } = getVendorValidStartSlots(
+          vendor,
+          currentDate,
+          convertedWorkHours,
+          AllBookedSlots,
+          otherServiceSlots,
+          convertedBreaks,
+          vendor.calendar_events || [],
+          vendorRequiredSlotsCount,
+          allowBookingThroughLunch,
+          shouldEnforceForVendor,
+          service.uuid,
+          selectedSlots,
+          15,
+          isTwilightService,
+          currentServiceDataForSlots?.is_travel_required !== false,
+          destinationAddress,
+          propertyTimezone,
+          vendorTravelOpts,
+        );
+
+        slotTravelMetaMap?.forEach((meta, sISO) => {
+          slotVendorTravelMap.set(`${sISO}_${vendorId}`, meta);
+        });
+        travelAdjacencyMap?.forEach((adj, sISO) => {
+          if (adj.driveMins <= maxRecommendForVendor) {
+            const existing = adjacentRecommendedMap.get(sISO);
+            if (existing === undefined || adj.driveMins < existing) {
+              adjacentRecommendedMap.set(sISO, adj.driveMins);
+            }
+          }
+        });
 
         const effectiveFreeSlots =
-          userType === "admin"
+          isAdmin
             ? freeWorkingSlotsSet
             : (bookableSlotsSet ?? freeWorkingSlotsSet);
 
@@ -2993,12 +4331,19 @@ export default function OneDayCalendar({
       // 3. Travel Adjustment Slot check (vendor(s) in transit to/from a booking at a different property)
       const travelCount = travelVendorsMap.get(key)?.size || 0;
       if (travelCount > 0 && availableVendorIds.length === 0) {
-        if (userType === "admin") {
+        if (isAdmin) {
+          const details = travelDetailMap.get(key) || [];
+          const uniqueMins = Array.from(new Set(details.map((d) => d.minutes)));
+          const minsLabel =
+            uniqueMins.length === 1 ? ` (${uniqueMins[0]}m)` : "";
           return {
             ...slot,
-            title: "Travel Adjustment",
+            title: `Travel Adjustment${minsLabel}`,
             className: "slot-travel-adjustment",
-            extendedProps: { availableVendorIds: [] },
+            extendedProps: {
+              availableVendorIds: [],
+              travelDetails: details,
+            },
           };
         } else {
           return {
@@ -3033,14 +4378,25 @@ export default function OneDayCalendar({
           ).slotsCount;
         }
 
-        if (
-          isAvailableStart &&
-          availableSlotsCount < maxRecommended &&
-          (recommendTimeMap[serviceKey] === 1 || isTwilightService)
-        ) {
+        if (isAvailableStart && isTwilightService && availableSlotsCount < maxRecommended) {
           isRecommended = true;
           availableSlotsCount++;
+        } else if (
+          isAvailableStart &&
+          isRecommendActive &&
+          !isTwilightService &&
+          adjacentRecommendedMap.has(slot.start)
+        ) {
+          isRecommended = true;
         }
+
+        const slotTravelMetaByVendor: Record<string, SlotTravelMeta> = {};
+        effectiveVendorIds.forEach((vUuid) => {
+          const meta = slotVendorTravelMap.get(`${slot.start}_${vUuid}`);
+          if (meta) {
+            slotTravelMetaByVendor[vUuid] = meta;
+          }
+        });
 
         if (isRecommended) {
           return {
@@ -3051,6 +4407,7 @@ export default function OneDayCalendar({
               availableVendorIds: effectiveVendorIds,
               twilightRecommended: isTwilightService,
               isShortDuration: false,
+              slotTravelMetaByVendor,
             },
           };
         }
@@ -3062,6 +4419,7 @@ export default function OneDayCalendar({
           extendedProps: {
             availableVendorIds: effectiveVendorIds,
             isShortDuration: !isAvailableStart,
+            slotTravelMetaByVendor,
           },
         };
       }
@@ -3075,7 +4433,6 @@ export default function OneDayCalendar({
       };
     });
 
-    const isAdmin = userType === "admin";
     let finalMinTime = dayStartTime;
     let finalMaxTime = dayEndTime;
 
@@ -3113,16 +4470,20 @@ export default function OneDayCalendar({
     AllBookedSlots,
     propertyTimezone,
     recommendTimeMap,
+    isRecommendActive,
     serviceKey,
     scheduleOverride,
     twilightData,
     servicesData,
     portalSettings?.allow_booking_through_lunch,
+    globalCommuteMinutes,
     destinationAddress,
     unbookedSlotsKeys,
     userType,
+    isAdmin,
     isAgent,
     vendorDistances,
+    travelLookup,
     getServiceDurationForVendor,
   ]);
 
@@ -3230,6 +4591,17 @@ export default function OneDayCalendar({
           scheduleOverride === 1 &&
           !(isSpecialService && vendorHasNextBookingFlag);
 
+        const vendorTravelOpts: TravelEvaluationOptions = {
+          travelLookup,
+          vendorHomeAddress: buildVendorHomeAddress(vendor),
+          maxCommuteMins: getVendorMaxCommuteMinutes(
+            vendor,
+            globalCommuteMinutes,
+          ),
+          enforceMaxCommute: !isAdmin,
+          ignoreTravelBuffers: isAdmin && scheduleOverride === 1,
+        };
+
         let validResult: ValidStartSlotResult;
         if (useFullDay) {
           const fullDayWorkHours: WorkHours = {
@@ -3263,6 +4635,8 @@ export default function OneDayCalendar({
             isTwilightService,
             currentServiceForCheck?.is_travel_required !== false,
             destinationAddress,
+            propertyTimezone,
+            vendorTravelOpts,
           );
         } else {
           if (!vendor.work_hours) continue;
@@ -3298,11 +4672,29 @@ export default function OneDayCalendar({
             isTwilightService,
             currentServiceForCheck?.is_travel_required !== false,
             destinationAddress,
+            propertyTimezone,
+            vendorTravelOpts,
           );
         }
 
         if (validResult.startSlots.length > 0) {
-          return true;
+          if (isTwilightService) {
+            const twWindow = resolveTwilightWindowForDate(
+              targetDate,
+              requiredSlotsCount,
+            );
+            const hasValidTwilightSlot = validResult.startSlots.some((slot) => {
+              const proposed = validResult.proposedSlotsMap.get(slot.start);
+              return proposed
+                ? isProposedTwilightBlockValid(proposed, twWindow)
+                : false;
+            });
+            if (hasValidTwilightSlot) {
+              return true;
+            }
+          } else {
+            return true;
+          }
         }
       }
       return false;
@@ -3313,14 +4705,18 @@ export default function OneDayCalendar({
       servicesData,
       service,
       portalSettings?.allow_booking_through_lunch,
+      globalCommuteMinutes,
       userType,
+      isAdmin,
       selectedSlots,
       scheduleOverride,
       propertyTimezone,
       AllBookedSlots,
       isTwilightService,
       destinationAddress,
+      travelLookup,
       getServiceDurationForVendor,
+      resolveTwilightWindowForDate,
     ],
   );
 
@@ -3445,6 +4841,17 @@ export default function OneDayCalendar({
             String(s.service_id) !== String(service.id),
         );
 
+        const vendorTravelOptsClick: TravelEvaluationOptions = {
+          travelLookup,
+          vendorHomeAddress: buildVendorHomeAddress(vendor),
+          maxCommuteMins: getVendorMaxCommuteMinutes(
+            vendor,
+            globalCommuteMinutes,
+          ),
+          enforceMaxCommute: !isAdmin,
+          ignoreTravelBuffers: isAdmin && scheduleOverride === 1,
+        };
+
         let validResult: ValidStartSlotResult;
         if (useFullDayClick) {
           const fullDayWorkHours: WorkHours = {
@@ -3482,6 +4889,8 @@ export default function OneDayCalendar({
             isTwilightSvc,
             currentServiceClick?.is_travel_required !== false,
             destinationAddress,
+            propertyTimezone,
+            vendorTravelOptsClick,
           );
         } else {
           if (!vendor.work_hours) return;
@@ -3521,6 +4930,8 @@ export default function OneDayCalendar({
             isTwilightSvc,
             currentServiceClick?.is_travel_required !== false,
             destinationAddress,
+            propertyTimezone,
+            vendorTravelOptsClick,
           );
         }
 
@@ -3539,7 +4950,9 @@ export default function OneDayCalendar({
       servicesData,
       service,
       portalSettings?.allow_booking_through_lunch,
+      globalCommuteMinutes,
       userType,
+      isAdmin,
       vendorsData,
       selectedVendors,
       scheduleOverride,
@@ -3548,6 +4961,7 @@ export default function OneDayCalendar({
       propertyTimezone,
       AllBookedSlots,
       destinationAddress,
+      travelLookup,
       getServiceDurationForVendor,
     ],
   );
@@ -3719,101 +5133,6 @@ export default function OneDayCalendar({
       prevDateRef.current = currentDate;
     }
   }, [vendorsString, currentDate, id, setSelectedSlots, service.uuid]);
-
-  function geocodeAddress(address: string): Promise<string> {
-    if (
-      typeof window === "undefined" ||
-      !window.google ||
-      !window.google.maps
-    ) {
-      return Promise.reject("Google Maps API not loaded");
-    }
-    const geocoder = new window.google.maps.Geocoder();
-
-    return new Promise((resolve, reject) => {
-      geocoder.geocode(
-        { address },
-        (
-          results: google.maps.GeocoderResult[] | null,
-          status: google.maps.GeocoderStatus,
-        ) => {
-          if (status === "OK" && results && results[0]) {
-            const formattedAddress = results[0].formatted_address;
-            resolve(formattedAddress);
-          } else {
-            reject(`Geocode failed: ${status}`);
-          }
-        },
-      );
-    });
-  }
-
-  function normalizeAddress(address: string): string {
-    return address?.trim() || "";
-  }
-
-  async function calculateDistance(
-    originInput: string,
-    destinationInput: string,
-  ): Promise<{ est_time: number; distance: number } | null> {
-    try {
-      if (
-        typeof window === "undefined" ||
-        !window.google ||
-        !window.google.maps
-      ) {
-        console.error("Google Maps API not loaded");
-        return null;
-      }
-      if (!originInput || !destinationInput) {
-        console.error("Origin or destination address is empty.");
-        return null;
-      }
-      const originResolved = await geocodeAddress(
-        normalizeAddress(originInput),
-      );
-      const destinationResolved = await geocodeAddress(
-        normalizeAddress(destinationInput),
-      );
-
-      const service = new window.google.maps.DistanceMatrixService();
-
-      return new Promise((resolve) => {
-        service.getDistanceMatrix(
-          {
-            origins: [originResolved],
-            destinations: [destinationResolved],
-            travelMode: window.google.maps.TravelMode.DRIVING,
-          },
-          (
-            response: google.maps.DistanceMatrixResponse | null,
-            status: google.maps.DistanceMatrixStatus,
-          ) => {
-            if (status !== "OK") {
-              console.error("Distance Matrix failed:", status);
-              resolve(null);
-              return;
-            }
-
-            const result = response?.rows?.[0]?.elements?.[0];
-            if (!result || result.status !== "OK") {
-              console.error("Invalid element in Distance Matrix:", result);
-              resolve(null);
-              return;
-            }
-
-            const distance = result.distance.value / 1000;
-            const est_time = result.duration.value / 60;
-
-            resolve({ est_time, distance });
-          },
-        );
-      });
-    } catch (err) {
-      console.error("Error:", err);
-      return null;
-    }
-  }
 
   // ── Hover preview handlers ─────────────────────────────────────────────────
   const onEventMouseEnter = (info: {
@@ -4425,9 +5744,12 @@ export default function OneDayCalendar({
       const requiredDurationForCheck =
         getServiceDurationForVendor(vendor).duration;
 
+      const targetBreakDate = proposed[0]?.start
+        ? dayjs(proposed[0].start).format("YYYY-MM-DD")
+        : currentDate;
       const breakEval = getAdminBreakSpannedSlots(
         vendor,
-        currentDate,
+        targetBreakDate,
         proposed[0].start,
         requiredDurationForCheck,
         events,
@@ -4496,19 +5818,91 @@ export default function OneDayCalendar({
       return;
     }
 
-    const originAddress = vendor?.addresses?.find(
-      (address) => address.type === "start_location",
+    const firstProposedStart = slots[0]?.start ? dayjs(slots[0].start) : null;
+    const assignedDate = firstProposedStart
+      ? firstProposedStart.format("YYYY-MM-DD")
+      : currentDate;
+    const otherSlotsOnAssignedDate = selectedSlots.filter(
+      (s: Slot) =>
+        s.service_id !== service.uuid &&
+        String(s.service_id) !== String(service.id) &&
+        s.date === assignedDate,
     );
-    const origin =
-      originAddress?.address_line_1 +
-      "," +
-      originAddress?.city +
-      "," +
-      originAddress?.province +
-      "," +
-      originAddress?.country;
+    const currentSvcObj = getServiceDurationForVendor(vendor).matchedService;
+    const isTravelReqAssign = currentSvcObj?.is_travel_required !== false;
+    const homeAddr = buildVendorHomeAddress(vendor);
 
-    const result = await calculateDistance(origin, destinationAddress);
+    let estTimeVal: number | null = null;
+    let distanceVal: number | null = null;
+    let bufferMinutesVal = 0;
+    let travelTypeVal: string | null = null;
+
+    if (isTravelReqAssign && firstProposedStart && vendor.uuid) {
+      const travelInfo = getRequiredTravelBufferInfo(
+        vendor.uuid,
+        assignedDate,
+        firstProposedStart,
+        slots.length * 15,
+        true,
+        destinationAddress,
+        AllBookedSlots,
+        otherSlotsOnAssignedDate,
+        selectedSlots,
+        vendor.calendar_events || [],
+        propertyTimezone,
+        service.uuid,
+        {
+          travelLookup,
+          vendorHomeAddress: homeAddr,
+          maxCommuteMins: getVendorMaxCommuteMinutes(
+            vendor,
+            globalCommuteMinutes,
+          ),
+          enforceMaxCommute: false,
+          ignoreTravelBuffers: false,
+        },
+      );
+
+      const meta = travelInfo.slotTravelMeta;
+      if (meta?.isSameProperty) {
+        estTimeVal = 0;
+        distanceVal = 0;
+        bufferMinutesVal = 0;
+        travelTypeVal = "same_property";
+      } else if (meta && !meta.isFromHome) {
+        estTimeVal =
+          meta.driveMins !== null ? Math.ceil(meta.driveMins) : null;
+        distanceVal =
+          meta.distanceKm !== null && meta.distanceKm !== undefined
+            ? Number(meta.distanceKm.toFixed(2))
+            : null;
+        bufferMinutesVal = meta.bufferMins;
+        travelTypeVal = meta.originAddress
+          ? "from_previous_appointment"
+          : "from_external_no_location";
+      } else if (homeAddr && destinationAddress) {
+        const homeKey = makeTravelPairKey(homeAddr, destinationAddress);
+        const resolvedHome = await batchResolveTravelPairs([
+          { origin: homeAddr, destination: destinationAddress, isExternal: false },
+        ]);
+        const homeMetrics = resolvedHome.get(homeKey);
+        estTimeVal =
+          homeMetrics && !homeMetrics.isFallback
+            ? Math.ceil(homeMetrics.durationMins)
+            : null;
+        distanceVal =
+          homeMetrics && !homeMetrics.isFallback
+            ? Number(homeMetrics.distanceKm.toFixed(2))
+            : null;
+        bufferMinutesVal = 0;
+        travelTypeVal = "from_home";
+      }
+    } else if (!isTravelReqAssign) {
+      estTimeVal = 0;
+      distanceVal = 0;
+      bufferMinutesVal = 0;
+      travelTypeVal = "no_travel_required";
+    }
 
     const updatedEvents = events.map((event: Slots) => {
       const isMatchingSlot = slots.some(
@@ -4535,19 +5929,24 @@ export default function OneDayCalendar({
       show_all_vendors: showAllVendorsMap[serviceKey] ?? 0,
       schedule_override: scheduleOverride ?? 0,
       recommend_time: recommendTimeMap[serviceKey] ?? 0,
-      travel: null,
+      travel: travelTypeVal,
+      buffer_minutes: bufferMinutesVal,
       start_time: dayjs(slot.start).format("HH:mm:ss"),
       end_time: dayjs(slot.end).format("HH:mm:ss"),
       date: dayjs(slot.start).format("YYYY-MM-DD"),
-      est_time: result?.est_time ?? null,
-      distance: result?.distance ?? null,
+      est_time: estTimeVal,
+      distance: distanceVal,
       km_price: null,
     }));
 
     setSelectedSlots((prev: Slot[]) => {
       let nextSlots = prev;
       if (forceVendorChange) {
-        nextSlots = prev.filter((slot) => slot.service_id !== service.uuid);
+        nextSlots = prev.filter(
+          (slot) =>
+            slot.service_id !== service.uuid &&
+            (!service.id || String(slot.service_id) !== String(service.id)),
+        );
       }
       return [...nextSlots, ...newSlots];
     });
@@ -4698,10 +6097,177 @@ export default function OneDayCalendar({
       border-radius: 6px !important;
       cursor: pointer !important;
     }
+    @keyframes bcfPulseJump {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(66, 144, 233, 0.55); }
+      50% { box-shadow: 0 0 0 6px rgba(66, 144, 233, 0); }
+    }
+    .slot-jump-highlight {
+      outline: 2px solid #2563EB !important;
+      animation: bcfPulseJump 1s ease-out 2;
+    }
   `;
+
+  const handleSelectRecommendedMatch = async (rec: RecommendedMatchItem) => {
+    lastMasterDateStr.current = rec.date;
+    setCurrentDate(rec.date);
+    setSelectedDate(rec.date);
+    if (calendarRef.current) {
+      calendarRef.current.getApi().gotoDate(rec.date);
+    }
+    setHighlightedSlotStart(rec.startISO);
+    setTimeout(() => setHighlightedSlotStart(null), 2600);
+    hasScrolledToFirstSlot.current = false;
+    await assignVendorWithLunchCheck(rec.vendor, rec.proposedSlots, true);
+  };
 
   return (
     <>
+      {isRecommendActive && (
+        <div className="mt-3 rounded-lg border border-[#CCCCCC] bg-[#F8FAFC] overflow-hidden">
+          <div className="px-3 py-2 border-b border-[#E2E8F0] bg-[#F1F5F9] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="text-[12px] font-semibold text-[#334155]">
+                {isTwilightService
+                  ? `Best Nearby Twilight Times (Next ${recommendWindowDays} Days)`
+                  : `Best Nearby Times (Next ${recommendWindowDays} Days)`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {isLoadingRecommendations && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+              )}
+              {recommendWindowDays === 7 ? (
+                <button
+                  type="button"
+                  onClick={() => setRecommendWindowDays(14)}
+                  className="text-[11px] font-semibold text-[#4290E9] hover:underline cursor-pointer"
+                >
+                  Search Days 8–14
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setRecommendWindowDays(7)}
+                  className="text-[11px] font-medium text-[#64748B] hover:underline cursor-pointer"
+                >
+                  Back to 7 Days
+                </button>
+              )}
+            </div>
+          </div>
+
+          {isLoadingRecommendations && recommendedMatches.length === 0 ? (
+            <div className="px-3 py-3 text-[12px] text-[#64748B] flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+              <span>Finding closest adjacent appointments...</span>
+            </div>
+          ) : recommendedMatches.length === 0 ? (
+            <div className="px-3 py-2.5 text-[12px] text-[#64748B] space-y-2">
+              <p>
+                {isTwilightService
+                  ? isAdmin
+                    ? `No sunset-window slots within ${RECOMMEND_MAX_TRAVEL_MINUTES} min of a late-afternoon shoot found in the next ${recommendWindowDays} days.`
+                    : `No recommended twilight times found in the next ${recommendWindowDays} days. You can select any available sunset time below.`
+                  : isAdmin
+                    ? `No clustered slots within ${RECOMMEND_MAX_TRAVEL_MINUTES} min of existing appointments found in the next ${recommendWindowDays} days.`
+                    : `No recommended nearby times found in the next ${recommendWindowDays} days. You can select any available time below.`}
+              </p>
+              {recommendWindowDays === 7 && (
+                <button
+                  type="button"
+                  onClick={() => setRecommendWindowDays(14)}
+                  className="px-2.5 py-1 rounded bg-[#4290E9] text-white text-[11px] font-medium hover:opacity-90 cursor-pointer"
+                >
+                  Search Days 8–14
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="divide-y divide-[#E2E8F0] max-h-[180px] overflow-y-auto">
+              {recommendedMatches.map((rec) => {
+                const recColor = getSlotTravelColor(rec.driveMins, {
+                  isFromHome: false,
+                  isFallback: rec.isFallback,
+                });
+                const isSelectedRec = selectedSlots.some(
+                  (s) =>
+                    (s.service_id === service.uuid ||
+                      String(s.service_id) === String(service.id)) &&
+                    s.date === rec.date &&
+                    s.start_time === dayjs(rec.startISO).format("HH:mm:ss") &&
+                    (s.vendor?.uuid || s.vendor_id) === rec.vendor.uuid,
+                );
+                return (
+                  <button
+                    key={rec.id}
+                    type="button"
+                    onClick={() => handleSelectRecommendedMatch(rec)}
+                    className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors hover:bg-white cursor-pointer ${
+                      isSelectedRec ? "bg-emerald-50" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isAdmin && (
+                        <span
+                          className="w-1.5 self-stretch rounded-sm shrink-0"
+                          style={{ backgroundColor: recColor }}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                          <span className="font-semibold text-[#334155]">
+                            {rec.dayLabel}
+                          </span>
+                          <span className="text-[#94A3B8]">·</span>
+                          <span className="font-semibold text-[#2563EB]">
+                            {rec.timeLabel}
+                          </span>
+                          {(isAdmin || selectedVendors.length > 1) && (
+                            <span className="px-1.5 py-0.5 rounded bg-white border border-[#CBD5E1] text-[11px] font-medium text-[#334155]">
+                              {rec.vendor.first_name}
+                            </span>
+                          )}
+                        </div>
+                        {isAdmin && (
+                          <div className="text-[11px] text-[#64748B] truncate mt-0.5">
+                            {rec.relationText}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      {isAdmin ? (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white border border-[#CBD5E1] text-[#334155]"
+                          style={{ borderLeft: `4px solid ${recColor}` }}
+                        >
+                          {rec.isFallback ? `~${rec.driveMins}m` : `${rec.driveMins}m`}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800">
+                          {isSelectedRec ? "Selected" : "Best Fit"}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {isAdmin && hasTravelFallback && (
+        <div className="mt-2 px-3 py-1.5 rounded bg-amber-50 border border-amber-200 flex items-center gap-2 text-[11px] text-amber-800">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <span>
+            Fallback travel estimates are active for one or more addresses where
+            Google Maps driving time could not be resolved.
+          </span>
+        </div>
+      )}
+
       <div
         ref={containerRef}
         className={`mt-[20px] relative custom-scroll ${className || ""}`}
@@ -4720,7 +6286,7 @@ export default function OneDayCalendar({
           width: "100%",
         }}
       >
-        {isCalculating && (
+        {(isCalculating || isLoadingTravel) && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/90 gap-3 z-[100]">
             <Loader2 className="w-8 h-8 animate-spin text-[#6bae41]" />
             <span className="text-sm font-medium text-gray-500 font-alexandria">
@@ -4812,8 +6378,19 @@ export default function OneDayCalendar({
 
             const availableVendorIds =
               eventInfo.event.extendedProps?.availableVendorIds || [];
+            const slotTravelMetaByVendor = (eventInfo.event.extendedProps
+              ?.slotTravelMetaByVendor || {}) as Record<string, SlotTravelMeta>;
 
-            // Get vendor data sorted by distance
+            const getVendorEffectiveDriveMins = (vUuid?: string) => {
+              if (!vUuid) return Infinity;
+              const slotMeta = slotTravelMetaByVendor[vUuid];
+              if (slotMeta && slotMeta.driveMins !== null) {
+                return slotMeta.driveMins;
+              }
+              return vendorDistances[vUuid] ?? Infinity;
+            };
+
+            // Get vendor data sorted by real per-slot travel time (fallback to home distance)
             const availableVendors = availableVendorIds
               .map((vendorId: string) =>
                 vendorsData.find((v: VendorData) => v.uuid === vendorId),
@@ -4822,8 +6399,8 @@ export default function OneDayCalendar({
                 (v: VendorData | undefined): v is VendorData => v !== undefined,
               )
               .sort((a: VendorData, b: VendorData) => {
-                const distA = vendorDistances[a.uuid ?? ""] ?? Infinity;
-                const distB = vendorDistances[b.uuid ?? ""] ?? Infinity;
+                const distA = getVendorEffectiveDriveMins(a.uuid);
+                const distB = getVendorEffectiveDriveMins(b.uuid);
                 return distA - distB;
               });
 
@@ -4838,22 +6415,77 @@ export default function OneDayCalendar({
                   <TooltipProvider delayDuration={200}>
                     <div className="flex flex-wrap gap-0.5 items-center justify-center w-full">
                       {visibleVendors.map((vendor: VendorData) => {
-                        const distance = vendorDistances[vendor.uuid ?? ""];
-                        const color = getDistanceColor(distance);
-                        return (
+                        const slotMeta = vendor.uuid
+                          ? slotTravelMetaByVendor[vendor.uuid]
+                          : undefined;
+                        const fallbackDist = vendorDistances[vendor.uuid ?? ""];
+                        const effectiveMins =
+                          slotMeta?.driveMins !== undefined &&
+                          slotMeta?.driveMins !== null
+                            ? slotMeta.driveMins
+                            : fallbackDist;
+                        const color = getSlotTravelColor(effectiveMins, {
+                          isFromHome: slotMeta ? slotMeta.isFromHome : true,
+                          isFallback: slotMeta?.isFallback,
+                        });
+                        const minsLabel =
+                          effectiveMins !== undefined &&
+                          effectiveMins !== null
+                            ? slotMeta?.isFallback
+                              ? `~${Math.ceil(effectiveMins)}m`
+                              : `${Math.ceil(effectiveMins)}m`
+                            : "";
+                        const badgeEl = (
                           <div
                             key={vendor.uuid}
-                            className="flex items-center rounded-sm text-[9px] px-1.5 py-0.5 bg-white/90"
+                            className="flex items-center gap-1 rounded-sm text-[9px] px-1.5 py-0.5 bg-white/90"
                             style={{
-                              borderLeft: `5px solid ${color}`,
+                              ...(isAdmin
+                                ? { borderLeft: `5px solid ${color}` }
+                                : {}),
                               maxWidth: "100%",
                             }}
                           >
                             <span className="truncate text-[#424242] font-medium">
                               {vendor.first_name}
                             </span>
+                            {isAdmin && minsLabel && (
+                              <span className="text-[8px] text-[#64748B] shrink-0">
+                                ({slotMeta?.isFromHome ? "H·" : ""}
+                                {minsLabel})
+                              </span>
+                            )}
                           </div>
                         );
+
+                        if (isAdmin && slotMeta) {
+                          return (
+                            <Tooltip key={vendor.uuid}>
+                              <TooltipTrigger asChild>{badgeEl}</TooltipTrigger>
+                              <TooltipContent
+                                side="top"
+                                className="bg-white border border-gray-200 shadow-md p-2 text-[11px] text-gray-700"
+                              >
+                                <div className="font-semibold">
+                                  {vendor.first_name} {vendor.last_name}
+                                </div>
+                                <div>
+                                  {slotMeta.isSameProperty
+                                    ? "Same property (0m travel)"
+                                    : slotMeta.isFromHome
+                                      ? `From Home: ${minsLabel || "N/A"}`
+                                      : `From ${slotMeta.originLabel || "previous job"}: ${minsLabel} (${slotMeta.bufferMins}m slot buffer)`}
+                                </div>
+                                {slotMeta.isFallback && (
+                                  <div className="text-amber-600 text-[10px] mt-0.5">
+                                    Estimated fallback (API/address unavailable)
+                                  </div>
+                                )}
+                              </TooltipContent>
+                            </Tooltip>
+                          );
+                        }
+                        return badgeEl;
                       })}
                       {overflowVendors.length > 0 && (
                         <Tooltip>
@@ -4870,24 +6502,44 @@ export default function OneDayCalendar({
                           >
                             <div className="flex flex-col gap-1">
                               {overflowVendors.map((vendor: VendorData) => {
-                                const distance =
-                                  vendorDistances[vendor.uuid ?? ""];
-                                const color = getDistanceColor(distance);
+                                const slotMeta = vendor.uuid
+                                  ? slotTravelMetaByVendor[vendor.uuid]
+                                  : undefined;
+                                const effectiveMins =
+                                  slotMeta?.driveMins !== undefined &&
+                                  slotMeta?.driveMins !== null
+                                    ? slotMeta.driveMins
+                                    : vendorDistances[vendor.uuid ?? ""];
+                                const color = getSlotTravelColor(effectiveMins, {
+                                  isFromHome: slotMeta
+                                    ? slotMeta.isFromHome
+                                    : true,
+                                  isFallback: slotMeta?.isFallback,
+                                });
                                 return (
                                   <div
                                     key={vendor.uuid}
                                     className="flex items-center gap-1.5 text-[11px]"
                                   >
-                                    <div
-                                      className="w-1 h-4 rounded-sm"
-                                      style={{
-                                        backgroundColor: color,
-                                        width: "4px",
-                                      }}
-                                    />
+                                    {isAdmin && (
+                                      <div
+                                        className="w-1 h-4 rounded-sm"
+                                        style={{
+                                          backgroundColor: color,
+                                          width: "4px",
+                                        }}
+                                      />
+                                    )}
                                     <span className="text-[#424242]">
                                       {vendor.first_name} {vendor.last_name}
                                     </span>
+                                    {isAdmin &&
+                                      effectiveMins !== undefined &&
+                                      effectiveMins !== null && (
+                                        <span className="text-gray-500 text-[10px]">
+                                          ({Math.ceil(effectiveMins)}m)
+                                        </span>
+                                      )}
                                   </div>
                                 );
                               })}
@@ -4899,10 +6551,6 @@ export default function OneDayCalendar({
                   </TooltipProvider>
                 ) : eventInfo.event.classNames.includes("slot-booked") ? (
                   (() => {
-                    const isAdmin =
-                      userType === "admin" ||
-                      (userType as string)?.toLowerCase() === "admin" ||
-                      !userType;
                     const booking = eventInfo.event.extendedProps?.booking;
 
                     const format12h = (timeStr?: string) => {
@@ -4952,7 +6600,7 @@ export default function OneDayCalendar({
                       </div>
                     );
 
-                    if (booking) {
+                    if (isAdmin && booking) {
                       return (
                         <TooltipProvider delayDuration={150}>
                           <Tooltip>
@@ -5043,6 +6691,44 @@ export default function OneDayCalendar({
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
+                ) : eventInfo.event.classNames.includes(
+                    "slot-travel-adjustment",
+                  ) && isAdmin ? (
+                  <TooltipProvider delayDuration={150}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <div className="flex items-center justify-center w-full h-full px-1 text-center cursor-pointer">
+                          <span className="fc-event-title text-[9px] text-[#B45309] font-semibold text-center w-full truncate">
+                            {eventInfo.event.title}
+                          </span>
+                        </div>
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side="top"
+                        className="bg-amber-950 text-amber-50 text-[11px] p-2 rounded max-w-xs z-50 shadow-md space-y-1"
+                      >
+                        <p className="font-semibold text-amber-200">
+                          Travel Adjustment Buffer
+                        </p>
+                        {(
+                          (eventInfo.event.extendedProps?.travelDetails as
+                            | {
+                                vendorName: string;
+                                minutes: number;
+                                reason: string;
+                              }[]
+                            | undefined) || []
+                        ).map((td, tIdx) => (
+                          <p key={tIdx} className="text-[10px]">
+                            <span className="font-semibold">
+                              {td.vendorName}:
+                            </span>{" "}
+                            {td.reason}
+                          </p>
+                        ))}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 ) : (
                   <div
                     className="fc-event-title fc-sticky text-center"
@@ -5113,12 +6799,18 @@ export default function OneDayCalendar({
           eventClassNames={(arg) => {
             const eventStart = arg.event.start?.toISOString();
             if (!eventStart) return [];
+            const classes: string[] = [];
             if (hoverPreviewSlots.slots.includes(eventStart)) {
-              return hoverPreviewSlots.isValid
-                ? ["slot-hover-preview"]
-                : ["slot-hover-preview-error"];
+              classes.push(
+                hoverPreviewSlots.isValid
+                  ? "slot-hover-preview"
+                  : "slot-hover-preview-error",
+              );
             }
-            return [];
+            if (highlightedSlotStart && eventStart === highlightedSlotStart) {
+              classes.push("slot-jump-highlight");
+            }
+            return classes;
           }}
           selectable={true}
           editable={true}
@@ -5165,214 +6857,260 @@ export default function OneDayCalendar({
                 </p>
               ) : (
                 <ul className="space-y-2 max-h-60 overflow-y-auto">
-                  {[...availableSlotVendors]
-                    .sort((a, b) => {
-                      const timeA = vendorDistances[a.uuid ?? ""] ?? Infinity;
-                      const timeB = vendorDistances[b.uuid ?? ""] ?? Infinity;
-                      return timeA - timeB;
-                    })
-                    .map((vendor: VendorData) => {
-                      const travelTime = vendor.uuid
-                        ? vendorDistances[vendor.uuid]
-                        : undefined;
-                      const color = getDistanceColor(travelTime);
-                      const formatTravelTime = (minutes: number) => {
-                        const h = Math.floor(minutes / 60);
-                        const m = Math.round(minutes % 60);
-                        if (h > 0) return `${h}h ${m}m`;
-                        return `${m}m`;
-                      };
+                  {(() => {
+                    const modalEventMetaMap = (events.find(
+                      (e) => e.start === clickedSlot.start,
+                    )?.extendedProps?.slotTravelMetaByVendor || {}) as Record<
+                      string,
+                      SlotTravelMeta
+                    >;
 
-                      const {
-                        duration: vendorModalDuration,
-                        slotsCount: requiredSlotsForModal,
-                        vendorAdjustment: vendorModalAdj,
-                      } = getServiceDurationForVendor(vendor);
+                    const getModalEffectiveTime = (vUuid?: string) => {
+                      if (!vUuid) return Infinity;
+                      const m = modalEventMetaMap[vUuid];
+                      if (m && m.driveMins !== null) return m.driveMins;
+                      return vendorDistances[vUuid] ?? Infinity;
+                    };
 
-                      return (
-                        <li
-                          key={vendor.uuid}
-                          className="cursor-pointer p-2 flex items-center gap-1 hover:bg-gray-100"
-                          onClick={() => {
-                            const currentServiceDataForModal =
-                              getServiceDurationForVendor(null).matchedService ||
-                              servicesData.find(
-                                (s) =>
-                                  s.uuid === service.uuid ||
-                                  String(s.id) === String(service.id),
-                              );
-                            const isNoTravelModal =
-                              currentServiceDataForModal?.is_travel_required ===
-                              false;
-                            const isFloorPlanModal = isFloorPlanService(
-                              service.title,
-                              service.uuid,
-                              service.id,
-                              servicesData,
-                            );
-                            const isMatterportModal = isMatterportService(
-                              service.title,
-                              service.uuid,
-                              service.id,
-                              servicesData,
-                            );
-                            const isSpecialServiceModal =
-                              isFloorPlanModal || isMatterportModal;
-                            const allowBookingThroughLunchModal =
-                              userType === "admin" &&
-                              (portalSettings?.allow_booking_through_lunch ??
-                                false);
+                    return [...availableSlotVendors]
+                      .sort((a, b) => {
+                        const timeA = getModalEffectiveTime(a.uuid);
+                        const timeB = getModalEffectiveTime(b.uuid);
+                        return timeA - timeB;
+                      })
+                      .map((vendor: VendorData) => {
+                        const slotMeta = vendor.uuid
+                          ? modalEventMetaMap[vendor.uuid]
+                          : undefined;
+                        const travelTime =
+                          slotMeta?.driveMins !== undefined &&
+                          slotMeta?.driveMins !== null
+                            ? slotMeta.driveMins
+                            : vendor.uuid
+                              ? vendorDistances[vendor.uuid]
+                              : undefined;
+                        const color = getSlotTravelColor(travelTime, {
+                          isFromHome: slotMeta ? slotMeta.isFromHome : true,
+                          isFallback: slotMeta?.isFallback,
+                        });
+                        const formatTravelTime = (minutes: number) => {
+                          const rounded = Math.ceil(minutes);
+                          const h = Math.floor(rounded / 60);
+                          const m = Math.round(rounded % 60);
+                          if (h > 0) return `${h}h ${m}m`;
+                          return `${m}m`;
+                        };
 
-                            const vendorHasNextBookingFlag =
-                              isNextBookingSlotOnlyEnabled(vendor);
-                            const shouldEnforceForVendor = isSpecialServiceModal
-                              ? vendorHasNextBookingFlag
-                              : true;
-                            const useFullDayModal = isNoTravelModal
-                              ? !vendorHasNextBookingFlag
-                              : scheduleOverride === 1 &&
-                                !(
-                                  isSpecialServiceModal &&
-                                  vendorHasNextBookingFlag
+                        const {
+                          duration: vendorModalDuration,
+                          slotsCount: requiredSlotsForModal,
+                          vendorAdjustment: vendorModalAdj,
+                        } = getServiceDurationForVendor(vendor);
+
+                        return (
+                          <li
+                            key={vendor.uuid}
+                            className="cursor-pointer p-2 flex items-center gap-1 hover:bg-gray-100"
+                            onClick={() => {
+                              const currentServiceDataForModal =
+                                getServiceDurationForVendor(null).matchedService ||
+                                servicesData.find(
+                                  (s) =>
+                                    s.uuid === service.uuid ||
+                                    String(s.id) === String(service.id),
                                 );
+                              const isNoTravelModal =
+                                currentServiceDataForModal?.is_travel_required ===
+                                false;
+                              const isFloorPlanModal = isFloorPlanService(
+                                service.title,
+                                service.uuid,
+                                service.id,
+                                servicesData,
+                              );
+                              const isMatterportModal = isMatterportService(
+                                service.title,
+                                service.uuid,
+                                service.id,
+                                servicesData,
+                              );
+                              const isSpecialServiceModal =
+                                isFloorPlanModal || isMatterportModal;
+                              const allowBookingThroughLunchModal =
+                                isAdmin &&
+                                (portalSettings?.allow_booking_through_lunch ??
+                                  false);
 
-                            const selectedDateForModal = dayjs(
-                              clickedSlot.start,
-                            ).format("YYYY-MM-DD");
-                            const otherSlotsForDate = selectedSlots.filter(
-                              (s: Slot) =>
-                                s.service_id !== service.uuid &&
-                                s.date === selectedDateForModal,
-                            );
+                              const vendorHasNextBookingFlag =
+                                isNextBookingSlotOnlyEnabled(vendor);
+                              const shouldEnforceForVendor = isSpecialServiceModal
+                                ? vendorHasNextBookingFlag
+                                : true;
+                              const useFullDayModal = isNoTravelModal
+                                ? !vendorHasNextBookingFlag
+                                : scheduleOverride === 1 &&
+                                  !(
+                                    isSpecialServiceModal &&
+                                    vendorHasNextBookingFlag
+                                  );
 
-                            let validResult: ValidStartSlotResult;
-                            if (useFullDayModal) {
-                              const fullDayWH: WorkHours = {
-                                start_time: "00:00:00",
-                                end_time: "23:59:59",
-                                timezone:
-                                  propertyTimezone || "America/Vancouver",
-                                work_days: [
-                                  {
-                                    day: dayjs(selectedDateForModal)
-                                      .format("ddd")
-                                      .toLowerCase(),
-                                    start_time: "00:00:00",
-                                    end_time: "23:59:59",
-                                    is_off: 0,
-                                    is_twilight:
-                                      vendor.work_hours?.work_days?.find(
-                                        (d: any) =>
-                                          d.day ===
-                                          dayjs(selectedDateForModal)
-                                            .format("ddd")
-                                            .toLowerCase(),
-                                      )?.is_twilight ?? 0,
-                                  },
-                                ],
+                              const selectedDateForModal = dayjs(
+                                clickedSlot.start,
+                              ).format("YYYY-MM-DD");
+                              const otherSlotsForDate = selectedSlots.filter(
+                                (s: Slot) =>
+                                  s.service_id !== service.uuid &&
+                                  s.date === selectedDateForModal,
+                              );
+                              const modalTravelOpts: TravelEvaluationOptions = {
+                                travelLookup,
+                                vendorHomeAddress: buildVendorHomeAddress(vendor),
+                                maxCommuteMins: getVendorMaxCommuteMinutes(
+                                  vendor,
+                                  globalCommuteMinutes,
+                                ),
+                                enforceMaxCommute: !isAdmin,
+                                ignoreTravelBuffers:
+                                  isAdmin && scheduleOverride === 1,
                               };
-                              validResult = getVendorValidStartSlots(
-                                vendor,
-                                selectedDateForModal,
-                                fullDayWH,
-                                AllBookedSlots,
-                                otherSlotsForDate,
-                                [],
-                                [],
-                                requiredSlotsForModal,
-                                allowBookingThroughLunchModal,
-                                shouldEnforceForVendor,
-                                service.uuid,
-                                selectedSlots,
-                                15,
-                                isTwilightService,
-                                currentServiceDataForModal?.is_travel_required !==
-                                  false,
-                                destinationAddress,
-                              );
-                            } else {
-                              if (!vendor.work_hours) {
-                                toast.error(
-                                  "Vendor work hours not configured.",
-                                );
-                                return;
-                              }
-                              const vendorTimezone =
-                                vendor.work_hours.timezone ||
-                                "America/Vancouver";
-                              const targetTimezone =
-                                propertyTimezone || "America/Vancouver";
-                              const convertedWH =
-                                convertVendorWorkHoursToPropertyTimezone(
-                                  selectedDateForModal,
-                                  vendor.work_hours,
-                                  vendorTimezone,
-                                  targetTimezone,
-                                );
-                              const convertedBreaks =
-                                convertVendorBreaksToPropertyTimezone(
-                                  selectedDateForModal,
-                                  vendor.additional_breaks || [],
-                                  vendorTimezone,
-                                  targetTimezone,
-                                );
-                              validResult = getVendorValidStartSlots(
-                                vendor,
-                                selectedDateForModal,
-                                convertedWH,
-                                AllBookedSlots,
-                                otherSlotsForDate,
-                                convertedBreaks,
-                                vendor.calendar_events || [],
-                                requiredSlotsForModal,
-                                allowBookingThroughLunchModal,
-                                shouldEnforceForVendor,
-                                service.uuid,
-                                selectedSlots,
-                                15,
-                                isTwilightService,
-                                currentServiceDataForModal?.is_travel_required !==
-                                  false,
-                                destinationAddress,
-                              );
-                            }
 
-                            const proposed = validResult.proposedSlotsMap.get(
-                              clickedSlot.start,
-                            );
-                            if (proposed && proposed.length > 0) {
-                              assignVendorWithLunchCheck(
-                                vendor,
-                                proposed,
-                                true,
+                              let validResult: ValidStartSlotResult;
+                              if (useFullDayModal) {
+                                const fullDayWH: WorkHours = {
+                                  start_time: "00:00:00",
+                                  end_time: "23:59:59",
+                                  timezone:
+                                    propertyTimezone || "America/Vancouver",
+                                  work_days: [
+                                    {
+                                      day: dayjs(selectedDateForModal)
+                                        .format("ddd")
+                                        .toLowerCase(),
+                                      start_time: "00:00:00",
+                                      end_time: "23:59:59",
+                                      is_off: 0,
+                                      is_twilight:
+                                        vendor.work_hours?.work_days?.find(
+                                          (d: any) =>
+                                            d.day ===
+                                            dayjs(selectedDateForModal)
+                                              .format("ddd")
+                                              .toLowerCase(),
+                                        )?.is_twilight ?? 0,
+                                    },
+                                  ],
+                                };
+                                validResult = getVendorValidStartSlots(
+                                  vendor,
+                                  selectedDateForModal,
+                                  fullDayWH,
+                                  AllBookedSlots,
+                                  otherSlotsForDate,
+                                  [],
+                                  [],
+                                  requiredSlotsForModal,
+                                  allowBookingThroughLunchModal,
+                                  shouldEnforceForVendor,
+                                  service.uuid,
+                                  selectedSlots,
+                                  15,
+                                  isTwilightService,
+                                  currentServiceDataForModal?.is_travel_required !==
+                                    false,
+                                  destinationAddress,
+                                  propertyTimezone,
+                                  modalTravelOpts,
+                                );
+                              } else {
+                                if (!vendor.work_hours) {
+                                  toast.error(
+                                    "Vendor work hours not configured.",
+                                  );
+                                  return;
+                                }
+                                const vendorTimezone =
+                                  vendor.work_hours.timezone ||
+                                  "America/Vancouver";
+                                const targetTimezone =
+                                  propertyTimezone || "America/Vancouver";
+                                const convertedWH =
+                                  convertVendorWorkHoursToPropertyTimezone(
+                                    selectedDateForModal,
+                                    vendor.work_hours,
+                                    vendorTimezone,
+                                    targetTimezone,
+                                  );
+                                const convertedBreaks =
+                                  convertVendorBreaksToPropertyTimezone(
+                                    selectedDateForModal,
+                                    vendor.additional_breaks || [],
+                                    vendorTimezone,
+                                    targetTimezone,
+                                  );
+                                validResult = getVendorValidStartSlots(
+                                  vendor,
+                                  selectedDateForModal,
+                                  convertedWH,
+                                  AllBookedSlots,
+                                  otherSlotsForDate,
+                                  convertedBreaks,
+                                  vendor.calendar_events || [],
+                                  requiredSlotsForModal,
+                                  allowBookingThroughLunchModal,
+                                  shouldEnforceForVendor,
+                                  service.uuid,
+                                  selectedSlots,
+                                  15,
+                                  isTwilightService,
+                                  currentServiceDataForModal?.is_travel_required !==
+                                    false,
+                                  destinationAddress,
+                                  propertyTimezone,
+                                  modalTravelOpts,
+                                );
+                              }
+
+                              const proposed = validResult.proposedSlotsMap.get(
+                                clickedSlot.start,
                               );
-                            } else {
-                              toast.error(
-                                "Vendor is not available for the full duration starting at this time.",
-                              );
-                            }
-                          }}
-                        >
-                          <span
-                            style={{ backgroundColor: color }}
-                            className={`flex h-[16px] w-[5px]`}
-                          ></span>
-                          <span className="text-[14px] truncate">
-                            {vendor.first_name} {vendor.last_name}
-                          </span>
-                          {vendorModalAdj !== 0 && (
-                            <span className="text-blue-600 text-[11px] font-medium shrink-0">
-                              ({vendorModalDuration} min)
+                              if (proposed && proposed.length > 0) {
+                                assignVendorWithLunchCheck(
+                                  vendor,
+                                  proposed,
+                                  true,
+                                );
+                              } else {
+                                toast.error(
+                                  "Vendor is not available for the full duration starting at this time.",
+                                );
+                              }
+                            }}
+                          >
+                            {isAdmin && (
+                              <span
+                                style={{ backgroundColor: color }}
+                                className={`flex h-[16px] w-[5px] shrink-0`}
+                              ></span>
+                            )}
+                            <span className="text-[14px] truncate">
+                              {vendor.first_name} {vendor.last_name}
                             </span>
-                          )}
-                          {travelTime !== undefined && (
-                            <span className="text-gray-500 text-[12px] ml-auto">
-                              ({formatTravelTime(travelTime)})
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
+                            {vendorModalAdj !== 0 && (
+                              <span className="text-blue-600 text-[11px] font-medium shrink-0">
+                                ({vendorModalDuration} min)
+                              </span>
+                            )}
+                            {isAdmin && travelTime !== undefined && (
+                              <span className="text-gray-500 text-[12px] ml-auto shrink-0">
+                                ({slotMeta?.isFromHome ? "Home · " : ""}
+                                {slotMeta?.isFallback ? "~" : ""}
+                                {formatTravelTime(travelTime)})
+                              </span>
+                            )}
+                          </li>
+                        );
+                      });
+                  })()}
                 </ul>
               )}
             </div>

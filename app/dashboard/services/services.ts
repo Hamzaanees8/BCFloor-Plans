@@ -143,7 +143,7 @@ export function payloadToFormData(payload: Partial<ServicePayload>): FormData {
             continue;
         }
 
-        if (value instanceof File) {
+        if (value instanceof File || value instanceof Blob) {
             formData.append(key, value);
         } else if (typeof value === 'boolean') {
             formData.append(key, value ? '1' : '0');

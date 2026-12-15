@@ -705,6 +705,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
             schedule_override: number;
             recommend_time: number;
             travel?: string;
+            buffer_minutes?: number | null;
             start_time: string;
             end_time: string;
             est_time: number | null;
@@ -743,6 +744,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                   schedule_override: slot.schedule_override ? 1 : 0,
                   recommend_time: slot.recommend_time ? 1 : 0,
                   travel: slot.travel ?? undefined,
+                  buffer_minutes: slot.buffer_minutes ?? 0,
                   start_time: slot.start_time,
                   end_time: slot.end_time,
                   est_time: slot.est_time ?? null,
@@ -764,6 +766,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                 schedule_override: firstSlot.schedule_override ? 1 : 0,
                 recommend_time: firstSlot.recommend_time ? 1 : 0,
                 travel: firstSlot.travel ?? undefined,
+                buffer_minutes: firstSlot.buffer_minutes ?? 0,
                 start_time: firstSlot.start_time,
                 end_time: lastSlot.end_time,
                 est_time: firstSlot.est_time ?? null,

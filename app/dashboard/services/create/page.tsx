@@ -108,6 +108,7 @@ const ServicesFrom = () => {
   const [border, setBorder] = useState("000000");
   const [serviceName, setServiceName] = useState("");
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState<string>("");
   const [thumbnailName, setThumbnailName] = useState<string>("");
   const [ServiceDescription, setServiceDescription] = useState("");
   const [openColorPicker, setOpenColorPicker] = useState(false);
@@ -576,14 +577,14 @@ const ServicesFrom = () => {
           isPopulatingData.current = true;
           const data = res.data;
           setCurrentService(data);
-          setCategory(data.category_id);
+          setCategory(data.category_id != null ? String(data.category_id) : "");
           setServiceType(data.type || "");
-          setServiceName(data.name);
-          setBackground(data.background_color.replace(/^#/, ""));
-          setBorder(data.border_color.replace(/^#/, ""));
+          setServiceName(data.name || "");
+          setBackground((data.background_color || "ffffff").replace(/^#/, ""));
+          setBorder((data.border_color || "000000").replace(/^#/, ""));
           // setOptions(data.product_options)
-          setThumbnailName(data.thumbnail);
-          setServiceDescription(data.description);
+          setThumbnailName(data.thumbnail || "");
+          setServiceDescription(data.description || "");
           setIsTravelRequired(
             data.is_travel_required === true || data.is_travel_required === 1,
           );
@@ -653,6 +654,117 @@ const ServicesFrom = () => {
       document.removeEventListener("mousedown", handleClickOutside1);
     };
   }, []);
+
+  useEffect(() => {
+    if (!thumbnailFile) {
+      setThumbnailPreviewUrl("");
+      return;
+    }
+    const objectUrl = URL.createObjectURL(thumbnailFile);
+    setThumbnailPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [thumbnailFile]);
+
+  const optimizeThumbnailForUpload = async (file: File): Promise<File> => {
+    const lowerName = file.name.toLowerCase();
+    const isSvg = file.type === "image/svg+xml" || lowerName.endsWith(".svg");
+    const isGif = file.type === "image/gif" || lowerName.endsWith(".gif");
+
+    if (isSvg || isGif || file.size <= 300 * 1024) {
+      return file;
+    }
+
+    try {
+      let width = 0;
+      let height = 0;
+      let drawSource: CanvasImageSource;
+      let cleanup: (() => void) | null = null;
+
+      if (typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(file);
+        width = bitmap.width;
+        height = bitmap.height;
+        drawSource = bitmap;
+        cleanup = () => bitmap.close();
+      } else {
+        const tempUrl = URL.createObjectURL(file);
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error("Image load failed"));
+          el.src = tempUrl;
+        });
+        width = img.naturalWidth || img.width;
+        height = img.naturalHeight || img.height;
+        drawSource = img;
+        cleanup = () => URL.revokeObjectURL(tempUrl);
+      }
+
+      try {
+        if (!width || !height) return file;
+
+        const isPng = file.type === "image/png" || lowerName.endsWith(".png");
+
+        const encodeAt = async (maxDim: number, quality: number) => {
+          const scale = Math.min(1, maxDim / Math.max(width, height));
+          const targetWidth = Math.max(1, Math.round(width * scale));
+          const targetHeight = Math.max(1, Math.round(height * scale));
+
+          const canvas = document.createElement("canvas");
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return null;
+
+          ctx.drawImage(drawSource, 0, 0, targetWidth, targetHeight);
+
+          let finalMime = "image/webp";
+          let blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, finalMime, quality),
+          );
+
+          if (!blob) {
+            finalMime = isPng ? "image/png" : "image/jpeg";
+            blob = await new Promise<Blob | null>((resolve) =>
+              canvas.toBlob(resolve, finalMime, isPng ? undefined : quality),
+            );
+          }
+
+          return blob ? { blob, finalMime, scale } : null;
+        };
+
+        let result = await encodeAt(1024, 0.85);
+        if (result && result.blob.size > 750 * 1024) {
+          const smaller = await encodeAt(800, 0.75);
+          if (smaller && smaller.blob.size < result.blob.size) {
+            result = smaller;
+          }
+        }
+
+        if (!result || (result.scale === 1 && result.blob.size >= file.size)) {
+          return file;
+        }
+
+        const ext =
+          result.finalMime === "image/png"
+            ? "png"
+            : result.finalMime === "image/webp"
+              ? "webp"
+              : "jpg";
+        const baseName = file.name.replace(/\.[^/.]+$/, "") || "thumbnail";
+        return new File([result.blob], `${baseName}.${ext}`, {
+          type: result.finalMime,
+          lastModified: Date.now(),
+        });
+      } finally {
+        cleanup?.();
+      }
+    } catch {
+      return file;
+    }
+  };
 
   const isOptionEmpty = (opt: any) => {
     const hasTitle = !!opt.title?.trim();
@@ -1016,6 +1128,7 @@ const ServicesFrom = () => {
 
       const errObj = error as any;
       const apiErrors = errObj.response?.data?.errors || errObj.errors;
+      const apiMessage = errObj.response?.data?.message;
 
       if (apiErrors && typeof apiErrors === "object") {
         const normalizedErrors: Record<string, string[]> = {};
@@ -1030,7 +1143,16 @@ const ServicesFrom = () => {
         });
 
         setFieldErrors(normalizedErrors);
-        toast.error("Validation error kindly re-check your form");
+        const firstError =
+          normalizedErrors.thumbnail?.[0] ||
+          Object.values(normalizedErrors).flat()[0];
+        toast.error(firstError || apiMessage || "Validation error kindly re-check your form");
+      } else if (typeof apiMessage === "string" && apiMessage.trim() !== "") {
+        toast.error(apiMessage);
+      } else if (!errObj.response && errObj.message === "Network Error") {
+        toast.error(
+          "Network error while saving service. If uploading a thumbnail, try a smaller image or check your connection.",
+        );
       } else if (error instanceof Error) {
         toast.error(error.message);
       } else {
@@ -1407,10 +1529,10 @@ const ServicesFrom = () => {
                             {(thumbnailFile || currentService?.thumbnail_url) && (
                               <div className="mt-2 mb-3 flex items-center gap-3">
                                 <div className="relative w-full h-[140px] rounded-md overflow-hidden border border-gray-300 bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px] flex items-center justify-center p-2 shadow-inner">
-                                  {thumbnailFile ? (
+                                  {thumbnailFile && thumbnailPreviewUrl ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img
-                                      src={URL.createObjectURL(thumbnailFile)}
+                                      src={thumbnailPreviewUrl}
                                       alt="Thumbnail preview"
                                       className="w-full h-full object-contain"
                                     />
@@ -1453,15 +1575,41 @@ const ServicesFrom = () => {
                                 type="file"
                                 accept="image/*"
                                 className="hidden"
-                                onChange={(e) => {
+                                onChange={async (e) => {
                                   const file = e.target.files?.[0];
-                                  if (file) {
-                                    setThumbnailFile(file);
-                                    setThumbnailName(file.name);
+                                  if (!file) return;
+
+                                  if (file.size > 20 * 1024 * 1024) {
+                                    const msg = "Thumbnail image may not be larger than 20MB.";
+                                    setFieldErrors((prev) => ({
+                                      ...prev,
+                                      thumbnail: [msg],
+                                    }));
+                                    toast.error(msg);
+                                    e.target.value = "";
+                                    return;
                                   }
+
+                                  setFieldErrors((prev) => {
+                                    if (!prev.thumbnail) return prev;
+                                    const next = { ...prev };
+                                    delete next.thumbnail;
+                                    return next;
+                                  });
+
+                                  const processedFile = await optimizeThumbnailForUpload(file);
+                                  setThumbnailFile(processedFile);
+                                  setThumbnailName(processedFile.name);
+                                  setIsDirty(true);
+                                  e.target.value = "";
                                 }}
                               />
                             </div>
+                            {fieldErrors.thumbnail && (
+                              <p className="text-red-500 text-[11px] mt-1">
+                                {fieldErrors.thumbnail[0]}
+                              </p>
+                            )}
                           </div>
                         )}
 

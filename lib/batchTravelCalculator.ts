@@ -11,6 +11,11 @@
  * - NEW: 1 API call (all legs at once)
  */
 
+import {
+  batchResolveTravelPairs,
+  makeTravelPairKey,
+} from "./travelTimeEngine";
+
 export interface TravelLeg {
   from: string;        // origin address
   to: string;          // destination address
@@ -35,8 +40,9 @@ export interface BatchTravelResult {
 }
 
 /**
- * Calculate all travel legs in a SINGLE batch API call
- * Reduces API quota usage dramatically
+ * Calculate all travel legs using the shared batched & cached travel engine.
+ * Automatically deduplicates pairs, chunks requests to stay within Google Maps
+ * Distance Matrix limits, and caches resolved address pairs.
  * 
  * @param legs Array of trip legs to calculate
  * @returns Batch result with all distances
@@ -72,184 +78,77 @@ export async function batchCalculateTravelCosts(
     };
   }
 
-  const distanceService = new window.google.maps.DistanceMatrixService();
+  try {
+    const resolvedMap = await batchResolveTravelPairs(
+      legs.map((l) => ({ origin: l.from, destination: l.to })),
+    );
 
-  return new Promise((resolve) => {
-    try {
-      // Extract unique addresses to minimize payload
-      const uniqueAddresses = new Set<string>();
-      legs.forEach((leg) => {
-        uniqueAddresses.add(leg.from.trim());
-        uniqueAddresses.add(leg.to.trim());
-      });
+    const results: LegResult[] = [];
+    const failedLegs: LegResult[] = [];
+    let totalDistance = 0;
+    let totalDuration = 0;
 
-      // Build origins and destinations arrays
-      // For trip chain: [Vendor, Job1, Job2, Job3]
-      const origins: string[] = [];
-      const destinations: string[] = [];
+    legs.forEach((leg) => {
+      const key = makeTravelPairKey(leg.from, leg.to);
+      const metrics = resolvedMap.get(key);
 
-      legs.forEach((leg) => {
-        if (!origins.includes(leg.from)) origins.push(leg.from);
-        if (!destinations.includes(leg.to)) destinations.push(leg.to);
-      });
+      if (!metrics || metrics.isFallback) {
+        failedLegs.push({
+          legIndex: leg.legIndex,
+          distance: 0,
+          duration: 0,
+          status: metrics?.status || "NO_ELEMENT",
+          from: leg.from,
+          to: leg.to,
+        });
+        return;
+      }
 
-      console.log(
-        `📍 Batch calculating ${legs.length} legs in 1 API call`,
-        `Origins: ${origins.length}, Destinations: ${destinations.length}`
-      );
-
-      distanceService.getDistanceMatrix(
-        {
-          origins: origins.map((o) => o.trim()),
-          destinations: destinations.map((d) => d.trim()),
-          travelMode: window.google.maps.TravelMode.DRIVING,
-        },
-        (response, status) => {
-          if (status !== "OK") {
-            console.error("❌ Batch Distance Matrix failed:", status);
-            const failedLegs = legs.map((leg) => ({
-              legIndex: leg.legIndex,
-              distance: 0,
-              duration: 0,
-              status,
-              from: leg.from,
-              to: leg.to,
-            }));
-
-            resolve({
-              status: "ERROR",
-              legs: [],
-              totalDistance: 0,
-              totalDuration: 0,
-              failedLegs,
-            });
-            return;
-          }
-
-          if (!response?.rows) {
-            console.error("❌ No rows in distance matrix response");
-            const failedLegs = legs.map((leg) => ({
-              legIndex: leg.legIndex,
-              distance: 0,
-              duration: 0,
-              status: "NO_RESPONSE",
-              from: leg.from,
-              to: leg.to,
-            }));
-
-            resolve({
-              status: "ERROR",
-              legs: [],
-              totalDistance: 0,
-              totalDuration: 0,
-              failedLegs,
-            });
-            return;
-          }
-
-          // Extract results for each leg
-          const results: LegResult[] = [];
-          const failedLegs: LegResult[] = [];
-          let totalDistance = 0;
-          let totalDuration = 0;
-
-          legs.forEach((leg) => {
-            const originIndex = origins.findIndex(
-              (o) => o.trim() === leg.from.trim()
-            );
-            const destIndex = destinations.findIndex(
-              (d) => d.trim() === leg.to.trim()
-            );
-
-            if (originIndex === -1 || destIndex === -1) {
-              failedLegs.push({
-                legIndex: leg.legIndex,
-                distance: 0,
-                duration: 0,
-                status: "INDEX_MISMATCH",
-                from: leg.from,
-                to: leg.to,
-              });
-              return;
-            }
-
-            const element = response.rows[originIndex]?.elements?.[destIndex];
-
-            if (!element || element.status !== "OK") {
-              failedLegs.push({
-                legIndex: leg.legIndex,
-                distance: 0,
-                duration: 0,
-                status: element?.status || "NO_ELEMENT",
-                from: leg.from,
-                to: leg.to,
-              });
-              return;
-            }
-
-            const distance = element.distance.value / 1000; // meters to km
-            const duration = element.duration.value / 60; // seconds to minutes
-
-            results.push({
-              legIndex: leg.legIndex,
-              distance,
-              duration,
-              status: "OK",
-              from: leg.from,
-              to: leg.to,
-            });
-
-            totalDistance += distance;
-            totalDuration += duration;
-          });
-
-          const hasFailures = failedLegs.length > 0;
-
-          console.log(
-            `✅ Batch complete: ${results.length}/${legs.length} legs calculated`,
-            `Total: ${totalDistance.toFixed(2)}km, ${totalDuration.toFixed(0)}min`
-          );
-
-          if (hasFailures) {
-            console.warn(
-              `⚠️  ${failedLegs.length} legs failed:`,
-              failedLegs.map((fl) => `${fl.from} → ${fl.to}: ${fl.status}`)
-            );
-          }
-
-          resolve({
-            status: hasFailures
-              ? failedLegs.length === legs.length
-                ? "ERROR"
-                : "PARTIAL_FAILURE"
-              : "OK",
-            legs: results,
-            totalDistance,
-            totalDuration,
-            failedLegs,
-          });
-        }
-      );
-    } catch (error) {
-      console.error("❌ Exception in batchCalculateTravelCosts:", error);
-      const failedLegs = legs.map((leg) => ({
+      results.push({
         legIndex: leg.legIndex,
-        distance: 0,
-        duration: 0,
-        status: "EXCEPTION",
+        distance: metrics.distanceKm,
+        duration: metrics.durationMins,
+        status: "OK",
         from: leg.from,
         to: leg.to,
-      }));
-
-      resolve({
-        status: "ERROR",
-        legs: [],
-        totalDistance: 0,
-        totalDuration: 0,
-        failedLegs,
       });
-    }
-  });
+
+      totalDistance += metrics.distanceKm;
+      totalDuration += metrics.durationMins;
+    });
+
+    const hasFailures = failedLegs.length > 0;
+
+    return {
+      status: hasFailures
+        ? failedLegs.length === legs.length
+          ? "ERROR"
+          : "PARTIAL_FAILURE"
+        : "OK",
+      legs: results,
+      totalDistance,
+      totalDuration,
+      failedLegs,
+    };
+  } catch (error) {
+    console.error("❌ Exception in batchCalculateTravelCosts:", error);
+    const failedLegs = legs.map((leg) => ({
+      legIndex: leg.legIndex,
+      distance: 0,
+      duration: 0,
+      status: "EXCEPTION",
+      from: leg.from,
+      to: leg.to,
+    }));
+
+    return {
+      status: "ERROR",
+      legs: [],
+      totalDistance: 0,
+      totalDuration: 0,
+      failedLegs,
+    };
+  }
 }
 
 /**

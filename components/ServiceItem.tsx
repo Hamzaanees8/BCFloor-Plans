@@ -154,9 +154,15 @@ const ServiceItem = ({
       {showTimeFields && productOptions.length > 0 && (
         <div className="space-y-3">
           <Accordion type="single" collapsible className="space-y-3">
-            {productOptions.map((option: any) => {
-              const optionData = getOptionData(option.uuid ?? "");
-              const priceErrorKey = `services[${index}].options[${option.uuid}].vendor_price`;
+            {productOptions.map((option: any, optIndex: number) => {
+              const optionUuid = option.uuid ? String(option.uuid) : "";
+              const accordionValue =
+                optionUuid ||
+                (option.id !== undefined && option.id !== null
+                  ? `option-${option.id}`
+                  : `option-idx-${optIndex}`);
+              const optionData = getOptionData(optionUuid);
+              const priceErrorKey = `services[${index}].options[${optionUuid}].vendor_price`;
               const hasError = fieldErrors?.[priceErrorKey];
               const defaultOptionPayType = (option as any)?.vendor_pay_type || (serviceData as any)?.vendor_pay_type || "flat";
               const payType = optionData?.pay_type || defaultOptionPayType;
@@ -165,7 +171,7 @@ const ServiceItem = ({
               const defaultMinPrice = (option as any)?.vendor_min_price ?? (serviceData as any)?.vendor_min_price ?? 0;
 
               return (
-                <AccordionItem key={option.uuid} value={option.uuid ?? ""} className="border border-gray-200 rounded-lg overflow-hidden">
+                <AccordionItem key={accordionValue} value={accordionValue} className="border border-gray-200 rounded-lg overflow-hidden">
                   <AccordionTrigger className="flex justify-between items-center px-4 py-2.5 bg-gray-50/70 hover:bg-gray-100/70 text-sm">
                     <span className="font-semibold text-gray-800">{option.title}</span>
                   </AccordionTrigger>
@@ -178,7 +184,7 @@ const ServiceItem = ({
                       <Select
                         value={payType}
                         onValueChange={(val) =>
-                          handleOptionChange(option.uuid ?? "", "pay_type", val)
+                          handleOptionChange(optionUuid, "pay_type", val)
                         }
                         disabled={isVendor}
                       >
@@ -202,20 +208,20 @@ const ServiceItem = ({
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
                           <Label
-                            htmlFor={`sqft-rate-${option.uuid}`}
+                            htmlFor={`sqft-rate-${accordionValue}`}
                             className="block text-xs font-semibold text-gray-700 mb-1"
                           >
                             Sq. Ft. Rate ($/sq.ft) <span className="text-red-500">*</span>
                           </Label>
                           <Input
-                            id={`sqft-rate-${option.uuid}`}
+                            id={`sqft-rate-${accordionValue}`}
                             type="number"
                             step="0.001"
                             placeholder={defaultSqFtRate > 0 ? `e.g. ${defaultSqFtRate} (Default)` : "e.g. 0.035"}
                             value={optionData?.sq_ft_rate ?? ""}
                             onChange={(e) =>
                               handleOptionChange(
-                                option.uuid ?? "",
+                                optionUuid,
                                 "sq_ft_rate",
                                 e.target.value === "" ? "" : Number(e.target.value),
                               )
@@ -229,20 +235,20 @@ const ServiceItem = ({
                         </div>
                         <div>
                           <Label
-                            htmlFor={`min-price-${option.uuid}`}
+                            htmlFor={`min-price-${accordionValue}`}
                             className="block text-xs font-semibold text-gray-700 mb-1"
                           >
                             Guaranteed Minimum ($)
                           </Label>
                           <Input
-                            id={`min-price-${option.uuid}`}
+                            id={`min-price-${accordionValue}`}
                             type="number"
                             step="0.01"
                             placeholder={defaultMinPrice > 0 ? `e.g. ${Number(defaultMinPrice).toFixed(2)} (Default)` : "e.g. 75.00"}
                             value={optionData?.min_price ?? ""}
                             onChange={(e) =>
                               handleOptionChange(
-                                option.uuid ?? "",
+                                optionUuid,
                                 "min_price",
                                 e.target.value === "" ? "" : Number(e.target.value),
                               )
@@ -258,13 +264,13 @@ const ServiceItem = ({
                     ) : (
                       <div>
                         <Label
-                          htmlFor={`price-${option.uuid}`}
+                          htmlFor={`price-${accordionValue}`}
                           className="block text-xs font-semibold text-gray-700 mb-1"
                         >
                           Flat Payout Amount ($) <span className="text-red-500">*</span>
                         </Label>
                         <Input
-                          id={`price-${option.uuid}`}
+                          id={`price-${accordionValue}`}
                           type="number"
                           step="0.01"
                           placeholder={defaultPrice > 0 ? `e.g. ${Number(defaultPrice).toFixed(2)} (Default)` : "e.g. 120.00"}
@@ -275,7 +281,7 @@ const ServiceItem = ({
                           }
                           onChange={(e) =>
                             handleOptionChange(
-                              option.uuid ?? "",
+                              optionUuid,
                               "vendor_price",
                               e.target.value === "" ? "" : Number(e.target.value),
                             )
@@ -299,7 +305,7 @@ const ServiceItem = ({
                     {/* Time Adjustment */}
                     <div>
                       <Label
-                        htmlFor={`time-${option.uuid}`}
+                        htmlFor={`time-${accordionValue}`}
                         className="block text-xs font-semibold text-gray-700 mb-1"
                       >
                         Time Adjustment <span className="text-red-500">*</span>
@@ -320,7 +326,7 @@ const ServiceItem = ({
                             value={stringVal}
                             onValueChange={(value) =>
                               handleOptionChange(
-                                option.uuid ?? "",
+                                optionUuid,
                                 "adjustment_time",
                                 Number(value)
                               )

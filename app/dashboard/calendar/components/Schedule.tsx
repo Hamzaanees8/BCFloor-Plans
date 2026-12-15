@@ -761,25 +761,7 @@ const Schedule = ({ currentOrder, squareFootage: propSquareFootage, invalidServi
                                                     [idx]: checked ? 1 : 0,
                                                 }));
 
-                                                if (checked) {
-                                                    const serviceVendors = visibleVendors;
-                                                    if (serviceVendors.length > 0) {
-                                                        let nearestVendorId = '';
-                                                        let minDistance = Infinity;
-
-                                                        serviceVendors.forEach(vendor => {
-                                                            const distance = vendorDistances[vendor.uuid || ''];
-                                                            if (distance !== undefined && distance < minDistance) {
-                                                                minDistance = distance;
-                                                                nearestVendorId = vendor.uuid || '';
-                                                            }
-                                                        });
-
-                                                        if (nearestVendorId) {
-                                                            setSelectedVendorMap((prev) => ({ ...prev, [idx]: nearestVendorId }));
-                                                        }
-                                                    }
-                                                } else {
+                                                if (!checked && !serviceSlots.length) {
                                                     setSelectedVendorMap((prev) => ({ ...prev, [idx]: 'all' }));
                                                 }
                                             }}
@@ -835,16 +817,18 @@ const Schedule = ({ currentOrder, squareFootage: propSquareFootage, invalidServi
                                                         return (
                                                             <SelectItem className='flex justify-between text-nowrap' key={vidx} value={vendor.uuid ?? ''}>
                                                                 <div className="flex items-center gap-2 text-nowrap truncate w-full">
-                                                                    <span className="w-2 h-4" style={{ backgroundColor: color }} />
+                                                                    {userType === 'admin' && (
+                                                                        <span className="w-2 h-4" style={{ backgroundColor: color }} />
+                                                                    )}
                                                                     <span>{vendor.first_name} {vendor.last_name}</span>
                                                                     {isOverride && (
                                                                         <span className="text-[10px] font-semibold bg-amber-100 text-amber-700 border border-amber-300 rounded px-1 py-0.5 leading-none">Override</span>
                                                                     )}
-                                                                    <span>{travelTime !== undefined && (
+                                                                    {userType === 'admin' && travelTime !== undefined && (
                                                                         <span className="text-gray-500 text-[12px] ml-2">
                                                                             ({formatTravelTime(travelTime)})
                                                                         </span>
-                                                                    )}</span>
+                                                                    )}
                                                                 </div>
                                                             </SelectItem>
                                                         );
@@ -1013,9 +997,9 @@ const Schedule = ({ currentOrder, squareFootage: propSquareFootage, invalidServi
                                             selectedListingId={currentOrder?.property?.uuid ?? ''}
                                             service={service as any}
                                             calendarIdx={idx}
-                                            showAllVendorsMap={showAllVendorsMap}
-                                            scheduleOverrideMap={scheduleOverrideMap}
-                                            recommendTimeMap={recommendTimeMap}
+                                            showAllVendorsMap={{ [service.service?.uuid || String(service.id || idx)]: showAllVendors }}
+                                            scheduleOverrideMap={{ [service.service?.uuid || String(service.id || idx)]: scheduleOverride }}
+                                            recommendTimeMap={{ [service.service?.uuid || String(service.id || idx)]: recommendTime }}
                                             recommendTime={recommendTime}
                                             showAllVendors={showAllVendors}
                                             scheduleOverride={scheduleOverride}
@@ -1048,34 +1032,40 @@ const Schedule = ({ currentOrder, squareFootage: propSquareFootage, invalidServi
                 })}
             </div>
 
-            <div className="px-3 pb-6">
-                <div className="flex justify-between items-center border border-[#EEEEEE] bg-white p-4 rounded-lg">
-                    <div className="flex items-center gap-2 text-[9px] text-[#424242]">
-                        <span className="w-3 h-3 bg-[#2BC6FF] inline-block" />
-                        <span>Travel From Home</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[9px] text-[#424242]">
-                        <span className="w-3 h-3 bg-[#FD7DFF] inline-block" />
-                        <span>Travel Time Within 15 Minutes</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[9px] text-[#424242]">
-                        <span className="w-3 h-3 bg-[#E8B611] inline-block" />
-                        <span>Travel Time Within 30 Minutes</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[9px] text-[#424242]">
-                        <span className="w-3 h-3 bg-[#E2F202] inline-block" />
-                        <span>Travel Time Within 45 Minutes</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[9px] text-[#424242]">
-                        <span className="w-3 h-3 bg-[#9900A7] inline-block" />
-                        <span>Travel Time Within 60 Minutes</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[9px] text-[#424242]">
-                        <span className="w-3 h-3 bg-[#171484] inline-block" />
-                        <span>Travel Time More Than 60 Minutes</span>
+            {userType === 'admin' && (
+                <div className="px-3 pb-6">
+                    <div className="flex flex-wrap justify-between items-center gap-2 border border-[#EEEEEE] bg-white p-4 rounded-lg">
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#2BC6FF] inline-block" />
+                            <span>Travel From Home</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#FD7DFF] inline-block" />
+                            <span>Travel Time Within 15 Minutes</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#E8B611] inline-block" />
+                            <span>Travel Time Within 30 Minutes</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#E2F202] inline-block" />
+                            <span>Travel Time Within 45 Minutes</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#9900A7] inline-block" />
+                            <span>Travel Time Within 60 Minutes</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#171484] inline-block" />
+                            <span>Travel Time More Than 60 Minutes</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[9px] text-[#424242]">
+                            <span className="w-3 h-3 bg-[#CCCCCC] inline-block" />
+                            <span>Estimated / Fallback</span>
+                        </div>
                     </div>
                 </div>
-            </div>
+            )}
         </div>
     )
 }

@@ -44,7 +44,7 @@ export type Slot = {
     show_all_vendors: number;
     schedule_override: number;
     recommend_time: number;
-    travel: null;
+    travel: string | null;
     start_time: string;
     end_time: string;
     custom_duration?: number | null;

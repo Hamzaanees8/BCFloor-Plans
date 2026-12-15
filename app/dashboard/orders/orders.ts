@@ -31,7 +31,8 @@ export interface OrderPayload {
     show_all_vendors?: number;
     schedule_override?: number;
     recommend_time?: number;
-    travel?: string;
+    travel?: string | null;
+    buffer_minutes?: number | null;
     start_time: string;
     end_time: string;
     est_time: number | null;

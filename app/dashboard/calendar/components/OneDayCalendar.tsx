@@ -17,7 +17,7 @@ import {
   convertVendorWorkHoursToPropertyTimezone,
   convertVendorBreaksToPropertyTimezone,
 } from '../../orders/orders';
-import { getVendorValidStartSlots, ValidStartSlotResult, getVendorDayBounds } from '../../orders/components/OneDayCalendar';
+import { getVendorValidStartSlots, ValidStartSlotResult, getVendorDayBounds, parseToPropertyTimezone } from '../../orders/components/OneDayCalendar';
 import { useAppContext } from '@/app/context/AppContext';
 import { Order } from '../../orders/page';
 import { toast } from 'sonner';
@@ -32,6 +32,14 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  buildFullAddress,
+  buildVendorHomeAddress,
+  getVendorMaxCommuteMinutes,
+  normalizeAddress,
+  resolveTravelToDestination,
+  TravelLegMetrics,
+} from "@/lib/travelTimeEngine";
 
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
@@ -327,18 +335,84 @@ export default function OneDayCalendar({
     if (!token) return;
     if (selectedListingId) {
       GetOneListing(selectedListingId)
-        .then(data => setDestinationAddress(data.data.address))
+        .then(data => {
+          const d = data?.data;
+          setDestinationAddress(
+            buildFullAddress({
+              address: d?.address,
+              city: d?.city,
+              province: d?.province,
+              country: d?.country,
+            })
+          );
+        })
         .catch(err => console.log(err.message));
     }
   }, [selectedListingId]);
 
+  const [travelLookup, setTravelLookup] = useState<Map<string, TravelLegMetrics>>(() => new Map());
+
   const AllBookedSlots = useMemo(() => {
     return orderData
       ?.filter(order => currentOrderId ? order.id !== currentOrderId : true)
-      .map(order => order.slots)
+      .map(order => {
+        const fullAddr = buildFullAddress({
+          address: order.property_address || order.property?.address || '',
+          location: order.property_location || '',
+          city: order.property?.city || '',
+          province: order.property?.province || '',
+          country: order.property?.country || '',
+        });
+        return (order.slots || []).map(slot => ({
+          ...slot,
+          property_address: order.property_address || '',
+          property_location: order.property_location || '',
+          property_full_address: fullAddr,
+        }));
+      })
       .flat()
       .filter((slot: any) => slot && slot.status !== 'cancelled');
   }, [orderData, currentOrderId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function resolveDayTravel() {
+      if (!destinationAddress || !vendors.length || !selectedVendors.length) return;
+      const targetTimezone = propertyTimezone || 'America/Vancouver';
+      const originsMap = new Map<string, { address: string; isExternal: boolean }>();
+      vendors
+        .filter(v => v.uuid && selectedVendors.includes(v.uuid))
+        .forEach(vendor => {
+          const homeAddr = buildVendorHomeAddress(vendor);
+          if (homeAddr) originsMap.set(homeAddr.toLowerCase(), { address: homeAddr, isExternal: false });
+          (AllBookedSlots || [])
+            .filter((s: any) => (s?.vendor?.uuid || s?.vendor_id) === vendor.uuid && s?.date === currentDate)
+            .forEach((s: any) => {
+              if (s.property_full_address) {
+                originsMap.set(s.property_full_address.toLowerCase(), { address: s.property_full_address, isExternal: false });
+              }
+            });
+          (vendor.calendar_events || []).forEach(ev => {
+            if (!ev || ev.status === 'cancelled') return;
+            const evDate = parseToPropertyTimezone(ev.start, targetTimezone).format('YYYY-MM-DD');
+            if (evDate !== currentDate) return;
+            const loc = normalizeAddress((ev as any).location || '');
+            if (loc) originsMap.set(loc.toLowerCase(), { address: loc, isExternal: true });
+          });
+        });
+      const origins = Array.from(originsMap.values());
+      if (!origins.length) return;
+      const resolved = await resolveTravelToDestination(origins, destinationAddress);
+      if (cancelled) return;
+      setTravelLookup(prev => {
+        const next = new Map(prev);
+        resolved.forEach((v, k) => next.set(k, v));
+        return next;
+      });
+    }
+    resolveDayTravel();
+    return () => { cancelled = true; };
+  }, [destinationAddress, vendors, selectedVendors, AllBookedSlots, currentDate, propertyTimezone]);
 
   // Sync currentDate with existing selected slot
   useEffect(() => {
@@ -471,7 +545,15 @@ export default function OneDayCalendar({
           15,
           isTwilightService,
           currentServiceDataForSlots?.is_travel_required !== false,
-          destinationAddress
+          destinationAddress,
+          propertyTimezone,
+          {
+            travelLookup,
+            vendorHomeAddress: buildVendorHomeAddress(vendor),
+            maxCommuteMins: getVendorMaxCommuteMinutes(vendor, (portalSettings as any)?.commute_minutes),
+            enforceMaxCommute: userType !== 'admin',
+            ignoreTravelBuffers: userType === 'admin' && scheduleOverride === 1,
+          }
         );
         
         startSlots.forEach(slot => {
@@ -514,7 +596,15 @@ export default function OneDayCalendar({
           15,
           isTwilightService,
           currentServiceDataForSlots?.is_travel_required !== false,
-          destinationAddress
+          destinationAddress,
+          propertyTimezone,
+          {
+            travelLookup,
+            vendorHomeAddress: buildVendorHomeAddress(vendor),
+            maxCommuteMins: getVendorMaxCommuteMinutes(vendor, (portalSettings as any)?.commute_minutes),
+            enforceMaxCommute: userType !== 'admin',
+            ignoreTravelBuffers: userType === 'admin' && scheduleOverride === 1,
+          }
         );
         
         startSlots.forEach(slot => {
@@ -1103,7 +1193,7 @@ export default function OneDayCalendar({
                         const distance = vendorDistances?.[vendor.uuid ?? ''];
                         const color = getDistanceColor(distance);
                         return (
-                          <div key={vendor.uuid} className="flex items-center rounded-sm text-[9px] px-1.5 py-0.5 bg-white/90" style={{ borderLeft: `5px solid ${color}`, maxWidth: '100%' }}>
+                          <div key={vendor.uuid} className="flex items-center rounded-sm text-[9px] px-1.5 py-0.5 bg-white/90" style={{ ...(userType === 'admin' ? { borderLeft: `5px solid ${color}` } : {}), maxWidth: '100%' }}>
                             <span className="truncate text-[#424242] font-medium">{vendor.first_name}</span>
                           </div>
                         );
@@ -1302,14 +1392,16 @@ export default function OneDayCalendar({
                             }
                           }}
                         >
-                          <span style={{ backgroundColor: color }} className="flex h-[16px] w-[5px]"></span>
+                          {userType === 'admin' && (
+                            <span style={{ backgroundColor: color }} className="flex h-[16px] w-[5px]"></span>
+                          )}
                           <span className="text-[14px] truncate">{vendor.first_name} {vendor.last_name}</span>
                           {vendorModalAdj !== 0 && (
                             <span className="text-blue-600 text-[11px] font-medium shrink-0">
                               ({vendorModalDuration} min)
                             </span>
                           )}
-                          {distance !== undefined && (
+                          {userType === 'admin' && distance !== undefined && (
                             <span className="text-gray-500 text-[12px] ml-auto">
                               ({distance < 60 ? `${Math.round(distance)} min` : `${Math.floor(distance / 60)}h ${Math.round(distance % 60)}m`})
                             </span>
