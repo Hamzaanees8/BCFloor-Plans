@@ -296,6 +296,102 @@ const BUSINESS_DETAILS: Record<string, BusinessMetadata> = {
     expectedResult:
       'Day 8 shows the all-day external block as unbookable, while Day 9 stays completely open with no date-boundary bleed.',
   },
+  'UI-41': {
+    preconditions:
+      'Photographer Victor Alpha has an existing 9:00–10:00 AM shoot at 100 Robson St; new property is 55 minutes away by Google Maps.',
+    expectedResult:
+      'Full 60-minute rounded travel buffer blocks 10:00–10:45 AM for Agents (eliminating the old 30-min bug) and labels those slots as Travel Adjustment (60m) for Admins.',
+  },
+  'UI-42': {
+    preconditions:
+      'Photographer has a 3:00–4:00 PM booking 42 minutes away (45-min rounded buffer); Agent schedules a 60-minute service before it.',
+    expectedResult:
+      '1:15–2:15 PM (leaving 45 mins) remains bookable, while 1:30–2:30 PM (only 30 mins before 3:00 PM) is automatically blocked.',
+  },
+  'UI-43': {
+    preconditions:
+      'Photographer finishes a 9:00–10:00 AM shoot at 100 Robson St; compare rebooking at 100 Robson St vs. a nearby property 10 minutes away.',
+    expectedResult:
+      'Same-property booking opens 10:00 AM immediately (0m buffer), whereas a nearby 10-minute drive enforces a 15-minute minimum buffer starting at 10:15 AM.',
+  },
+  'UI-44': {
+    preconditions:
+      'Agent adds two services (HDR Photos + Floor Plan) on the same order for one property and schedules Victor Alpha back-to-back.',
+    expectedResult:
+      'Second service books immediately after the first with 0-min travel buffer and submits accurate home and same-property travel metrics with order confirmation.',
+  },
+  'UI-45': {
+    preconditions:
+      'Clean workday with no morning bookings; photographer lives 28 minutes from the property.',
+    expectedResult:
+      'Morning 9:00 AM slot remains available for booking without being pushed back by the home commute.',
+  },
+  'UI-46': {
+    preconditions:
+      'Photographer max commute limit is 120 minutes and driving distance from home is 145 minutes.',
+    expectedResult:
+      'Agents see zero bookable slots for the over-commute photographer on that date, while Admins still retain full scheduling flexibility.',
+  },
+  'UI-47': {
+    preconditions:
+      'Photographer has a 9:00–10:00 AM Google Calendar event in Burnaby (26m away -> 30m buffer) and a duplicate synced Order #99999 entry at 2:00 PM.',
+    expectedResult:
+      '10:00–10:30 AM shows a 30-min travel buffer from Burnaby, while the synced Order #99999 summary is deduplicated so 2:00 PM stays available.',
+  },
+  'UI-48': {
+    preconditions:
+      'Photographer has a 2:00–3:00 PM private Google Calendar event with no address saved.',
+    expectedResult:
+      'System applies a conservative 60-minute safety buffer both before (1:00–2:00 PM) and after (3:00–4:00 PM) the event.',
+  },
+  'UI-49': {
+    preconditions:
+      'Recommend Best Time is switched ON while an upcoming shoot exists 12 minutes away inside the next 7 days.',
+    expectedResult:
+      'Best Nearby Times lists the 10:15 AM clustered slot; clicking it jumps directly to that future date and selects the appointment.',
+  },
+  'UI-50': {
+    preconditions:
+      'No nearby shoots exist in Days 1–7, while a nearby shoot exists in Days 8–14.',
+    expectedResult:
+      'Initial 7-day scan shows Search Days 8–14 button; clicking it reveals week-2 recommendations and selects the slot in one click.',
+  },
+  'UI-51': {
+    preconditions:
+      'Booking Twilight Shoot on a day where a cross-town shoot (55m drive -> 60m buffer) ends 15 minutes before the sunset window.',
+    expectedResult:
+      'Early sunset slots requiring impossible cross-town travel are blocked with a 60m travel adjustment.',
+  },
+  'UI-52': {
+    preconditions:
+      'Agent enables Recommend Best Time on a Twilight Shoot when Day A has a mid-day shoot and Day B has a nearby late-afternoon shoot ending before sunset.',
+    expectedResult:
+      'Mid-day Day A slots are excluded, Day B sunset slot is recommended and selected, and order submission succeeds cleanly.',
+  },
+  'UI-53': {
+    preconditions:
+      'Compare Schedule screen with Recommend Best Time enabled for Admin vs. Agent.',
+    expectedResult:
+      'Admin sees color legend, drive minutes, and adjacent booking details; Agent sees a clean, simple calendar with zero internal clutter.',
+  },
+  'UI-54': {
+    preconditions:
+      'Google Maps Distance Matrix returns an OVER_QUERY_LIMIT failure while a 9:00–10:00 AM shoot exists at another property.',
+    expectedResult:
+      'Scheduler applies a conservative 30-minute fallback buffer gracefully without crashing and notifies Admin via a fallback banner.',
+  },
+  'UI-55': {
+    preconditions:
+      'Photographer has consecutive-only booking rule enabled and an existing 9:00–10:00 AM shoot 22 minutes away (30m buffer).',
+    expectedResult:
+      'Calendar restricts post-booking start strictly to 10:30 AM instead of offering unrelated afternoon slots.',
+  },
+  'UI-56': {
+    preconditions:
+      'Agent enables Recommend Best Time, picks a suggested future date, toggles off, switches date, and replaces the appointment.',
+    expectedResult:
+      'Previous selection clears cleanly with zero orphaned 15-minute slots and exact 60-minute total duration preserved.',
+  },
 };
 
 function escapeHtml(str: string): string {
@@ -349,6 +445,9 @@ function humanizeBusinessText(input: string): string {
   text = text.replace(/\bslot-selected\b/gi, 'selected time slot');
   text = text.replace(/\bslot-external-event\b/gi, 'external calendar event');
   text = text.replace(/\bslot-unavailable\b/gi, 'Unavailable');
+  text = text.replace(/\bslot-travel-adjustment\b/gi, 'travel adjustment block');
+  text = text.replace(/\bbuffer_minutes\b/gi, 'travel buffer minutes');
+  text = text.replace(/\bcommute_minutes\b/gi, 'max commute limit');
   text = text.replace(/\bpointer-events-none\b/gi, 'locked / disabled');
   text = text.replace(/\bGoogle MAX_ELEMENTS_EXCEEDED errors\b/gi, 'Google Maps distance limit errors');
   text = text.replace(/\b"undefined,undefined" map requests\b/gi, 'broken map location lookups');

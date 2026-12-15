@@ -50,6 +50,7 @@ npx playwright test
 | `e2e/04-travel-and-maps.spec.ts` | Travel Buffers, Non-Travel, Missing Address, Mileage | 7 (`UI-18`–`UI-24`) | `npx playwright test e2e/04-travel-and-maps.spec.ts` |
 | `e2e/05-breaks-and-calendar.spec.ts` | One-Time & Multi-Day Breaks, Google vs. Breaks | 5 (`UI-25`–`UI-29`) | `npx playwright test e2e/05-breaks-and-calendar.spec.ts` |
 | `e2e/06-reassign-swap-timezones.spec.ts` | Reassign/Swap, Vancouver & Cross-Timezone Safety | 3 (`UI-30`–`UI-32`) | `npx playwright test e2e/06-reassign-swap-timezones.spec.ts` |
+| `e2e/07-travel-matrix-and-recommendations.spec.ts` | Travel Matrix, Max Commute, Multi-Day Recommendations & Twilight Clustering | 16 (`UI-41`–`UI-56`) | `npx playwright test e2e/07-travel-matrix-and-recommendations.spec.ts` |
 
 *(You can also run 2 chunks together, e.g. `npx playwright test e2e/01-agent-booking.spec.ts e2e/02-admin-freedoms.spec.ts`.)*
 

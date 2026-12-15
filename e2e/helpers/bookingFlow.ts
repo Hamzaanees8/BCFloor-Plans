@@ -155,13 +155,44 @@ export async function mockGooglePlacesAddress(
         window.google.maps.DistanceMatrixService = function () {
           return {
             getDistanceMatrix: function (req, cb) {
-              var rows = (req.origins || ['o']).map(function () {
+              var cfg = window.__BCF_E2E_DISTANCE_RULES__ || null;
+              if (cfg && cfg.serviceStatus && cfg.serviceStatus !== 'OK') {
+                cb(null, cfg.serviceStatus);
+                return;
+              }
+              var rules = (cfg && Array.isArray(cfg.rules)) ? cfg.rules : [];
+              var defaultMins = (cfg && typeof cfg.defaultDurationMins === 'number') ? cfg.defaultDurationMins : 12;
+              var defaultKm = (cfg && typeof cfg.defaultDistanceKm === 'number') ? cfg.defaultDistanceKm : 6.5;
+              var defaultStatus = (cfg && cfg.defaultElementStatus) ? cfg.defaultElementStatus : 'OK';
+              var rows = (req.origins || ['o']).map(function (orig) {
+                var oStr = String(orig || '').toLowerCase();
                 return {
-                  elements: (req.destinations || ['d']).map(function () {
+                  elements: (req.destinations || ['d']).map(function (dest) {
+                    var dStr = String(dest || '').toLowerCase();
+                    var matched = null;
+                    for (var i = 0; i < rules.length; i++) {
+                      var r = rules[i];
+                      var oMatch = !r.originIncludes || oStr.indexOf(String(r.originIncludes).toLowerCase()) !== -1;
+                      var dMatch = !r.destIncludes || dStr.indexOf(String(r.destIncludes).toLowerCase()) !== -1;
+                      var biMatch = r.bidirectional && (
+                        (!r.originIncludes || dStr.indexOf(String(r.originIncludes).toLowerCase()) !== -1) &&
+                        (!r.destIncludes || oStr.indexOf(String(r.destIncludes).toLowerCase()) !== -1)
+                      );
+                      if ((oMatch && dMatch) || biMatch) {
+                        matched = r;
+                        break;
+                      }
+                    }
+                    var st = (matched && matched.status) ? matched.status : defaultStatus;
+                    if (st !== 'OK') {
+                      return { status: st };
+                    }
+                    var mins = (matched && typeof matched.durationMins === 'number') ? matched.durationMins : defaultMins;
+                    var km = (matched && typeof matched.distanceKm === 'number') ? matched.distanceKm : defaultKm;
                     return {
                       status: 'OK',
-                      distance: { text: '8.5 km', value: 8500 },
-                      duration: { text: '18 mins', value: 1080 }
+                      distance: { text: km.toFixed(1) + ' km', value: Math.round(km * 1000) },
+                      duration: { text: Math.round(mins) + ' mins', value: Math.round(mins * 60) }
                     };
                   })
                 };

@@ -7064,6 +7064,9 @@ export default function OneDayCalendar({
             const eventStart = arg.event.start?.toISOString();
             if (!eventStart) return [];
             const classes: string[] = [];
+            const localStart = dayjs(arg.event.start);
+            classes.push(`slot-time-${localStart.format("HHmm")}`);
+            classes.push(`slot-date-${localStart.format("YYYY-MM-DD")}`);
             if (hoverPreviewSlots.slots.includes(eventStart)) {
               classes.push(
                 hoverPreviewSlots.isValid
