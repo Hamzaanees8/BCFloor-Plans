@@ -536,7 +536,7 @@ const Schedule = ({
   const [showLoggerModal, setShowLoggerModal] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
   const lastAddressRef = React.useRef<string>("");
-  const isRunningRef = React.useRef<boolean>(false);
+  const calcRunIdRef = React.useRef<number>(0);
   // Capture the initial selected slots once for edit-mode and tab-navigation vendor force-injection.
   // Using a ref avoids adding selectedSlots to loadAndCalculate's deps, which would
   // trigger the heavy vendor/geofence recalculation on every slot selection.
@@ -598,6 +598,41 @@ const Schedule = ({
     }
     return "";
   }, [selectedCurrentListing, tempPropertyData]);
+
+  const knownPropertyCoords = React.useMemo(() => {
+    const rawLat =
+      (selectedCurrentListing as any)?.latitude ??
+      tempPropertyData?.latitude;
+    const rawLng =
+      (selectedCurrentListing as any)?.longitude ??
+      tempPropertyData?.longitude;
+    if (
+      rawLat === null ||
+      rawLat === undefined ||
+      rawLat === "" ||
+      rawLng === null ||
+      rawLng === undefined ||
+      rawLng === ""
+    ) {
+      return null;
+    }
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const coords = { lat, lng };
+    if (addressString) geocodeCache.set(addressString, coords);
+    if (fullAddress) geocodeCache.set(fullAddress, coords);
+    if (canonicalDestinationAddress) {
+      geocodeCache.set(canonicalDestinationAddress, coords);
+    }
+    return coords;
+  }, [
+    selectedCurrentListing,
+    tempPropertyData,
+    addressString,
+    fullAddress,
+    canonicalDestinationAddress,
+  ]);
 
   const sharedAllBookedSlots = React.useMemo(() => {
     const serviceByKey = new Map<string, any>();
@@ -665,11 +700,11 @@ const Schedule = ({
         ? geocodeCache.get(addressString) || null
         : null;
       const lat =
-        (selectedCurrentListing as any)?.latitude ??
+        knownPropertyCoords?.lat ??
         cachedCoords?.lat ??
         null;
       const lng =
-        (selectedCurrentListing as any)?.longitude ??
+        knownPropertyCoords?.lng ??
         cachedCoords?.lng ??
         null;
       let result = await fetchBackendTwilightWindow(
@@ -712,21 +747,19 @@ const Schedule = ({
     return () => {
       cancelled = true;
     };
-  }, [hasAnyTwilightService, addressString, masterDate, selectedCurrentListing, propertyLocation?.timeZoneId]);
+  }, [hasAnyTwilightService, addressString, masterDate, selectedCurrentListing, knownPropertyCoords, propertyLocation?.timeZoneId]);
 
   useEffect(() => {
+    const runId = ++calcRunIdRef.current;
+
     async function loadAndCalculate() {
       if (!vendorsData.length || !addressString || !servicesData.length) {
         setFilteredVendorsByService({});
         setOverridableVendorsByService({});
-        if (!addressString && !selectedCurrentListing && !tempPropertyData) {
-          setIsCalculating(false);
-        }
+        setIsCalculating(false);
         return;
       }
 
-      if (isRunningRef.current) return;
-      isRunningRef.current = true;
       setIsCalculating(true);
 
       try {
@@ -737,20 +770,9 @@ const Schedule = ({
         const uniqueVendors = Array.from(uniqueVendorsMap.values());
         const distAddress = canonicalDestinationAddress || fullAddress;
 
-        // Fetch geocode, property timezone, and shared home-to-property distances in parallel
-        const [propertyCoords, location] = await Promise.all([
-          getCachedGeocode(addressString),
-          getPropertyTimezone(fullAddress),
-          uniqueVendors.length > 0 && distAddress
-            ? calculateAllVendorDistances(distAddress, uniqueVendors)
-            : Promise.resolve(),
-        ]);
-
-        if (location) {
-          setPropertyLocation(location);
-        } else {
-          console.error("Failed to fetch property timezone");
-        }
+        const propertyCoords =
+          knownPropertyCoords ?? (await getCachedGeocode(addressString));
+        if (runId !== calcRunIdRef.current) return;
 
         const slotsToPreserve =
           selectedSlots.length > 0
@@ -809,6 +831,7 @@ const Schedule = ({
             vendorGeoStatusMap.set(vendor.uuid, { inside, canOverride: !inside });
           }),
         );
+        if (runId !== calcRunIdRef.current) return;
 
         // 1. Filter vendors by service/area using precomputed per-vendor geofence status
         const result: Record<string, VendorData[]> = {};
@@ -844,11 +867,6 @@ const Schedule = ({
         }
 
         // ── Force-include previously-booked / assigned vendors ──────────
-        // When editing an existing order OR navigating between tabs, ensure any vendor
-        // who was already booked in selectedSlots / initialEditSlotsRef OR assigned in servicesToSchedule
-        // always appears in result[service.uuid] — even if they are outside their service area
-        // (e.g. booked via Admin Schedule Override) or fail geofence filtering.
-        // This guarantees both Admins and Agents always see the assigned/booked vendor.
         for (const service of servicesData) {
           const bookedVendorIds = new Set<string>();
 
@@ -891,13 +909,31 @@ const Schedule = ({
 
         setFilteredVendorsByService(result);
         setOverridableVendorsByService(overridable);
+        // Unblock service calendars immediately once vendor area filtering is ready.
+        setIsCalculating(false);
+
+        // Fetch property timezone and warm shared vendor home-to-property distances in parallel.
+        const [location] = await Promise.all([
+          getPropertyTimezone(fullAddress, propertyCoords),
+          uniqueVendors.length > 0 && distAddress && googleReady
+            ? calculateAllVendorDistances(distAddress, uniqueVendors)
+            : Promise.resolve(),
+        ]);
+        if (runId !== calcRunIdRef.current) return;
+
+        if (location) {
+          setPropertyLocation(location);
+        } else {
+          console.error("Failed to fetch property timezone");
+        }
 
         lastAddressRef.current = addressString;
       } catch (err) {
         console.error("Error in loadAndCalculate:", err);
       } finally {
-        setIsCalculating(false);
-        isRunningRef.current = false;
+        if (runId === calcRunIdRef.current) {
+          setIsCalculating(false);
+        }
       }
     }
 
@@ -909,6 +945,7 @@ const Schedule = ({
   }, [
     addressString,
     fullAddress,
+    knownPropertyCoords,
     vendorsData,
     servicesData,
     googleReady,
@@ -2690,12 +2727,8 @@ const Schedule = ({
                       address: fullAddress || addressString || "(none)",
                       timezone: propertyLocation?.timeZoneId || "America/Vancouver (default)",
                       coords:
-                        (selectedCurrentListing as any)?.latitude != null
-                          ? {
-                              lat: (selectedCurrentListing as any).latitude,
-                              lng: (selectedCurrentListing as any).longitude,
-                            }
-                          : geocodeCache.get(addressString) || null,
+                        knownPropertyCoords ??
+                        (addressString ? geocodeCache.get(addressString) || null : null),
                     },
                     twilightData,
                     services: servicesToSchedule.map((srv, idx) => {

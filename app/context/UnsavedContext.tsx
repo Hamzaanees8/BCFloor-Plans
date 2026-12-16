@@ -17,31 +17,40 @@ type UnsavedContextType = {
   setIsDirty: (v: boolean, opts?: ConfirmOptions) => void;
   // ask to confirm before running action. If not dirty, runs immediately.
   confirmNavigation: (action: () => void, opts?: ConfirmOptions) => void;
+  // confirm navigating back in browser history, accounting for the sentinel entry.
+  confirmBack: (fallbackAction: () => void, opts?: ConfirmOptions) => void;
 };
 
 const UnsavedContext = createContext<UnsavedContextType>({
   isDirty: false,
   setIsDirty: () => { },
   confirmNavigation: () => { },
+  confirmBack: () => { },
 });
 
 export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => {
   const [isDirty, setIsDirty] = useState(false);
   const isDirtyRef = useRef(false);
+  const guardPushedRef = useRef(false);
+  const skipNextPopStateRef = useRef(false);
   const pathname = usePathname();
 
   // dialog state
   const [open, setOpen] = useState(false);
   const nextActionRef = useRef<(() => void) | null>(null);
   const optionsRef = useRef<ConfirmOptions>({});
+  const [dialogOptions, setDialogOptions] = useState<ConfirmOptions>({});
 
   // Auto-reset dirty state whenever the route changes.
   // This prevents stale dirty state from a previous page triggering
   // the warning on a freshly navigated-to page.
   useEffect(() => {
     isDirtyRef.current = false;
+    guardPushedRef.current = false;
+    skipNextPopStateRef.current = false;
     setIsDirty(false);
     optionsRef.current = {};
+    setDialogOptions({});
     setOpen(false);
     nextActionRef.current = null;
   }, [pathname]);
@@ -65,27 +74,49 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
 
     nextActionRef.current = action;
 
-    const finalTitle = optionsRef.current.title || opts?.title || "Unsaved Changes";
-    const finalDescription = optionsRef.current.description || opts?.description || "You have unsaved changes. Do you want to leave without saving?";
-    const finalOnSave = optionsRef.current.onSave || opts?.onSave;
-    const finalConfirmLabel = optionsRef.current.confirmLabel || opts?.confirmLabel;
-    const finalCancelLabel = optionsRef.current.cancelLabel !== undefined ? optionsRef.current.cancelLabel : opts?.cancelLabel;
-
-    optionsRef.current = {
-      title: finalTitle,
-      description: finalDescription,
-      onSave: finalOnSave,
-      confirmLabel: finalConfirmLabel,
-      cancelLabel: finalCancelLabel,
+    const mergedOptions: ConfirmOptions = {
+      title: optionsRef.current.title || opts?.title || "Unsaved Changes",
+      description:
+        optionsRef.current.description ||
+        opts?.description ||
+        "You have unsaved changes. Do you want to leave without saving?",
+      onSave: optionsRef.current.onSave || opts?.onSave,
+      confirmLabel: optionsRef.current.confirmLabel || opts?.confirmLabel,
+      cancelLabel:
+        optionsRef.current.cancelLabel !== undefined
+          ? optionsRef.current.cancelLabel
+          : opts?.cancelLabel,
     };
+
+    setDialogOptions(mergedOptions);
     setOpen(true);
   }, []);
+
+  const confirmBack = useCallback(
+    (fallbackAction: () => void, opts?: ConfirmOptions) => {
+      confirmNavigation(() => {
+        if (
+          typeof window !== "undefined" &&
+          (window.history.state as Record<string, unknown> | null)?.__unsavedGuard
+        ) {
+          skipNextPopStateRef.current = true;
+          guardPushedRef.current = false;
+          window.history.go(-2);
+          return;
+        }
+        fallbackAction();
+      }, opts);
+    },
+    [confirmNavigation]
+  );
 
   const handleConfirm = useCallback(() => {
     // user chose to discard & proceed
     isDirtyRef.current = false;
+    guardPushedRef.current = false;
     setIsDirty(false); // clear dirty state
     optionsRef.current = {}; // clear options
+    setDialogOptions({});
     setOpen(false);
     const action = nextActionRef.current;
     nextActionRef.current = null;
@@ -93,8 +124,8 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
   }, []);
 
   const contextValue = useMemo(
-    () => ({ isDirty, setIsDirty: setIsDirtyWithOpts, confirmNavigation }),
-    [isDirty, setIsDirtyWithOpts, confirmNavigation]
+    () => ({ isDirty, setIsDirty: setIsDirtyWithOpts, confirmNavigation, confirmBack }),
+    [isDirty, setIsDirtyWithOpts, confirmNavigation, confirmBack]
   );
 
   useEffect(() => {
@@ -107,6 +138,53 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
     return () => window.removeEventListener("beforeunload", onBefore);
   }, [isDirty]);
 
+  // Keep a history sentinel entry while dirty so browser Back/Forward triggers our in-app modal
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (isDirty && !guardPushedRef.current) {
+      window.history.pushState(
+        { ...(window.history.state || {}), __unsavedGuard: true },
+        "",
+        window.location.href
+      );
+      guardPushedRef.current = true;
+    } else if (!isDirty && guardPushedRef.current) {
+      guardPushedRef.current = false;
+      if ((window.history.state as Record<string, unknown> | null)?.__unsavedGuard) {
+        skipNextPopStateRef.current = true;
+        window.history.back();
+      }
+    }
+  }, [isDirty]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (skipNextPopStateRef.current) {
+        skipNextPopStateRef.current = false;
+        return;
+      }
+      if (!isDirtyRef.current) {
+        guardPushedRef.current = false;
+        return;
+      }
+      // Restore sentinel immediately to keep user on the page while dialog is shown
+      window.history.pushState(
+        { ...(window.history.state || {}), __unsavedGuard: true },
+        "",
+        window.location.href
+      );
+      guardPushedRef.current = true;
+      confirmNavigation(() => {
+        skipNextPopStateRef.current = true;
+        guardPushedRef.current = false;
+        window.history.go(-2);
+      });
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [confirmNavigation]);
+
   return (
     <UnsavedContext.Provider value={contextValue}>
       {children}
@@ -115,11 +193,11 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
         open={open}
         setOpen={setOpen}
         onConfirm={handleConfirm}
-        onSave={optionsRef.current?.onSave}
-        title={optionsRef.current?.title}
-        description={optionsRef.current?.description}
-        confirmLabel={optionsRef.current?.confirmLabel}
-        cancelLabel={optionsRef.current?.cancelLabel}
+        onSave={dialogOptions.onSave}
+        title={dialogOptions.title}
+        description={dialogOptions.description}
+        confirmLabel={dialogOptions.confirmLabel}
+        cancelLabel={dialogOptions.cancelLabel}
       />
     </UnsavedContext.Provider>
   );

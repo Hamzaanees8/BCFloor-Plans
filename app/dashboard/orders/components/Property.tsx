@@ -231,6 +231,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     const [propertyStatus, setPropertyStatus] = useState("");
     const [heading, setHeading] = useState("");
     const [description, setDescription] = useState("");
+    const [propertyLatitude, setPropertyLatitude] = useState<number | null>(null);
+    const [propertyLongitude, setPropertyLongitude] = useState<number | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
     const [duplicateListing, setDuplicateListing] = useState<Listings | null>(null);
     const [isInitialized, setIsInitialized] = useState(false);
@@ -256,6 +258,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         setProvince('');
         setPostalCode('');
         setCountry('CA');
+        setPropertyLatitude(null);
+        setPropertyLongitude(null);
     }, [selectedAgentId]);
 
     const proceedWithListingChange = useCallback((id: string | null | 'NEW') => {
@@ -621,6 +625,16 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             setProvince(tempPropertyData.province || "");
             setPostalCode(tempPropertyData.postal_code || "");
             setCountry(tempPropertyData.country || "CA");
+            setPropertyLatitude(
+                tempPropertyData.latitude != null && Number.isFinite(Number(tempPropertyData.latitude))
+                    ? Number(tempPropertyData.latitude)
+                    : null
+            );
+            setPropertyLongitude(
+                tempPropertyData.longitude != null && Number.isFinite(Number(tempPropertyData.longitude))
+                    ? Number(tempPropertyData.longitude)
+                    : null
+            );
             setIsInitialized(true);
         }
     }, [currentListing, selectedListingId, tempPropertyData, isInitialized]);
@@ -646,6 +660,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                 province: province,
                 postal_code: postalCode,
                 country: country,
+                latitude: propertyLatitude ?? undefined,
+                longitude: propertyLongitude ?? undefined,
             };
             setTempPropertyData(payload);
         }
@@ -653,7 +669,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         selectedListingId, listingPrice, mls, bedrooms, bathrooms, connectedAgent,
         squareFootage, lotSize, yearConstructed, parkingSpots, propertyType,
         propertyStatus, heading, description, suite, address, city, province,
-        postalCode, country, setTempPropertyData, isLoading, currentListing
+        postalCode, country, propertyLatitude, propertyLongitude, setTempPropertyData, isLoading, currentListing
     ]);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -731,6 +747,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                 province: province,
                 postal_code: postalCode,
                 country: country,
+                latitude: propertyLatitude ?? undefined,
+                longitude: propertyLongitude ?? undefined,
             };
 
             if (currentListing?.uuid) {
@@ -1243,6 +1261,16 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                                 <label htmlFor="">Address <span className="text-red-500">*</span></label>
                                                                 <GooglePlacesAutocomplete
                                                                     mode="single"
+                                                                    onPlaceSelect={(place) => {
+                                                                        if (
+                                                                            place?.location &&
+                                                                            Number.isFinite(place.location.latitude) &&
+                                                                            Number.isFinite(place.location.longitude)
+                                                                        ) {
+                                                                            setPropertyLatitude(place.location.latitude);
+                                                                            setPropertyLongitude(place.location.longitude);
+                                                                        }
+                                                                    }}
                                                                     addressComponents={{
                                                                         address_line_1: address,
                                                                         city: city,

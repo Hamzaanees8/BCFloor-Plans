@@ -155,7 +155,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const router = useRouter();
   const pathSegments = pathname.split("/").filter(Boolean);
   const showBackButton = pathSegments.length > 2;
-  const { confirmNavigation } = useUnsaved();
+  const { confirmBack } = useUnsaved();
   //const parentPath = `/${pathSegments.slice(0, -1).join('/')}`;
   const userInfo = JSON.parse(localStorage.getItem("userInfo") || "{}");
   const { hasPermission } = usePermissions();
@@ -211,7 +211,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   }
 
   const goToDashboardSection = () => {
-    confirmNavigation(() => router.back(), {
+    confirmBack(() => router.back(), {
       title: "Unsaved Changes",
       description:
         "You have unsaved changes. Do you want to discard them and go back?",

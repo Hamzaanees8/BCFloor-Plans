@@ -119,6 +119,7 @@ const OrderForm = () => {
 
   const {
     selectedServices,
+    selectedListingId,
     setSelectedAgentId,
     setSelectedListingId,
     setSelectedServices,
@@ -315,12 +316,31 @@ const OrderForm = () => {
   }, [userId, isEdit, searchParams, resetOrderData]);
 
   useEffect(() => {
-    const warningTabs = ["schedule", "contact", "order"];
-    if (warningTabs.includes(active) && !isSubmitted) {
-      setIsDirty(true, {
-        title: "Are you sure you want to leave?",
-        description: "your changes will not be saved",
-      });
+    const hasStartedBooking =
+      ["services", "schedule", "contact", "order"].includes(active) ||
+      Boolean(selectedListingId) ||
+      Boolean(tempPropertyData?.address?.trim()) ||
+      selectedServices.length > 0 ||
+      selectedSlots.length > 0;
+
+    if (hasStartedBooking && !isSubmitted) {
+      if (!isOrderUpdate) {
+        setIsDirty(true, {
+          title: "Leave Without Saving Booking?",
+          description:
+            "Your booking has not been submitted yet. If you leave this page now, your booking will not be saved and all entered property, service, and schedule details will be lost.",
+          confirmLabel: "Leave & Discard",
+          cancelLabel: "Stay on Page",
+        });
+      } else {
+        setIsDirty(true, {
+          title: "Discard Unsaved Booking Changes?",
+          description:
+            "You have unsaved changes to this booking. If you leave this page now, your updates will not be saved and all unsaved changes will be lost.",
+          confirmLabel: "Discard & Leave",
+          cancelLabel: "Stay on Page",
+        });
+      }
     } else {
       setIsDirty(false);
     }
@@ -328,7 +348,16 @@ const OrderForm = () => {
     return () => {
       setIsDirty(false);
     };
-  }, [active, isSubmitted, setIsDirty]);
+  }, [
+    active,
+    isSubmitted,
+    isOrderUpdate,
+    selectedListingId,
+    tempPropertyData?.address,
+    selectedServices.length,
+    selectedSlots.length,
+    setIsDirty,
+  ]);
 
   useEffect(() => {
     window.scrollTo(0, 0);

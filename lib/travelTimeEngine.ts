@@ -373,20 +373,45 @@ function queryDistanceMatrixChunk(
   destinations: string[],
 ): Promise<{ status: string; response: google.maps.DistanceMatrixResponse | null }> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: { status: string; response: google.maps.DistanceMatrixResponse | null }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      finish({ status: "TIMEOUT", response: null });
+    }, 12000);
+
     try {
-      const service = new window.google.maps.DistanceMatrixService();
-      service.getDistanceMatrix(
+      const mapsApi = typeof window !== "undefined" ? window.google?.maps : undefined;
+      if (!mapsApi?.DistanceMatrixService) {
+        finish({ status: "GOOGLE_MAPS_UNAVAILABLE", response: null });
+        return;
+      }
+      const service = new mapsApi.DistanceMatrixService();
+      const travelMode =
+        mapsApi.TravelMode?.DRIVING || ("DRIVING" as google.maps.TravelMode);
+      const maybePromise = service.getDistanceMatrix(
         {
           origins,
           destinations,
-          travelMode: window.google.maps.TravelMode.DRIVING,
+          travelMode,
         },
         (response, status) => {
-          resolve({ status: String(status), response });
+          finish({ status: String(status), response });
         },
-      );
+      ) as unknown as Promise<google.maps.DistanceMatrixResponse> | undefined;
+
+      if (maybePromise && typeof (maybePromise as any).catch === "function") {
+        (maybePromise as any).catch(() => {
+          finish({ status: "REJECTED", response: null });
+        });
+      }
     } catch {
-      resolve({ status: "EXCEPTION", response: null });
+      finish({ status: "EXCEPTION", response: null });
     }
   });
 }
@@ -610,7 +635,15 @@ export async function resolveTravelToDestination(
     isExternal: p.isExternal,
   }));
 
-  return batchResolveTravelPairs([...pairs, ...reversePairs]);
+  // Run forward (Nx1) and reverse (1xN) separately so each groups by a single shared anchor
+  // (2 batched Distance Matrix requests total instead of N+1).
+  const [fwdMap, revMap] = await Promise.all([
+    batchResolveTravelPairs(pairs),
+    batchResolveTravelPairs(reversePairs),
+  ]);
+  const combined = new Map<string, TravelLegMetrics>(fwdMap);
+  revMap.forEach((val, key) => combined.set(key, val));
+  return combined;
 }
 
 /**

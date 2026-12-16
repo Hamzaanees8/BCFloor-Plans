@@ -909,53 +909,107 @@ export interface PropertyLocation {
 }
 
 export const geocodeCache = new Map<string, Coordinate>();
+const geocodeInflight = new Map<string, Promise<Coordinate | null>>();
 
-export async function getCachedGeocode(address: string): Promise<Coordinate | null> {
-  if (geocodeCache.has(address)) {
-    return geocodeCache.get(address) || null;
-  }
+async function fetchRestGeocode(address: string): Promise<Coordinate | null> {
+  const API_KEY = process.env.NEXT_PUBLIC_PLACES_API_KEY;
+  if (!API_KEY || !address) return null;
 
-  if (typeof window !== 'undefined' && window.google && window.google.maps) {
-    const geocoder = new window.google.maps.Geocoder();
-    return new Promise<Coordinate | null>((resolve) => {
-      geocoder.geocode({ address }, (results, status) => {
-        if (status === 'OK' && results && results[0]) {
-          const loc = results[0].geometry.location;
-          const coords = { lat: loc.lat(), lng: loc.lng() };
-          geocodeCache.set(address, coords);
-          resolve(coords);
-        } else {
-          console.error('Geocoding failed:', status);
-          resolve(null);
-        }
-      });
-    });
-  } else {
-    const API_KEY = process.env.NEXT_PUBLIC_PLACES_API_KEY;
-    if (!API_KEY) return null;
-
-    const geocodeUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
-      address
-    )}&key=${API_KEY}`;
-    try {
-      const geoRes = await fetch(geocodeUrl);
-      const geoData = await geoRes.json();
-      if (geoData.status === 'OK' && geoData.results?.length) {
-        const loc = geoData.results[0].geometry.location;
-        const coords = { lat: loc.lat, lng: loc.lng };
-        geocodeCache.set(address, coords);
-        return coords;
-      }
-    } catch (e) {
-      console.error('Geocoding fetch failed:', e);
+  const geocodeUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
+    address
+  )}&key=${API_KEY}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const geoRes = await fetch(geocodeUrl, { signal: controller.signal });
+    const geoData = await geoRes.json();
+    if (geoData.status === 'OK' && geoData.results?.length) {
+      const loc = geoData.results[0].geometry.location;
+      const coords = { lat: loc.lat, lng: loc.lng };
+      geocodeCache.set(address, coords);
+      return coords;
     }
+  } catch (e) {
+    console.error('Geocoding fetch failed:', e);
+  } finally {
+    clearTimeout(timer);
   }
   return null;
 }
 
-export async function getPropertyTimezone(address: string): Promise<PropertyLocation | null> {
+export async function getCachedGeocode(address: string): Promise<Coordinate | null> {
+  if (!address) return null;
+  if (geocodeCache.has(address)) {
+    return geocodeCache.get(address) || null;
+  }
+
+  const existingInflight = geocodeInflight.get(address);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
+  const requestPromise = (async (): Promise<Coordinate | null> => {
+    if (typeof window !== 'undefined' && typeof window.google?.maps?.Geocoder === 'function') {
+      const jsCoords = await new Promise<Coordinate | null>((resolve) => {
+        let settled = false;
+        const finish = (coords: Coordinate | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(coords);
+        };
+        const timer = setTimeout(() => {
+          console.error('Geocoding timed out');
+          finish(null);
+        }, 8000);
+
+        try {
+          const geocoder = new window.google.maps.Geocoder();
+          const maybePromise = geocoder.geocode({ address }, (results, status) => {
+            if (status === 'OK' && results && results[0]) {
+              const loc = results[0].geometry.location;
+              const coords = { lat: loc.lat(), lng: loc.lng() };
+              geocodeCache.set(address, coords);
+              finish(coords);
+            } else {
+              console.error('Geocoding failed:', status);
+              finish(null);
+            }
+          }) as unknown as Promise<google.maps.GeocoderResponse> | undefined;
+
+          if (maybePromise && typeof (maybePromise as any).catch === 'function') {
+            (maybePromise as any).catch((err: unknown) => {
+              console.error('Geocoding promise rejected:', err);
+              finish(null);
+            });
+          }
+        } catch (e) {
+          console.error('Geocoder threw:', e);
+          finish(null);
+        }
+      });
+
+      if (jsCoords) return jsCoords;
+    }
+
+    return fetchRestGeocode(address);
+  })().finally(() => {
+    geocodeInflight.delete(address);
+  });
+
+  geocodeInflight.set(address, requestPromise);
+  return requestPromise;
+}
+
+export async function getPropertyTimezone(
+  address: string,
+  knownCoords?: Coordinate | null
+): Promise<PropertyLocation | null> {
   try {
-    const coords = await getCachedGeocode(address);
+    const coords =
+      knownCoords && Number.isFinite(knownCoords.lat) && Number.isFinite(knownCoords.lng)
+        ? knownCoords
+        : await getCachedGeocode(address);
     if (!coords) return null;
 
     const API_KEY = process.env.NEXT_PUBLIC_PLACES_API_KEY;
@@ -964,8 +1018,15 @@ export async function getPropertyTimezone(address: string): Promise<PropertyLoca
     const timestamp = Math.floor(Date.now() / 1000);
     const timezoneUrl = `https://maps.googleapis.com/maps/api/timezone/json?location=${coords.lat},${coords.lng}&timestamp=${timestamp}&key=${API_KEY}`;
 
-    const tzRes = await fetch(timezoneUrl);
-    const tzData = await tzRes.json();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let tzData: any;
+    try {
+      const tzRes = await fetch(timezoneUrl, { signal: controller.signal });
+      tzData = await tzRes.json();
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (tzData.status !== 'OK') {
       console.error('Timezone API failed:', tzData.status, tzData.errorMessage);

@@ -76,6 +76,8 @@ export type TempPropertyData = {
     province?: string;
     postal_code?: string;
     country?: string;
+    latitude?: number | null;
+    longitude?: number | null;
 };
 
 type SelectedOptionsMap = Record<string, string>;

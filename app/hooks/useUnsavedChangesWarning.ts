@@ -19,20 +19,4 @@ export default function useUnsavedChangesWarning(isDirty: boolean) {
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isDirty]);
-
-  // Back/forward button
-  useEffect(() => {
-    const handlePopState = () => {
-      if (
-        isDirty &&
-        !window.confirm("You have unsaved changes. Leave without saving?")
-      ) {
-        // pushState reverts navigation if user cancels
-        history.pushState(null, "", window.location.href);
-      }
-    };
-
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, [isDirty]);
 }
