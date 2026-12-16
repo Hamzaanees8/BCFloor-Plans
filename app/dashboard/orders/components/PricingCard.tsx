@@ -503,6 +503,22 @@ export default function PricingCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [squareFootage]);
 
+  // If a selected service has pricingOptions but is missing both option_id and custom
+  // (e.g. after mount auto-selection or loading an incomplete order in edit mode),
+  // sync the resolved option into selectedServices so cart/order state never stays at $0 with no option.
+  useEffect(() => {
+    if (!isEffectivelySelected || isPaid || isBooked) return;
+    if (!pricingOptions || pricingOptions.length === 0) return;
+    if (!selectedOption || selectedOption === "custom") return;
+    if (!selectedServiceItem || selectedServiceItem.option_id || selectedServiceItem.custom) return;
+
+    const matched = pricingOptions.find((opt) => opt.title === selectedOption);
+    if (matched?.uuid) {
+      handleSelectService(selectedOption);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEffectivelySelected, isPaid, isBooked, selectedOption, pricingOptions, selectedServiceItem?.option_id, selectedServiceItem?.custom]);
+
   const availableAddOns = useMemo(() => {
     const rawAddOns =
       service.service_add_ons || (service as any).serviceAddOns || [];
@@ -646,8 +662,18 @@ export default function PricingCard({
     forcedQty?: string,
     customAddOns?: typeof currentServiceAddOns,
   ) => {
+    const activeOpt = optionValue ?? selectedOption;
     const { price, quantity, option_id, custom, optionName, addOns } =
       getEffectivePriceAndQty(optionValue, customVal, forcedQty, customAddOns);
+
+    if (
+      activeOpt !== "custom" &&
+      pricingOptions &&
+      pricingOptions.length > 0 &&
+      !option_id
+    ) {
+      return;
+    }
 
     if (setSelectedServices) {
       setSelectedServices((prev) => {
@@ -735,6 +761,14 @@ export default function PricingCard({
               : item,
           );
         } else {
+          if (
+            effectiveOption !== "custom" &&
+            pricingOptions &&
+            pricingOptions.length > 0 &&
+            !effectiveData.option_id
+          ) {
+            return prev;
+          }
           // If the service is not currently selected, selecting an add-on selects the service too
           if (!selectedOption && effectiveOption) {
             setSelectedOptions((p) => ({
@@ -793,8 +827,17 @@ export default function PricingCard({
                 (item) => !(item.uuid === service.uuid && !item.service_uuid),
               );
             } else {
+              const effective = getEffectivePriceAndQty();
+              if (
+                selectedOption !== "custom" &&
+                pricingOptions &&
+                pricingOptions.length > 0 &&
+                !effective.option_id
+              ) {
+                return prev;
+              }
               const { price, quantity, option_id, custom, optionName, addOns } =
-                getEffectivePriceAndQty();
+                effective;
               return [
                 ...prev,
                 {
@@ -813,8 +856,17 @@ export default function PricingCard({
             if (exists) {
               return prev.filter((item) => item.uuid !== service.uuid);
             } else {
+              const effective = getEffectivePriceAndQty();
+              if (
+                selectedOption !== "custom" &&
+                pricingOptions &&
+                pricingOptions.length > 0 &&
+                !effective.option_id
+              ) {
+                return prev;
+              }
               const { price, quantity, option_id, custom, optionName, addOns } =
-                getEffectivePriceAndQty();
+                effective;
               return [
                 ...prev,
                 {
@@ -836,8 +888,17 @@ export default function PricingCard({
           if (alreadySelected) {
             return prev.filter((item) => item.uuid !== service.uuid);
           } else {
+            const effective = getEffectivePriceAndQty();
+            if (
+              selectedOption !== "custom" &&
+              pricingOptions &&
+              pricingOptions.length > 0 &&
+              !effective.option_id
+            ) {
+              return prev;
+            }
             const { price, quantity, option_id, custom, optionName, addOns } =
-              getEffectivePriceAndQty();
+              effective;
             return [
               ...prev,
               {

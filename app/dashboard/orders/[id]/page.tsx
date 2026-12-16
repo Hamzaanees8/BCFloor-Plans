@@ -45,6 +45,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Order, OrderService } from "../page";
 import { Country } from "country-state-city";
 import { useAppContext } from "@/app/context/AppContext";
+import { useOrderContext } from "../context/OrderContext";
 import VendorOrderEdit from "../components/VendorOrderEdit";
 import AddServiceDialog from "../components/AddServiceDialog";
 import CancelOrderDialog, { CancelPreviewData } from "../components/CancelOrderDialog";
@@ -186,6 +187,7 @@ function Page() {
   const [openAddServiceDialog, setOpenAddServiceDialog] = useState<boolean>(false);
   const [openNotesPopup, setOpenNotesPopup] = useState<boolean>(false);
   const { userType } = useAppContext();
+  const { setIsSubmitted } = useOrderContext();
   const { appliedSettings } = useWhiteLabel();
   const API_URL = process.env.NEXT_PUBLIC_FILES_API_URL;
   const role = (userType as string)?.toLowerCase() || "admin";
@@ -1174,6 +1176,7 @@ function Page() {
               {orderData?.order_status !== "Cancelled" && (
               <Button
                 onClick={() => {
+                  setIsSubmitted(false);
                   router.push(`/dashboard/orders/create/${orderData?.uuid}?isEdit=true`);
                 }}
                 className={`w-[110px] rounded-[6px] md:w-[143px] h-[35px] md:h-[44px]  border-[1px] text-[14px] md:text-[16px] font-[400] flex gap-[5px] justify-center items-center hover:opacity-90`}

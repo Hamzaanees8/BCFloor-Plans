@@ -1,5 +1,5 @@
 import { Get } from '@/app/dashboard/agents/agents';
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Agent } from '@/lib/types';
 
 import { ArrowDown, ArrowUp, DropDownArrow, EditIcon3 } from '../../../../components/Icons';
@@ -236,6 +236,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
     const [duplicateListing, setDuplicateListing] = useState<Listings | null>(null);
     const [isInitialized, setIsInitialized] = useState(false);
+    const lastInitializedListingUuidRef = useRef<string | null>(null);
 
     const resetForm = useCallback(() => {
         setConnectedAgent(selectedAgentId || '');
@@ -262,7 +263,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         setPropertyLongitude(null);
     }, [selectedAgentId]);
 
-    const proceedWithListingChange = useCallback((id: string | null | 'NEW') => {
+    const proceedWithListingChange = useCallback((id: string | null | 'NEW', keepDialogOpen = false) => {
         clearSelections();
         if (id === 'NEW') {
             setConnectedAgent(selectedAgentId || '');
@@ -277,7 +278,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             setSelectedListingId(id);
             setTempPropertyData(null);
             setOpenListing(false);
-            setOpenAddListingDialog(false);
+            setOpenAddListingDialog(keepDialogOpen);
             setListingSearchValue("");
         }
     }, [clearSelections, setSelectedListingId, resetForm, selectedAgentId, setTempPropertyData]);
@@ -309,24 +310,26 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         }
     }, [hasSelections, proceedWithAgentChange, selectedAgentId, selectedListingId]);
 
-    const handleListingSelect = useCallback((id: string | null | 'NEW') => {
+    const handleListingSelect = useCallback((id: string | null | 'NEW', keepDialogOpen = false) => {
         if (id !== 'NEW' && id === selectedListingId) {
             setOpenListing(false);
             return;
         }
 
-        if (id !== 'NEW' && id !== null && ordersData && listingData) {
-            // Check if there is an existing order for this property
+        if (id !== 'NEW' && id !== null && listingData) {
+            // Check if there is an existing order for this property (on listing.orders or ordersData)
             const selectedList = listingData.find(l => l.uuid === id);
             if (selectedList) {
-                const existingOrder = ordersData.find(o => {
+                const listingOrderUuid = (selectedList as any)?.orders?.[0]?.uuid;
+                const matchedOrder = ordersData?.find(o => {
                     const orderAny = o as any;
-                    return orderAny.property?.uuid === id || (selectedList.address && o.property_address?.toLowerCase() === selectedList.address.toLowerCase());
+                    return orderAny.property?.uuid === id || (selectedList.address && o.property_address?.toLowerCase().trim() === selectedList.address.toLowerCase().trim());
                 });
+                const existingOrderUuid = listingOrderUuid || matchedOrder?.uuid;
 
-                if (existingOrder) {
+                if (existingOrderUuid) {
                     toast.info("This property already has an order. Loading order details...");
-                    router.push(`/dashboard/orders/create/${existingOrder.uuid}`);
+                    router.push(`/dashboard/orders/create/${existingOrderUuid}`);
                     return;
                 }
             }
@@ -336,7 +339,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             setPendingListingId(id);
             setIsConfirmOpen(true);
         } else {
-            proceedWithListingChange(id);
+            proceedWithListingChange(id, keepDialogOpen);
         }
     }, [hasSelections, proceedWithListingChange, selectedListingId, ordersData, listingData, router]);
 
@@ -512,6 +515,12 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
 
     useEffect(() => {
         setIsInitialized(false);
+        if (!selectedListingId && !tempPropertyData) {
+            setCurrentListing(null);
+            resetForm();
+            setOpenAddListingDialog(true);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedListingId]);
 
 
@@ -531,10 +540,11 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             (selectedListingId || Number(squareFootage) > 0) &&
             city?.trim() &&
             country &&
-            postalCode?.trim()
+            postalCode?.trim() &&
+            !duplicateListing
         );
         setIsPropertyValid(isValid);
-    }, [address, squareFootage, selectedAgentId, effectiveAgentId, city, country, postalCode, setIsPropertyValid, selectedListingId, isBookNowMode, orgSlug]);
+    }, [address, squareFootage, selectedAgentId, effectiveAgentId, city, country, postalCode, setIsPropertyValid, selectedListingId, isBookNowMode, orgSlug, duplicateListing]);
 
 
     //     useEffect(() => {
@@ -555,56 +565,93 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         }
 
         if (selectedListingId) {
+            let cancelled = false;
             GetOneListing(selectedListingId)
-                .then(data => setCurrentListing(data.data))
+                .then(data => {
+                    if (!cancelled) {
+                        setCurrentListing(data.data);
+                    }
+                })
                 .catch(err => console.log(err.message));
+            return () => {
+                cancelled = true;
+            };
+        } else {
+            setCurrentListing(null);
         }
 
     }, [selectedListingId, openAddListingDialog]);
 
+    const normalizeAddressPart = useCallback((val?: string | number | null) => {
+        return (val ?? "").toString().trim().replace(/\s+/g, " ").toLowerCase();
+    }, []);
+
+    const findMatchingListing = useCallback((excludeUuid?: string | null) => {
+        if (!address?.trim() || listingData.length === 0) return null;
+        const addrNorm = normalizeAddressPart(address);
+        const cityNorm = normalizeAddressPart(city);
+        const suiteNorm = normalizeAddressPart(suite);
+
+        return listingData.find(l =>
+            (!excludeUuid || l.uuid !== excludeUuid) &&
+            normalizeAddressPart(l.address) === addrNorm &&
+            normalizeAddressPart(l.city) === cityNorm &&
+            normalizeAddressPart(l.suite) === suiteNorm
+        ) || null;
+    }, [address, city, suite, listingData, normalizeAddressPart]);
+
     useEffect(() => {
-        if (openAddListingDialog && !currentListing?.uuid && address?.trim() && listingData.length > 0) {
-            const match = listingData.find(l =>
-                l.address?.toLowerCase().trim() === address.toLowerCase().trim() &&
-                l.city?.toLowerCase().trim() === city.toLowerCase().trim() &&
-                (l.suite?.toString().toLowerCase().trim() || "") === (suite?.toString().toLowerCase().trim() || "")
-            );
+        if (openAddListingDialog && address?.trim() && listingData.length > 0) {
+            const match = findMatchingListing(currentListing?.uuid || selectedListingId);
 
             if (match && match.uuid !== duplicateListing?.uuid) {
                 setDuplicateListing(match);
-                toast.warning("The address you entered already exists.");
+                toast.warning(
+                    currentListing?.uuid
+                        ? "Another property with this address already exists."
+                        : "The address you entered already exists."
+                );
             } else if (!match) {
                 setDuplicateListing(null);
             }
         } else {
             setDuplicateListing(null);
         }
-    }, [address, city, listingData, openAddListingDialog, currentListing?.uuid, suite, duplicateListing?.uuid]);
+    }, [address, city, listingData, openAddListingDialog, currentListing?.uuid, selectedListingId, suite, duplicateListing?.uuid, findMatchingListing]);
     useEffect(() => {
         if (currentListing) {
+            if (lastInitializedListingUuidRef.current === currentListing.uuid) {
+                return;
+            }
+            lastInitializedListingUuidRef.current = currentListing.uuid;
             if (currentListing.agent?.uuid) {
                 setConnectedAgent(currentListing.agent.uuid);
             }
-            setListingPrice(formatPriceWithCommas(currentListing.listing_price));
-            setMls(currentListing.mls_number || "");
-            setBedrooms(currentListing.bedrooms ?? "");
-            setBathrooms(currentListing.bathrooms ?? "");
-            setSquareFootage(currentListing.square_footage ? currentListing.square_footage.toString() : "");
-            setLotSize(currentListing.lot_size?.toString() || "");
-            setYearConstructed(currentListing.year_constructed?.toString() || "");
-            setParkingSpots(currentListing.parking_spots?.toString() || "");
-            setPropertyType(currentListing.property_type || "");
-            setPropertyStatus(currentListing.property_status || "");
-            setHeading(currentListing.heading || "");
-            setDescription(currentListing.description || "");
-            setSuite(currentListing.suite || "");
-            setAddress(currentListing.address || "");
-            setCity(currentListing.city || "");
-            setProvince(currentListing.province);
-            setPostalCode(currentListing.postal_code || "");
-            setCountry(currentListing.country || "CA");
+            setListingPrice(formatPriceWithCommas(tempPropertyData?.listing_price ?? currentListing.listing_price));
+            setMls((tempPropertyData?.mls_number ?? currentListing.mls_number) || "");
+            setBedrooms(tempPropertyData?.bedrooms ?? currentListing.bedrooms ?? "");
+            setBathrooms(tempPropertyData?.bathrooms ?? currentListing.bathrooms ?? "");
+            setSquareFootage(
+                (tempPropertyData?.square_footage ?? currentListing.square_footage)
+                    ? String(tempPropertyData?.square_footage ?? currentListing.square_footage)
+                    : ""
+            );
+            setLotSize((tempPropertyData?.lot_size ?? currentListing.lot_size)?.toString() || "");
+            setYearConstructed((tempPropertyData?.year_constructed ?? currentListing.year_constructed)?.toString() || "");
+            setParkingSpots((tempPropertyData?.parking_spots ?? currentListing.parking_spots)?.toString() || "");
+            setPropertyType((tempPropertyData?.property_type ?? currentListing.property_type) || "");
+            setPropertyStatus((tempPropertyData?.property_status ?? currentListing.property_status) || "");
+            setHeading((tempPropertyData?.heading ?? currentListing.heading) || "");
+            setDescription((tempPropertyData?.description ?? currentListing.description) || "");
+            setSuite((tempPropertyData?.suite ?? currentListing.suite) || "");
+            setAddress((tempPropertyData?.address ?? currentListing.address) || "");
+            setCity((tempPropertyData?.city ?? currentListing.city) || "");
+            setProvince((tempPropertyData?.province ?? currentListing.province) || "");
+            setPostalCode((tempPropertyData?.postal_code ?? currentListing.postal_code) || "");
+            setCountry((tempPropertyData?.country ?? currentListing.country) || "CA");
             setIsInitialized(true);
         } else if (tempPropertyData && !selectedListingId && !isInitialized) {
+            lastInitializedListingUuidRef.current = null;
             // Restore from tempPropertyData if no listing is selected
             setConnectedAgent(tempPropertyData.agent_id || "");
             setListingPrice(formatPriceWithCommas(tempPropertyData.listing_price));
@@ -639,7 +686,9 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         }
     }, [currentListing, selectedListingId, tempPropertyData, isInitialized]);
     useEffect(() => {
-        if (!selectedListingId && (address || squareFootage) && !isLoading && !currentListing) {
+        const shouldSyncNew = !selectedListingId && (address || squareFootage) && !isLoading && !currentListing;
+        const shouldSyncEdit = Boolean(currentListing?.uuid) && isInitialized && !isLoading;
+        if (shouldSyncNew || shouldSyncEdit) {
             const payload = {
                 listing_price: parsePriceToNumber(listingPrice),
                 mls_number: mls,
@@ -669,7 +718,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         selectedListingId, listingPrice, mls, bedrooms, bathrooms, connectedAgent,
         squareFootage, lotSize, yearConstructed, parkingSpots, propertyType,
         propertyStatus, heading, description, suite, address, city, province,
-        postalCode, country, propertyLatitude, propertyLongitude, setTempPropertyData, isLoading, currentListing
+        postalCode, country, propertyLatitude, propertyLongitude, setTempPropertyData, isLoading, currentListing, isInitialized
     ]);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -697,6 +746,15 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         }
         if (!postalCode?.trim()) {
             toast.error('Postal Code is required.');
+            return;
+        }
+        if (!currentListing?.uuid && (duplicateListing || findMatchingListing())) {
+            toast.error('This property address already exists. Please continue with the existing listing or enter a different address.');
+            return;
+        }
+        if (currentListing?.uuid && findMatchingListing(currentListing.uuid)) {
+            setFieldErrors({ address: ['A property with this address already exists.'] });
+            toast.error('A property with this address already exists.');
             return;
         }
 
@@ -786,7 +844,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                 });
 
                 setFieldErrors(normalizedErrors);
-                toast.error("Validation error kindly re-check your form");
+                const firstError = Object.values(normalizedErrors).flat()[0];
+                toast.error(firstError || "Validation error kindly re-check your form");
             } else if (error instanceof Error) {
                 toast.error(error.message);
             } else {
@@ -1190,19 +1249,25 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                     {duplicateListing && (
                                         <div className='w-full p-4 mb-4 rounded-lg bg-red-50 border border-red-200 flex flex-col gap-3'>
                                             <p className='text-red-600 text-[14px] font-[500]'>
-                                                This listing already exists. Do you want to continue with that listing?
+                                                {currentListing?.uuid
+                                                    ? "A property with this address already exists. You cannot change this property to a duplicate address."
+                                                    : "This listing already exists. Do you want to continue with that listing?"}
                                             </p>
-                                            <div className='flex items-center gap-3'>
-                                                <button
-                                                    onClick={() => {
-                                                        handleListingSelect(duplicateListing.uuid);
-                                                        setDuplicateListing(null); // Clear duplicate after selection
-                                                    }}
-                                                    className='px-4 py-1.5 bg-red-600 text-white rounded-md text-[13px] font-[500] hover:bg-red-700 transition-colors'
-                                                >
-                                                    Continue with Existing Listing
-                                                </button>
-                                            </div>
+                                            {!currentListing?.uuid && (
+                                                <div className='flex items-center gap-3'>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const targetUuid = duplicateListing.uuid;
+                                                            setDuplicateListing(null); // Clear duplicate after selection
+                                                            handleListingSelect(targetUuid, true);
+                                                        }}
+                                                        className='px-4 py-1.5 bg-red-600 text-white rounded-md text-[13px] font-[500] hover:bg-red-700 transition-colors'
+                                                    >
+                                                        Continue with Existing Listing
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                     <Accordion

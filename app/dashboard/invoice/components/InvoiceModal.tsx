@@ -160,10 +160,14 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                 tax_type: editData.tax_type,
                 tax_number: editData.tax_number || editData.tax_snapshot?.tax_number,
                 items: editData.items.map((item: any) => ({
+                    uuid: item.uuid || undefined,
                     description: item.description,
-                    quantity: item.quantity,
-                    unit_price: item.unit_price,
-                    order_service_id: item.order_service_id || item.order_service?.id || null
+                    quantity: parseFloat(item.quantity) || 1,
+                    unit_price: parseFloat(item.unit_price) || 0,
+                    gst_enabled: item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true,
+                    pst_enabled: item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false,
+                    order_service_id: item.order_service_id || item.order_service?.id || item.orderService?.id || null,
+                    order_service_uuid: item.order_service_uuid || item.order_service?.uuid || item.orderService?.uuid || null,
                 }))
             }
             await UpdateInvoice(invoice.uuid, payload)

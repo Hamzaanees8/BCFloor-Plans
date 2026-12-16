@@ -320,7 +320,16 @@ export default function EditSquareFootage({ currentOrder, setArea, updateInvoice
     <div className="bg-transparent p-0 border-none space-y-3 md:bg-[#F5F5F5] md:p-4 md:rounded md:border md:border-gray-300 text-[14px] text-[#666666] font-alexandria md:space-y-6 pb-4 md:pb-0">
       {!hideHeader && (
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 px-4 md:px-0">
-          <div className="text-[16px] md:text-[24px] font-[400] break-words">{currentOrder?.property_address}, {currentOrder?.property_location}</div>
+          <div className="text-[16px] md:text-[24px] font-[400] break-words">
+            {currentOrder?.property?.address || currentOrder?.property_address}
+            {(currentOrder?.property?.city || currentOrder?.property?.province || currentOrder?.property_location)
+              ? `, ${
+                  currentOrder?.property?.city || currentOrder?.property?.province
+                    ? [currentOrder?.property?.city, currentOrder?.property?.province].filter(Boolean).join(", ")
+                    : currentOrder?.property_location
+                }`
+              : ""}
+          </div>
           {userType === 'admin' && (
             <div className="flex items-center space-x-2">
               <Switch id="update-invoice-sqft" checked={updateInvoice} onCheckedChange={setUpdateInvoice} className="data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-[#E06D5E]" />

@@ -180,6 +180,7 @@ export default function OrderDetailView({
     setCalendarServices,
     servicesData,
     setServicesData,
+    setIsSubmitted,
   } = useOrderContext();
 
   useEffect(() => {
@@ -636,6 +637,7 @@ export default function OrderDetailView({
                         if (activeTab === "appointment") {
                           onClose();
                           if (currentOrder?.uuid) {
+                            setIsSubmitted(false);
                             router.push(`/dashboard/orders/create/${currentOrder.uuid}?isEdit=true`);
                           }
                         } else if (activeTab === "square_footage") {

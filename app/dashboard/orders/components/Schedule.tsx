@@ -79,6 +79,7 @@ import {
   getEffectiveServiceDuration,
   getVendorServiceTimeAdjustment,
   isDiyPrintService,
+  isExactBookedSlotMatch,
   isServiceRequiringTravel,
   validateAgentSlotDuration,
 } from "../utils/serviceTimeUtils";
@@ -89,6 +90,7 @@ import { useAppContext } from "@/app/context/AppContext";
 import { useOrganization } from "@/app/context/OrganizationContext";
 import { GetTourSettings } from "@/app/dashboard/global-settings/global-settings";
 import ConfirmationDialog from "@/components/ConfirmationDialog";
+import { isPastBooking } from "@/lib/bookingUtils";
 
 interface Coordinate {
   lat: number;
@@ -137,12 +139,14 @@ export interface ScheduleProps {
   invalidServices?: string[];
   bookedServiceDurations?: Record<string, number>;
   bookedServiceOverrides?: Record<string, boolean>;
+  bookedServiceSlotKeys?: Record<string, string[]>;
 }
 
 const Schedule = ({
   invalidServices = [],
   bookedServiceDurations = {},
   bookedServiceOverrides = {},
+  bookedServiceSlotKeys = {},
 }: ScheduleProps) => {
   const { organization } = useOrganization();
   const { id } = useParams();
@@ -1403,11 +1407,23 @@ const Schedule = ({
                       ? bookedServiceOverrides[String(service.id)]
                       : undefined),
                   );
+                  const bookedSlotKeys =
+                    (service.uuid
+                      ? bookedServiceSlotKeys[service.uuid]
+                      : undefined) ??
+                    (service.id
+                      ? bookedServiceSlotKeys[String(service.id)]
+                      : undefined);
+                  const isExactBookedSlot = isExactBookedSlotMatch(
+                    serviceSlots,
+                    bookedSlotKeys,
+                  );
                   const slotValidation = validateAgentSlotDuration({
                     currentDuration,
                     requiredDuration,
                     bookedDuration,
                     hasBookedOverride,
+                    isExactBookedSlot,
                     isEdit,
                     isAdmin,
                     hasSelectedSlots: serviceSlots.length > 0,
@@ -1441,16 +1457,10 @@ const Schedule = ({
                         invalidServices.includes(service.uuid || "")
                       : invalidServices.includes(service.uuid || "");
 
-                  const today = new Date();
-                  today.setHours(0, 0, 0, 0);
                   const isPastDate =
                     isEdit &&
                     isTravelRequired &&
-                    serviceSlots.some((slot: Slot) => {
-                      if (!slot.date) return false;
-                      const slotDate = new Date(slot.date + "T00:00:00");
-                      return slotDate < today;
-                    });
+                    isPastBooking({ slots: serviceSlots });
 
                   const sTitle = (
                     service.title ||
@@ -1478,6 +1488,15 @@ const Schedule = ({
                             : "",
                         )}
                       >
+                        {isPastDate && !isAdmin && (
+                          <div className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-md">
+                            <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                            <p className="text-[11px] text-amber-800 leading-snug">
+                              This appointment is in the past and cannot be
+                              rescheduled by an agent. Please contact an admin.
+                            </p>
+                          </div>
+                        )}
                         <div className="flex justify-between items-start gap-2">
                           <div className="min-w-0 flex-1">
                             <p className="text-[12px]">
@@ -2527,12 +2546,7 @@ const Schedule = ({
                                     <div className="flex items-center gap-2 mt-3 px-3 py-2 bg-red-50 border border-red-200 rounded-md">
                                       <Info className="w-4 h-4 text-red-600 shrink-0" />
                                       <p className="text-[11px] text-red-700 leading-snug">
-                                        {slotValidation.reason ===
-                                          "cannot_shorten_special" ||
-                                        slotValidation.reason ===
-                                          "cannot_lengthen_special"
-                                          ? `This ${slotValidation.expectedSpecialDuration} min appointment was customized by an admin and cannot be shortened or lengthened (currently ${currentDuration} min).`
-                                          : `Selected time (${currentDuration} min) is shorter than the required ${minRequiredDuration} min. Please select at least ${minRequiredDuration} min to proceed.`}
+                                        {`Selected time (${currentDuration} min) is shorter than the required ${minRequiredDuration} min. Please select at least ${minRequiredDuration} min to proceed.`}
                                       </p>
                                     </div>
                                   )}

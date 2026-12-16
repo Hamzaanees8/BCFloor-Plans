@@ -228,7 +228,14 @@ const HouseSheetModal: React.FC<Props> = ({
                 className={`flex items-start md:items-center uppercase justify-between ${userType}-text text-[14px] md:text-[24px] font-[400] gap-2`}
               >
                 <span className="break-words text-left">
-                  {orderData?.property_address}, {orderData?.property_location}{" "}
+                  {orderData?.property?.address || orderData?.property_address}
+                  {(orderData?.property?.city || orderData?.property?.province || orderData?.property_location)
+                    ? `, ${
+                        orderData?.property?.city || orderData?.property?.province
+                          ? [orderData?.property?.city, orderData?.property?.province].filter(Boolean).join(", ")
+                          : orderData?.property_location
+                      }`
+                    : ""}{" "}
                   {orderData?.id ? `> Order #${orderData.id}` : ""}
                 </span>
                 <Button

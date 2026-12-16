@@ -35,9 +35,11 @@ import { useAppContext } from "@/app/context/AppContext";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
 import OrderStepper from "../components/OrderStepper";
 import {
+  buildBookedSlotKeys,
   getEffectiveServiceDuration,
   getVendorServiceTimeAdjustment,
   splitSlotInto15MinChunks,
+  isExactBookedSlotMatch,
   isServiceRequiringTravel,
   validateAgentSlotDuration,
 } from "../utils/serviceTimeUtils";
@@ -173,16 +175,25 @@ const OrderForm = () => {
   const [notifyVendor, setNotifyVendor] = useState(true);
   const [notifyAdmin, setNotifyAdmin] = useState(true);
   const [isUpdatingOrder, setIsUpdatingOrder] = useState(false);
+  const [isContextReady, setIsContextReady] = useState(
+    Boolean(userId || isEdit || searchParams.get("transfer") === "true"),
+  );
 
   const isOrderUpdate = Boolean(userId) || isEdit || Boolean(currentUser);
 
-  const { bookedServiceDurations, bookedServiceOverrides } = useMemo(() => {
+  const {
+    bookedServiceDurations,
+    bookedServiceOverrides,
+    bookedServiceSlotKeys,
+  } = useMemo(() => {
     const durations: Record<string, number> = {};
     const overrides: Record<string, boolean> = {};
+    const slotKeys: Record<string, string[]> = {};
     if (!currentUser?.slots?.length)
       return {
         bookedServiceDurations: durations,
         bookedServiceOverrides: overrides,
+        bookedServiceSlotKeys: slotKeys,
       };
     for (const slot of currentUser.slots) {
       const matchedService = (currentUser.services || []).find(
@@ -191,20 +202,27 @@ const OrderForm = () => {
       const mins =
         splitSlotInto15MinChunks(slot.start_time, slot.end_time).length * 15;
       const hasOverride = Boolean(Number(slot.schedule_override));
+      const keysForSlot = buildBookedSlotKeys([slot]);
       if (matchedService?.service?.uuid) {
         durations[matchedService.service.uuid] =
           (durations[matchedService.service.uuid] || 0) + mins;
         if (hasOverride) overrides[matchedService.service.uuid] = true;
+        slotKeys[matchedService.service.uuid] = [
+          ...(slotKeys[matchedService.service.uuid] || []),
+          ...keysForSlot,
+        ];
       }
       if (slot.service_id !== undefined && slot.service_id !== null) {
         const sid = String(slot.service_id);
         durations[sid] = (durations[sid] || 0) + mins;
         if (hasOverride) overrides[sid] = true;
+        slotKeys[sid] = [...(slotKeys[sid] || []), ...keysForSlot];
       }
     }
     return {
       bookedServiceDurations: durations,
       bookedServiceOverrides: overrides,
+      bookedServiceSlotKeys: slotKeys,
     };
   }, [currentUser]);
 
@@ -312,8 +330,12 @@ const OrderForm = () => {
     const isTransfer = searchParams.get("transfer") === "true";
     if (!userId && !isEdit && !isTransfer) {
       resetOrderData();
+    } else {
+      // Ensure edit/add-service sessions never inherit a stale isSubmitted=true from a prior order
+      setIsSubmitted(false);
     }
-  }, [userId, isEdit, searchParams, resetOrderData]);
+    setIsContextReady(true);
+  }, [userId, isEdit, searchParams, resetOrderData, setIsSubmitted]);
 
   useEffect(() => {
     const hasStartedBooking =
@@ -435,6 +457,7 @@ const OrderForm = () => {
     setAppliedQuantityDiscounts([]);
     setIsSplitInvoice(false);
     setSelectedSlots([]);
+    setIsSubmitted(false);
     setCustomPrices({});
     setCustomServiceNames({});
     setSelectedOptions({});
@@ -741,11 +764,19 @@ const OrderForm = () => {
           bookedServiceOverrides[serviceUuid] ??
           (service.id ? bookedServiceOverrides[String(service.id)] : undefined),
         );
+        const bookedSlotKeys =
+          bookedServiceSlotKeys[serviceUuid] ??
+          (service.id ? bookedServiceSlotKeys[String(service.id)] : undefined);
+        const isExactBookedSlot = isExactBookedSlotMatch(
+          serviceSlots,
+          bookedSlotKeys,
+        );
         const slotValidation = validateAgentSlotDuration({
           currentDuration,
           requiredDuration,
           bookedDuration,
           hasBookedOverride,
+          isExactBookedSlot,
           isEdit,
           isAdmin: role === "admin",
           hasSelectedSlots: serviceSlots.length > 0,
@@ -754,22 +785,12 @@ const OrderForm = () => {
         if (!slotValidation.isValid) {
           newInvalidServices.push(serviceUuid);
           if (!firstErrorToastShown) {
-            if (slotValidation.reason === "cannot_shorten_special") {
-              toast.error(
-                `Cannot shorten "${service.title}". This ${slotValidation.expectedSpecialDuration} min slot was customized by an admin.`,
-              );
-            } else if (slotValidation.reason === "cannot_lengthen_special") {
-              toast.error(
-                `Cannot lengthen "${service.title}". This ${slotValidation.expectedSpecialDuration} min slot was customized by an admin.`,
-              );
-            } else {
-              const slotsNeeded = Math.ceil(
-                (slotValidation.minRequiredDuration - currentDuration) / 15,
-              );
-              toast.error(
-                `Please add ${slotsNeeded > 0 ? slotsNeeded : 1} more slot(s) for "${service.title}". Required: ${slotValidation.minRequiredDuration} min, Selected: ${currentDuration} min`,
-              );
-            }
+            const slotsNeeded = Math.ceil(
+              (slotValidation.minRequiredDuration - currentDuration) / 15,
+            );
+            toast.error(
+              `Please add ${slotsNeeded > 0 ? slotsNeeded : 1} more slot(s) for "${service.title}". Required: ${slotValidation.minRequiredDuration} min, Selected: ${currentDuration} min`,
+            );
             firstErrorToastShown = true;
           }
         }
@@ -848,11 +869,19 @@ const OrderForm = () => {
         bookedServiceOverrides[serviceId] ??
         (service.id ? bookedServiceOverrides[String(service.id)] : undefined),
       );
+      const bookedSlotKeys =
+        bookedServiceSlotKeys[serviceId] ??
+        (service.id ? bookedServiceSlotKeys[String(service.id)] : undefined);
+      const isExactBookedSlot = isExactBookedSlotMatch(
+        serviceSlots,
+        bookedSlotKeys,
+      );
       const slotValidation = validateAgentSlotDuration({
         currentDuration,
         requiredDuration,
         bookedDuration,
         hasBookedOverride,
+        isExactBookedSlot,
         isEdit,
         isAdmin: role === "admin",
         hasSelectedSlots: serviceSlots.length > 0,
@@ -1034,17 +1063,15 @@ const OrderForm = () => {
           {active !== "order" ? (
             <Button
               onClick={handleNext}
-              disabled={!isValid() || (isPast && role !== "admin")}
+              disabled={!isValid()}
               className={`w-[110px] md:w-[143px] h-[35px] md:h-[44px] border-[1px] text-[14px] md:text-[16px] font-[400] text-white flex gap-[5px] items-center justify-center transition-all disabled:opacity-50 disabled:cursor-not-allowed`}
               style={{
-                backgroundColor:
-                  isValid() && !(isPast && role !== "admin")
-                    ? roleSettings.pageTabColor
-                    : "#BBBBBB",
-                borderColor:
-                  isValid() && !(isPast && role !== "admin")
-                    ? roleSettings.pageTabColor
-                    : "#BBBBBB",
+                backgroundColor: isValid()
+                  ? roleSettings.pageTabColor
+                  : "#BBBBBB",
+                borderColor: isValid()
+                  ? roleSettings.pageTabColor
+                  : "#BBBBBB",
               }}
             >
               Next
@@ -1061,47 +1088,60 @@ const OrderForm = () => {
               Done
             </Button>
           ) : (
-            <Button
-              disabled={
-                isLoading ||
-                isUpdatingOrder ||
-                isRetryingOrder ||
-                (isPast && role !== "admin")
-              }
-              onClick={async (e) => {
-                if (isOrderUpdate) {
-                  handleOpenSubmitModal(e);
-                } else {
-                  setIsUpdatingOrder(true);
-                  try {
-                    const success =
-                      await confirmationRef.current?.handleSubmitOrder(e);
-                    if (success) {
-                      setIsSubmitted(true);
-                    } else {
-                      const errorMsg =
-                        confirmationRef.current?.getLastError?.() ||
-                        "Failed to create order";
-                      setOrderFailedError(errorMsg);
-                      setShowFailedRetryModal(true);
-                    }
-                  } finally {
-                    setIsUpdatingOrder(false);
-                  }
-                }
-              }}
-              className={`w-[110px] md:w-[143px] h-[35px] md:h-[44px] border-[1px] text-[14px] md:text-[16px] font-[400] text-white flex gap-[5px] items-center justify-center transition-all disabled:opacity-50 disabled:cursor-not-allowed`}
-              style={{
-                backgroundColor: roleSettings.pageTabColor,
-                borderColor: roleSettings.pageTabColor,
-              }}
-            >
-              {isLoading || isUpdatingOrder || isRetryingOrder ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                "Submit"
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              {isPast && role !== "admin" && (
+                <span className="text-[12px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                  Past appointments cannot be modified by agents. Please contact
+                  an admin.
+                </span>
               )}
-            </Button>
+              <Button
+                disabled={
+                  isLoading ||
+                  isUpdatingOrder ||
+                  isRetryingOrder ||
+                  (isPast && role !== "admin")
+                }
+                title={
+                  isPast && role !== "admin"
+                    ? "Past appointments cannot be modified by agents. Please contact an admin."
+                    : undefined
+                }
+                onClick={async (e) => {
+                  if (isOrderUpdate) {
+                    handleOpenSubmitModal(e);
+                  } else {
+                    setIsUpdatingOrder(true);
+                    try {
+                      const success =
+                        await confirmationRef.current?.handleSubmitOrder(e);
+                      if (success) {
+                        setIsSubmitted(true);
+                      } else {
+                        const errorMsg =
+                          confirmationRef.current?.getLastError?.() ||
+                          "Failed to create order";
+                        setOrderFailedError(errorMsg);
+                        setShowFailedRetryModal(true);
+                      }
+                    } finally {
+                      setIsUpdatingOrder(false);
+                    }
+                  }
+                }}
+                className={`w-[110px] md:w-[143px] h-[35px] md:h-[44px] border-[1px] text-[14px] md:text-[16px] font-[400] text-white flex gap-[5px] items-center justify-center transition-all disabled:opacity-50 disabled:cursor-not-allowed`}
+                style={{
+                  backgroundColor: roleSettings.pageTabColor,
+                  borderColor: roleSettings.pageTabColor,
+                }}
+              >
+                {isLoading || isUpdatingOrder || isRetryingOrder ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  "Submit"
+                )}
+              </Button>
+            </div>
           )}
         </div>
       </div>
@@ -1118,37 +1158,40 @@ const OrderForm = () => {
         />
       </div>
 
-      <div>
-        {active === "property" && (
-          <div>
-            <Property onSetActiveTab={setActive} />
-          </div>
-        )}
-        {active === "services" && (
-          <div>
-            <Services showAll={false} />
-          </div>
-        )}
-        {active === "schedule" && (
-          <div>
-            <Schedule
-              invalidServices={invalidServices}
-              bookedServiceDurations={bookedServiceDurations}
-              bookedServiceOverrides={bookedServiceOverrides}
-            />
-          </div>
-        )}
-        {active === "contact" && (
-          <div>
-            <Contact />
-          </div>
-        )}
-        {active === "order" && (
-          <div>
-            <Confirmation ref={confirmationRef} />
-          </div>
-        )}
-      </div>
+      {isContextReady && (
+        <div>
+          {active === "property" && (
+            <div>
+              <Property onSetActiveTab={setActive} />
+            </div>
+          )}
+          {active === "services" && (
+            <div>
+              <Services showAll={false} />
+            </div>
+          )}
+          {active === "schedule" && (
+            <div>
+              <Schedule
+                invalidServices={invalidServices}
+                bookedServiceDurations={bookedServiceDurations}
+                bookedServiceOverrides={bookedServiceOverrides}
+                bookedServiceSlotKeys={bookedServiceSlotKeys}
+              />
+            </div>
+          )}
+          {active === "contact" && (
+            <div>
+              <Contact />
+            </div>
+          )}
+          {active === "order" && (
+            <div>
+              <Confirmation ref={confirmationRef} />
+            </div>
+          )}
+        </div>
+      )}
 
       <AlertDialog open={showConfirmation} onOpenChange={setShowConfirmation}>
         <AlertDialogContent className="w-[320px] md:w-[565px] max-w-[565px] rounded-[8px] p-4 md:p-6 gap-[10px] font-alexandria">

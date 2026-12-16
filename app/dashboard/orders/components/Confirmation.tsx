@@ -38,6 +38,7 @@ import {
   GetVendors,
   OrderPayload,
   CreateListings,
+  EditListings,
 } from "../orders";
 import { isServiceRequiringTravel } from "../utils/serviceTimeUtils";
 
@@ -92,6 +93,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     agentNotes,
     coAgents,
     selectedServices,
+    selectedOptions,
     discountCode,
     setDiscountCode,
     appliedCodeDiscount,
@@ -401,6 +403,8 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
   ]);
 
   useEffect(() => {
+    if (!createdOrderUuid) return;
+
     const token = localStorage.getItem("token");
 
     if (!token) {
@@ -558,6 +562,26 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     setIsLoading(true);
 
     try {
+      // Ensure every unpaid service that has pricing options has a valid option_id or custom value
+      for (const sel of selectedServices) {
+        if (sel.payment_status?.toUpperCase() === "PAID") continue;
+        const fullService = services.find((s) => s.uuid === sel.uuid);
+        const options = fullService?.product_options || [];
+        if (options.length > 0 && !sel.option_id && !sel.custom) {
+          const matchedOpt = options.find(
+            (o) =>
+              o.title === sel.optionName ||
+              (sel.uuid && o.title === selectedOptions[sel.uuid]),
+          );
+          if (!matchedOpt?.uuid) {
+            const msg = `Please select a pricing option for "${sel.title || fullService?.name || "selected service"}" before submitting.`;
+            lastErrorRef.current = msg;
+            toast.error(msg);
+            return false;
+          }
+        }
+      }
+
       const discounts = buildDiscountPayload();
       const token = localStorage.getItem("token") || "";
 
@@ -591,6 +615,46 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
         } else {
           toast.error("Failed to create property");
           throw new Error("Failed to create property");
+        }
+      } else if (propertyId && tempPropertyData && userId) {
+        const baseline = (selectedCurrentListing || orderData?.property) as Record<string, any> | undefined;
+        const normalizeVal = (val: unknown) =>
+          val === undefined || val === null ? "" : String(val).trim();
+        const propertyChanged =
+          !baseline ||
+          normalizeVal(tempPropertyData.address) !== normalizeVal(baseline.address) ||
+          normalizeVal(tempPropertyData.suite) !== normalizeVal(baseline.suite) ||
+          normalizeVal(tempPropertyData.city) !== normalizeVal(baseline.city) ||
+          normalizeVal(tempPropertyData.province) !== normalizeVal(baseline.province) ||
+          normalizeVal(tempPropertyData.postal_code) !== normalizeVal(baseline.postal_code) ||
+          normalizeVal(tempPropertyData.country) !== normalizeVal(baseline.country) ||
+          normalizeVal(tempPropertyData.square_footage) !== normalizeVal(baseline.square_footage) ||
+          normalizeVal(tempPropertyData.listing_price) !== normalizeVal(baseline.listing_price) ||
+          normalizeVal(tempPropertyData.mls_number) !== normalizeVal(baseline.mls_number) ||
+          normalizeVal(tempPropertyData.bedrooms) !== normalizeVal(baseline.bedrooms) ||
+          normalizeVal(tempPropertyData.bathrooms) !== normalizeVal(baseline.bathrooms) ||
+          normalizeVal(tempPropertyData.lot_size) !== normalizeVal(baseline.lot_size) ||
+          normalizeVal(tempPropertyData.year_constructed) !== normalizeVal(baseline.year_constructed) ||
+          normalizeVal(tempPropertyData.parking_spots) !== normalizeVal(baseline.parking_spots) ||
+          normalizeVal(tempPropertyData.property_type) !== normalizeVal(baseline.property_type) ||
+          normalizeVal(tempPropertyData.property_status) !== normalizeVal(baseline.property_status) ||
+          normalizeVal(tempPropertyData.heading) !== normalizeVal(baseline.heading) ||
+          normalizeVal(tempPropertyData.description) !== normalizeVal(baseline.description);
+
+        if (propertyChanged) {
+          const editListingPayload = {
+            ...tempPropertyData,
+            agent_id: tempPropertyData.agent_id || finalAgentId,
+            _method: "PUT",
+          };
+          const editListingResponse = await EditListings(
+            propertyId,
+            editListingPayload as any,
+            token,
+          );
+          if (editListingResponse?.data && setSelectedCurrentListing) {
+            setSelectedCurrentListing(editListingResponse.data);
+          }
         }
       }
 
@@ -659,10 +723,22 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
               ? rawVendorId
               : undefined;
 
+          const fullService = services.find((s) => s.uuid === service.uuid);
+          const fallbackCatalogOption =
+            !service.option_id && !service.custom
+              ? fullService?.product_options?.find(
+                  (o) =>
+                    o.title === service.optionName ||
+                    (service.uuid && o.title === selectedOptions[service.uuid]),
+                )
+              : undefined;
+          const resolvedOptionId =
+            service.option_id ?? fallbackCatalogOption?.uuid ?? undefined;
+
           return {
             ...(service.service_uuid && { uuid: service.service_uuid }), // Include uuid for existing services
             service_id: service.uuid as string,
-            option_id: service.option_id ?? undefined,
+            option_id: resolvedOptionId,
             amount: Number(computedPrice.toFixed(2)),
             vendor_id: resolvedVendorId,
             custom: service.custom ?? undefined,

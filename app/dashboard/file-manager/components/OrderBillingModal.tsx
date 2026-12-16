@@ -964,25 +964,37 @@ export default function OrderBillingModal({
 
     setIsSavingInvoice(true);
     try {
-      await UpdateInvoice(targetUuid, {
+      const res = await UpdateInvoice(targetUuid, {
         notes: editingInvoiceData.notes,
         tax_rate: editingInvoiceData.tax_rate,
         items: editingInvoiceData.items.map((item: any) => ({
-          uuid: item.uuid,
+          uuid: item.uuid || undefined,
           description: item.description,
-          quantity: parseInt(item.quantity || "1", 10),
-          unit_price: parseFloat(item.unit_price || "0"),
+          quantity: parseFloat(item.quantity || "1") || 1,
+          unit_price: parseFloat(item.unit_price || "0") || 0,
+          gst_enabled: item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true,
+          pst_enabled: item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false,
+          order_service_id:
+            item.order_service_id ||
+            item.order_service?.id ||
+            item.orderService?.id ||
+            null,
           order_service_uuid:
             item.order_service?.uuid ||
             item.orderService?.uuid ||
-            item.order_service_uuid,
+            item.order_service_uuid ||
+            null,
         })),
       });
 
       toast.success("Invoice updated successfully!");
+      const updatedInvoice = res?.data;
       setServiceInvoicePopup((prev) =>
         prev
-          ? { ...prev, invoice: { ...prev.invoice, ...editingInvoiceData } }
+          ? {
+              ...prev,
+              invoice: updatedInvoice || { ...prev.invoice, ...editingInvoiceData },
+            }
           : null,
       );
       setIsEditingInvoice(false);
