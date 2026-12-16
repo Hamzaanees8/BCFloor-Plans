@@ -26,6 +26,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -62,6 +63,7 @@ import {
   buildFullAddress,
   buildVendorHomeAddress,
   calculateSunsetWindowForDate,
+  DEFAULT_MAX_COMMUTE_MINUTES,
   getTravelDiagnostics,
   getVendorMaxCommuteMinutes,
   makeTravelPairKey,
@@ -176,6 +178,9 @@ const Schedule = ({
   const [vendorDistances, setVendorDistances] = useState<
     Record<string, number>
   >({});
+  const [vendorDistanceKm, setVendorDistanceKm] = useState<
+    Record<string, number>
+  >({});
   const [orgContact, setOrgContact] = useState<{
     phone: string;
     email: string;
@@ -235,6 +240,19 @@ const Schedule = ({
     serviceUuid?: string;
     serviceId?: string | number;
     value: string;
+  } | null>(null);
+  const [pendingFarVendorSelection, setPendingFarVendorSelection] = useState<{
+    serviceKey: string;
+    serviceUuid?: string;
+    serviceId?: string | number;
+    vendor: VendorData;
+    value: string;
+    travelMins: number;
+    distanceKm?: number;
+    maxCommuteMins: number;
+    vendorAddress: string;
+    propertyAddress: string;
+    hasExistingSlots: boolean;
   } | null>(null);
   const [isCalculating, setIsCalculating] = useState(true);
   const [propertyLocation, setPropertyLocation] =
@@ -1037,19 +1055,24 @@ const Schedule = ({
     const origins = Array.from(seenOrigins.keys()).map((addr) => ({
       address: addr,
       isExternal: false,
+      bidirectional: false,
     }));
 
-    // Uses travelTimeEngine's shared session/memory cache & deduped Distance Matrix calls,
-    // warming both directions so OneDayCalendar calendars hit memory/session cache immediately.
+    // Home/start locations only need one-way (vendor home -> property) travel metrics,
+    // cutting Distance Matrix API calls for vendor home addresses in half while still
+    // warming the shared travelTimeEngine cache for OneDayCalendar.
     const travelMap = await resolveTravelToDestination(origins, cleanDest);
     const estimatedTimes: Record<string, number> = {};
+    const estimatedKm: Record<string, number> = {};
 
     vendorHomePairs.forEach(({ vendorUUID, homeAddress }) => {
       const forwardKey = makeTravelPairKey(homeAddress, cleanDest);
-      const reverseKey = makeTravelPairKey(cleanDest, homeAddress);
-      const metrics = travelMap.get(forwardKey) ?? travelMap.get(reverseKey);
+      const metrics = travelMap.get(forwardKey);
       if (metrics) {
         estimatedTimes[vendorUUID] = Math.ceil(metrics.durationMins);
+        if (Number.isFinite(metrics.distanceKm)) {
+          estimatedKm[vendorUUID] = metrics.distanceKm;
+        }
       }
     });
 
@@ -1065,6 +1088,19 @@ const Schedule = ({
       }
       return changed ? { ...prev, ...estimatedTimes } : prev;
     });
+
+    if (Object.keys(estimatedKm).length > 0) {
+      setVendorDistanceKm((prev) => {
+        let changed = false;
+        for (const [k, v] of Object.entries(estimatedKm)) {
+          if (prev[k] !== v) {
+            changed = true;
+            break;
+          }
+        }
+        return changed ? { ...prev, ...estimatedKm } : prev;
+      });
+    }
   }
 
   const checkVendorBookableForAgent = (
@@ -1179,16 +1215,18 @@ const Schedule = ({
               </PopoverContent>
             </Popover>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setShowLoggerModal(true)}
-            className="flex items-center gap-1.5 text-xs border-slate-300 text-slate-700 hover:bg-slate-100"
-          >
-            <Bug className="w-3.5 h-3.5 text-slate-600" />
-            <span>Schedule Logger</span>
-          </Button>
+          {isAdmin && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowLoggerModal(true)}
+              className="flex items-center gap-1.5 text-xs border-slate-300 text-slate-700 hover:bg-slate-100"
+            >
+              <Bug className="w-3.5 h-3.5 text-slate-600" />
+              <span>Schedule Logger</span>
+            </Button>
+          )}
         </div>
       )}
       {servicesToSchedule.length === 0 ? (
@@ -1241,6 +1279,52 @@ const Schedule = ({
                   };
                   const handleVendorDropdownChange = (value: string) => {
                     if (value === selectedVendor) return;
+                    if (
+                      isAdmin &&
+                      isTravelRequired &&
+                      value !== "all" &&
+                      value !== "none"
+                    ) {
+                      const chosenVendor = vendorsData.find(
+                        (v) => v.uuid === value,
+                      );
+                      const travelMins = chosenVendor?.uuid
+                        ? vendorDistances[chosenVendor.uuid]
+                        : undefined;
+                      const maxCommuteMins = chosenVendor
+                        ? getVendorMaxCommuteMinutes(
+                            chosenVendor,
+                            (portalSettings as any)?.commute_minutes ?? null,
+                          )
+                        : DEFAULT_MAX_COMMUTE_MINUTES;
+
+                      if (
+                        chosenVendor &&
+                        travelMins !== undefined &&
+                        travelMins > maxCommuteMins
+                      ) {
+                        setPendingFarVendorSelection({
+                          serviceKey,
+                          serviceUuid: service.uuid,
+                          serviceId: service.id,
+                          vendor: chosenVendor,
+                          value,
+                          travelMins,
+                          distanceKm: chosenVendor.uuid
+                            ? vendorDistanceKm[chosenVendor.uuid]
+                            : undefined,
+                          maxCommuteMins,
+                          vendorAddress:
+                            buildVendorHomeAddress(chosenVendor) || "Not set",
+                          propertyAddress:
+                            canonicalDestinationAddress ||
+                            fullAddress ||
+                            addressString,
+                          hasExistingSlots: serviceSlots.length > 0,
+                        });
+                        return;
+                      }
+                    }
                     if (serviceSlots.length > 0) {
                       setPendingVendorChange({
                         serviceKey,
@@ -1952,27 +2036,71 @@ const Schedule = ({
                                     )}
                                   </SelectContent>
                                 </Select>
-                                {noVendors &&
-                                  portalSettings?.show_org_details_on_empty_schedule &&
-                                  orgContact && (
-                                    <div className="flex items-center gap-2 mt-3 px-3 py-2 bg-red-50 border border-red-200 rounded-md">
-                                      <Info className="w-4 h-4 text-red-600 shrink-0" />
+                                {noVendors && (
+                                  <div className="mt-3 px-3 py-2.5 bg-red-50 border border-red-200 rounded-md space-y-2">
+                                    <div className="flex items-start gap-2">
+                                      <Info className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                                       <p className="text-[11px] text-red-700 leading-snug">
                                         <span className="font-semibold">
                                           No vendors available.
                                         </span>{" "}
-                                        Please contact us at{" "}
-                                        <span className="font-semibold">
-                                          {orgContact.phone || ""}
-                                        </span>{" "}
-                                        {orgContact.email ? `or ` : ""}
-                                        <span className="font-semibold">
-                                          {orgContact.email || ""}
-                                        </span>{" "}
-                                        to schedule this service.
+                                        {portalSettings?.show_org_details_on_empty_schedule &&
+                                        orgContact ? (
+                                          <>
+                                            Please contact us at{" "}
+                                            <span className="font-semibold">
+                                              {orgContact.phone || ""}
+                                            </span>{" "}
+                                            {orgContact.email ? `or ` : ""}
+                                            <span className="font-semibold">
+                                              {orgContact.email || ""}
+                                            </span>{" "}
+                                            to schedule this service.
+                                          </>
+                                        ) : (
+                                          "No vendor is available to perform this service for the selected property."
+                                        )}
                                       </p>
                                     </div>
-                                  )}
+                                    {isAgent &&
+                                      service.payment_status?.toUpperCase() !==
+                                        "PAID" && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedServices((prev: any[]) =>
+                                              prev.filter(
+                                                (s: any) =>
+                                                  !(
+                                                    (service.uuid &&
+                                                      s.uuid === service.uuid) ||
+                                                    (service.id &&
+                                                      String(s.id) ===
+                                                        String(service.id))
+                                                  ),
+                                              ),
+                                            );
+                                            setSelectedSlots((prev: Slot[]) =>
+                                              prev.filter(
+                                                (sl: Slot) =>
+                                                  !(
+                                                    (service.uuid &&
+                                                      String(sl.service_id) ===
+                                                        String(service.uuid)) ||
+                                                    (service.id &&
+                                                      String(sl.service_id) ===
+                                                        String(service.id))
+                                                  ),
+                                              ),
+                                            );
+                                          }}
+                                          className="text-[11px] font-semibold text-red-700 hover:text-red-900 underline cursor-pointer"
+                                        >
+                                          Remove Service from Order
+                                        </button>
+                                      )}
+                                  </div>
+                                )}
                               </>
                             );
                           })()}
@@ -2696,7 +2824,125 @@ const Schedule = ({
         cancelText="Cancel"
       />
 
-      <Dialog open={showLoggerModal} onOpenChange={setShowLoggerModal}>
+      <Dialog
+        open={Boolean(pendingFarVendorSelection)}
+        onOpenChange={(open) => {
+          if (!open) setPendingFarVendorSelection(null);
+        }}
+      >
+        <DialogContent className="max-w-md font-alexandria">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700 text-base">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+              <span>Long Travel Distance Warning</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600 pt-1">
+              The selected vendor exceeds the allowed travel time limit for this property.
+            </DialogDescription>
+          </DialogHeader>
+          {pendingFarVendorSelection && (
+            <div className="space-y-3 text-xs text-slate-700 py-1">
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-1.5">
+                <div>
+                  <span className="font-semibold text-slate-900">Vendor:</span>{" "}
+                  {pendingFarVendorSelection.vendor.first_name}{" "}
+                  {pendingFarVendorSelection.vendor.last_name}
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-900">Vendor Start Location:</span>{" "}
+                  {pendingFarVendorSelection.vendorAddress}
+                </div>
+                <div>
+                  <span className="font-semibold text-slate-900">Property Address:</span>{" "}
+                  {pendingFarVendorSelection.propertyAddress}
+                </div>
+                <div className="pt-1 border-t border-amber-200/80 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>
+                    <span className="font-semibold text-amber-900">Estimated Travel:</span>{" "}
+                    <span className="font-semibold text-red-700">
+                      {formatTravelTime(pendingFarVendorSelection.travelMins)}
+                      {pendingFarVendorSelection.distanceKm !== undefined
+                        ? ` (${pendingFarVendorSelection.distanceKm.toFixed(1)} km)`
+                        : ""}
+                    </span>
+                  </span>
+                  <span>
+                    <span className="font-semibold text-amber-900">Allowed Limit:</span>{" "}
+                    {formatTravelTime(pendingFarVendorSelection.maxCommuteMins)}
+                  </span>
+                </div>
+              </div>
+              {pendingFarVendorSelection.hasExistingSlots && (
+                <p className="text-[11px] text-amber-800">
+                  Note: Confirming will also clear the currently selected time slot(s) for this service.
+                </p>
+              )}
+            </div>
+          )}
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPendingFarVendorSelection(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+              onClick={() => {
+                if (!pendingFarVendorSelection) return;
+                const {
+                  serviceKey: pKey,
+                  serviceUuid,
+                  serviceId,
+                  value,
+                  hasExistingSlots,
+                } = pendingFarVendorSelection;
+                if (hasExistingSlots) {
+                  setSelectedSlots((prev: Slot[]) =>
+                    prev.filter(
+                      (s: Slot) =>
+                        !(
+                          s.service_id === serviceUuid ||
+                          (serviceUuid &&
+                            String(s.service_id) === String(serviceUuid)) ||
+                          (serviceId &&
+                            String(s.service_id) === String(serviceId))
+                        ),
+                    ),
+                  );
+                }
+                setSelectedVendorMap((prev) => ({ ...prev, [pKey]: value }));
+                setSelectedServices((prev: any[]) =>
+                  prev.map((s: any) => {
+                    const sKey = s.uuid || s.service_uuid || s.id;
+                    if (
+                      sKey === pKey ||
+                      (serviceUuid && s.uuid === serviceUuid)
+                    ) {
+                      return {
+                        ...s,
+                        vendor_id:
+                          value !== "all" && value !== "none"
+                            ? value
+                            : undefined,
+                      };
+                    }
+                    return s;
+                  }),
+                );
+                setPendingFarVendorSelection(null);
+              }}
+            >
+              Select Vendor Anyway
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {isAdmin && (
+        <Dialog open={showLoggerModal} onOpenChange={setShowLoggerModal}>
         <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto font-alexandria">
           <DialogHeader>
             <div className="flex items-center justify-between pr-6">
@@ -2999,7 +3245,8 @@ const Schedule = ({
             );
           })()}
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
     </div>
   );
 };

@@ -15,6 +15,8 @@ import { Listings } from '@/lib/types'
 import { useSearchParams, useParams } from 'next/navigation'
 import { isSqFtInRange } from '@/lib/pricingUtils'
 import { resolveServiceDiscountForItem, ResolvedServiceDiscount } from '../utils/discountUtils'
+import { isServiceRequiringTravel } from '../utils/serviceTimeUtils'
+import { geocodeCache } from '../orders'
 
 
 
@@ -42,6 +44,26 @@ export interface SelectedService {
 
 
 
+
+interface GeoCoord {
+    lat: number;
+    lng: number;
+}
+
+function isPointInPolygon(point: GeoCoord, polygon: GeoCoord[]): boolean {
+    let inside = false;
+    const { lat, lng } = point;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const xi = polygon[i].lng;
+        const yi = polygon[i].lat;
+        const xj = polygon[j].lng;
+        const yj = polygon[j].lat;
+        const intersect =
+            yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+        if (intersect) inside = !inside;
+    }
+    return inside;
+}
 
 const PricingCardSkeleton = () => (
     <div className="w-full h-[190px] border-[#BBBBBB] bg-[#f5f5f5] border-2 rounded-[6px] px-2 py-4">
@@ -88,6 +110,8 @@ const Services = ({ showAll }: { showAll: boolean }) => {
         setActivePackage,
         tempPropertyData,
         setTempPropertyData,
+        selectedCurrentListing,
+        vendorsData,
         isBookNowMode,
         isServicesLoading,
         agentDiscount,
@@ -101,6 +125,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
     const { orgSlug } = useBookNowOrg();
     const { appliedSettings } = useWhiteLabel();
     const role = (userType as string)?.toLowerCase() || (isBookNowMode ? 'agent' : 'admin');
+    const isAdmin = role === 'admin';
     const roleSettings = appliedSettings[role as keyof typeof appliedSettings] || appliedSettings['admin'];
 
     const headerBg = `color-mix(in srgb, ${roleSettings.pageBg} 90%, black)`;
@@ -112,8 +137,117 @@ const Services = ({ showAll }: { showAll: boolean }) => {
     const [openAccordions, setOpenAccordions] = useState<string[]>([]);
     const [listingData, setListingData] = useState<Listings | undefined>(undefined);
 
+    const propertyCoords = useMemo<GeoCoord | null>(() => {
+        const toCoord = (latVal: unknown, lngVal: unknown): GeoCoord | null => {
+            const lat = Number(latVal);
+            const lng = Number(lngVal);
+            if (latVal != null && lngVal != null && Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+                return { lat, lng };
+            }
+            return null;
+        };
+
+        const direct =
+            toCoord(tempPropertyData?.latitude, tempPropertyData?.longitude) ||
+            toCoord((selectedCurrentListing as any)?.latitude, (selectedCurrentListing as any)?.longitude) ||
+            toCoord((listingData as any)?.latitude, (listingData as any)?.longitude);
+        if (direct) return direct;
+
+        const addrSource = selectedCurrentListing || listingData || tempPropertyData;
+        if (addrSource?.address && addrSource?.city && addrSource?.country) {
+            const addrKey = `${addrSource.address}, ${addrSource.city}, ${addrSource.country}`.replace(/,\s*,/g, ',');
+            const cached = geocodeCache.get(addrKey);
+            if (cached) return cached;
+        }
+        return null;
+    }, [tempPropertyData, selectedCurrentListing, listingData]);
+
+    const serviceAvailabilityMap = useMemo(() => {
+        const map = new Map<string, { available: boolean; reason?: string }>();
+        if (!vendorsData || vendorsData.length === 0) return map;
+
+        const vendorCoversProperty = (vendor: (typeof vendorsData)[number]): boolean => {
+            const enableArea = vendor.settings?.enable_service_area;
+            const isAreaEnabled = enableArea === 1 || enableArea === true;
+            if (!isAreaEnabled) return true;
+
+            let polygon: GeoCoord[] | null = null;
+            try {
+                const parsed = JSON.parse(vendor.coordinates as unknown as string);
+                if (Array.isArray(parsed) && parsed.length >= 3) {
+                    polygon = parsed;
+                }
+            } catch {
+                polygon = null;
+            }
+
+            if (!propertyCoords) return true;
+
+            const forceArea = vendor.settings?.force_service_area;
+            const isForced = forceArea === 1 || forceArea === true;
+            if (!polygon) {
+                return !isForced;
+            }
+            return isPointInPolygon(propertyCoords, polygon);
+        };
+
+        (contextServicesData || []).forEach((svc) => {
+            const isTravelReq = isServiceRequiringTravel(svc, contextServicesData);
+            let status: { available: boolean; reason?: string };
+
+            if (!isTravelReq) {
+                status = { available: true };
+            } else {
+                const offeringVendors = vendorsData.filter((v) =>
+                    v.vendor_services?.some(
+                        (vs) =>
+                            (svc.uuid && vs.service?.uuid === svc.uuid) ||
+                            (svc.id !== undefined && svc.id !== null && String(vs.service?.id) === String(svc.id)),
+                    ),
+                );
+
+                if (offeringVendors.length === 0) {
+                    status = {
+                        available: false,
+                        reason: 'No vendor available to perform this service.',
+                    };
+                } else if (propertyCoords && !offeringVendors.some(vendorCoversProperty)) {
+                    status = {
+                        available: false,
+                        reason: "No vendor available for this service in this property's area.",
+                    };
+                } else {
+                    status = { available: true };
+                }
+            }
+
+            if (svc.uuid) map.set(String(svc.uuid), status);
+            if (svc.id !== undefined && svc.id !== null) map.set(String(svc.id), status);
+        });
+
+        return map;
+    }, [contextServicesData, vendorsData, propertyCoords]);
+
+    const getPackageUnavailableNames = (pkg: Packages): string[] => {
+        if (serviceAvailabilityMap.size === 0) return [];
+        const names: string[] = [];
+        (pkg.services || []).forEach((pkgS) => {
+            const avail =
+                (pkgS.uuid ? serviceAvailabilityMap.get(String(pkgS.uuid)) : undefined) ||
+                (pkgS.id !== undefined && pkgS.id !== null ? serviceAvailabilityMap.get(String(pkgS.id)) : undefined);
+            if (avail && !avail.available && pkgS.name) {
+                names.push(pkgS.name);
+            }
+        });
+        return names;
+    };
+
     const handleSelectPackage = (pkg: Packages) => {
         const isCurrentActive = activePackage?.id === pkg.id || (!!activePackage?.uuid && activePackage.uuid === pkg.uuid);
+
+        if (!isCurrentActive && !isAdmin && getPackageUnavailableNames(pkg).length > 0) {
+            return;
+        }
 
         if (isCurrentActive) {
             setActivePackage(null);
@@ -545,6 +679,13 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                     .filter(pkg => pkg.status !== false)
                                     .map((pkg) => {
                                         const isSelected = activePackage?.id === pkg.id || (!!activePackage?.uuid && activePackage.uuid === pkg.uuid);
+                                        const unavailableNames = getPackageUnavailableNames(pkg);
+                                        const pkgUnavailable = unavailableNames.length > 0;
+                                        const pkgUnavailableReason = pkgUnavailable
+                                            ? isAdmin
+                                                ? `No in-area vendor for ${unavailableNames.join(', ')} — override needed on Schedule.`
+                                                : `Unavailable for this property: ${unavailableNames.join(', ')} has no available vendor in this area.`
+                                            : undefined;
                                         return (
                                             <CarouselItem
                                                 key={pkg.uuid || pkg.id}
@@ -554,6 +695,9 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                                     pkg={pkg}
                                                     isSelected={isSelected}
                                                     onSelect={() => handleSelectPackage(pkg)}
+                                                    isUnavailableForProperty={pkgUnavailable}
+                                                    unavailableReason={pkgUnavailableReason}
+                                                    isAdminNote={isAdmin}
                                                 />
                                             </CarouselItem>
                                         );
@@ -759,18 +903,25 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                     </AccordionTrigger>
                                     <AccordionContent className="border-none px-3.5 pb-4 pt-2">
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-[10px]">
-                                            {packageServices.map((service) => (
-                                                <PricingCard
-                                                    key={service.uuid}
-                                                    pricingOptions={service.product_options}
-                                                    title={service.name ?? ''}
-                                                    selectedServices={selectedServices}
-                                                    setSelectedServices={setSelectedServices}
-                                                    service={service}
-                                                    squareFootage={tempPropertyData?.square_footage || listingData?.square_footage || 0}
-                                                    showAll={showAll}
-                                                />
-                                            ))}
+                                            {packageServices.map((service) => {
+                                                const svcAvail =
+                                                    (service.uuid ? serviceAvailabilityMap.get(String(service.uuid)) : undefined) ||
+                                                    (service.id !== undefined && service.id !== null ? serviceAvailabilityMap.get(String(service.id)) : undefined);
+                                                return (
+                                                    <PricingCard
+                                                        key={service.uuid}
+                                                        pricingOptions={service.product_options}
+                                                        title={service.name ?? ''}
+                                                        selectedServices={selectedServices}
+                                                        setSelectedServices={setSelectedServices}
+                                                        service={service}
+                                                        squareFootage={tempPropertyData?.square_footage || listingData?.square_footage || 0}
+                                                        showAll={showAll}
+                                                        isUnavailableForProperty={svcAvail ? !svcAvail.available : false}
+                                                        unavailableReason={svcAvail?.reason}
+                                                    />
+                                                );
+                                            })}
                                         </div>
                                     </AccordionContent>
                                 </AccordionItem>
@@ -786,18 +937,25 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                     </AccordionTrigger>
                                     <AccordionContent className="border-none">
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-[10px]">
-                                            {services.map((service) => (
-                                                <PricingCard
-                                                    key={service.uuid}
-                                                    pricingOptions={service.product_options}
-                                                    title={service.name ?? ''}
-                                                    selectedServices={selectedServices}
-                                                    setSelectedServices={setSelectedServices}
-                                                    service={service}
-                                                    squareFootage={tempPropertyData?.square_footage || listingData?.square_footage || 0}
-                                                    showAll={showAll}
-                                                />
-                                            ))}
+                                            {services.map((service) => {
+                                                const svcAvail =
+                                                    (service.uuid ? serviceAvailabilityMap.get(String(service.uuid)) : undefined) ||
+                                                    (service.id !== undefined && service.id !== null ? serviceAvailabilityMap.get(String(service.id)) : undefined);
+                                                return (
+                                                    <PricingCard
+                                                        key={service.uuid}
+                                                        pricingOptions={service.product_options}
+                                                        title={service.name ?? ''}
+                                                        selectedServices={selectedServices}
+                                                        setSelectedServices={setSelectedServices}
+                                                        service={service}
+                                                        squareFootage={tempPropertyData?.square_footage || listingData?.square_footage || 0}
+                                                        showAll={showAll}
+                                                        isUnavailableForProperty={svcAvail ? !svcAvail.available : false}
+                                                        unavailableReason={svcAvail?.reason}
+                                                    />
+                                                );
+                                            })}
                                         </div>
                                     </AccordionContent>
                                 </AccordionItem>

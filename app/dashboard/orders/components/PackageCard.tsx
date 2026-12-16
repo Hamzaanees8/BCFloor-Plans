@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from "@/components/ui/button";
-import { Check } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { Packages } from "../../services/page";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
 import { useAppContext } from "@/app/context/AppContext";
@@ -10,9 +10,19 @@ interface PackageCardProps {
     pkg: Packages;
     isSelected: boolean;
     onSelect: () => void;
+    isUnavailableForProperty?: boolean;
+    unavailableReason?: string;
+    isAdminNote?: boolean;
 }
 
-export default function PackageCard({ pkg, isSelected, onSelect }: PackageCardProps) {
+export default function PackageCard({
+    pkg,
+    isSelected,
+    onSelect,
+    isUnavailableForProperty = false,
+    unavailableReason,
+    isAdminNote = false,
+}: PackageCardProps) {
     const { userType } = useAppContext();
     const { appliedSettings } = useWhiteLabel();
     const { isBookNowMode } = useOrderContext();
@@ -80,12 +90,36 @@ export default function PackageCard({ pkg, isSelected, onSelect }: PackageCardPr
                 </div>
             </div>
 
+            {/* Availability Warning / Admin Note */}
+            {isUnavailableForProperty && unavailableReason && (
+                <div
+                    className={`mt-2 px-2 py-1.5 rounded border flex items-start gap-1.5 text-[10px] leading-snug ${
+                        isAdminNote
+                            ? 'bg-amber-50 border-amber-200 text-amber-800'
+                            : 'bg-red-50 border-red-200 text-red-700'
+                    }`}
+                >
+                    <AlertTriangle
+                        className={`w-3 h-3 shrink-0 mt-0.5 ${
+                            isAdminNote ? 'text-amber-600' : 'text-red-600'
+                        }`}
+                    />
+                    <span>{unavailableReason}</span>
+                </div>
+            )}
+
             {/* Action Button */}
             <div className="pt-1.5 mt-2 border-t border-gray-200/70">
                 <Button
                     type="button"
                     onClick={onSelect}
-                    className="w-full h-7 text-[11px] font-[500] rounded-md transition-all shadow-none px-2"
+                    disabled={Boolean(isUnavailableForProperty && !isAdminNote && !isSelected)}
+                    title={
+                        isUnavailableForProperty && !isAdminNote && !isSelected
+                            ? unavailableReason
+                            : undefined
+                    }
+                    className="w-full h-7 text-[11px] font-[500] rounded-md transition-all shadow-none px-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{
                         backgroundColor: isSelected ? activeColor : 'transparent',
                         color: isSelected ? '#ffffff' : activeColor,

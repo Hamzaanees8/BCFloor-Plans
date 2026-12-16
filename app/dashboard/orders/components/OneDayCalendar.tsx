@@ -3148,17 +3148,24 @@ export default function OneDayCalendar({
       );
       if (activeVendors.length === 0) return;
 
-      const originsMap = new Map<string, { address: string; isExternal: boolean }>();
+      const originsMap = new Map<
+        string,
+        { address: string; isExternal: boolean; bidirectional: boolean }
+      >();
       const targetTimezone = propertyTimezone || "America/Vancouver";
 
       activeVendors.forEach((vendor) => {
         const vId = vendor.uuid || "";
         const homeAddr = buildVendorHomeAddress(vendor);
         if (homeAddr) {
-          originsMap.set(homeAddr.toLowerCase(), {
-            address: homeAddr,
-            isExternal: false,
-          });
+          const homeKey = homeAddr.toLowerCase();
+          if (!originsMap.has(homeKey)) {
+            originsMap.set(homeKey, {
+              address: homeAddr,
+              isExternal: false,
+              bidirectional: false,
+            });
+          }
         }
 
         getIndexedBookedSlotsForVendorDate(
@@ -3171,6 +3178,7 @@ export default function OneDayCalendar({
             originsMap.set(addr.toLowerCase(), {
               address: addr,
               isExternal: false,
+              bidirectional: true,
             });
           }
         });
@@ -3184,6 +3192,7 @@ export default function OneDayCalendar({
             originsMap.set(ev.locationNormalized.toLowerCase(), {
               address: ev.locationNormalized,
               isExternal: true,
+              bidirectional: true,
             });
           }
         });
@@ -3270,16 +3279,23 @@ export default function OneDayCalendar({
         }
 
         const targetTimezone = propertyTimezone || "America/Vancouver";
-        const originsMap = new Map<string, { address: string; isExternal: boolean }>();
+        const originsMap = new Map<
+          string,
+          { address: string; isExternal: boolean; bidirectional: boolean }
+        >();
 
         eligibleVendors.forEach((vendor) => {
           const vId = vendor.uuid || "";
           const homeAddr = buildVendorHomeAddress(vendor);
           if (homeAddr) {
-            originsMap.set(homeAddr.toLowerCase(), {
-              address: homeAddr,
-              isExternal: false,
-            });
+            const homeKey = homeAddr.toLowerCase();
+            if (!originsMap.has(homeKey)) {
+              originsMap.set(homeKey, {
+                address: homeAddr,
+                isExternal: false,
+                bidirectional: false,
+              });
+            }
           }
 
           targetDates.forEach((d) => {
@@ -3290,6 +3306,7 @@ export default function OneDayCalendar({
                   originsMap.set(addr.toLowerCase(), {
                     address: addr,
                     isExternal: false,
+                    bidirectional: true,
                   });
                 }
               },
@@ -3304,6 +3321,7 @@ export default function OneDayCalendar({
                 originsMap.set(ev.locationNormalized.toLowerCase(), {
                   address: ev.locationNormalized,
                   isExternal: true,
+                  bidirectional: true,
                 });
               }
             });

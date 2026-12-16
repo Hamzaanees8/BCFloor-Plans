@@ -43,6 +43,8 @@ interface PricingCardProps {
   service: Services;
   squareFootage: number;
   showAll?: boolean;
+  isUnavailableForProperty?: boolean;
+  unavailableReason?: string;
 }
 
 export default function PricingCard({
@@ -53,6 +55,8 @@ export default function PricingCard({
   selectedServices,
   squareFootage,
   showAll,
+  isUnavailableForProperty = false,
+  unavailableReason,
 }: PricingCardProps) {
   const {
     selectedOptions,
@@ -73,6 +77,7 @@ export default function PricingCard({
   const { appliedSettings } = useWhiteLabel();
   const role =
     (userType as string)?.toLowerCase() || (isBookNowMode ? "agent" : "admin");
+  const isAdmin = role === "admin";
   const roleSettings =
     appliedSettings[role as keyof typeof appliedSettings] ||
     appliedSettings["admin"];
@@ -96,6 +101,8 @@ export default function PricingCard({
   const isOriginallyBooked = !!selectedServiceItem?.service_uuid && !isEdit;
   const isCompleted = !!selectedServiceItem?.is_completed;
   const isBooked = isOriginallyBooked && !switchEnabled;
+  const isBlockedForAgent =
+    !isAdmin && Boolean(isUnavailableForProperty) && !isSelected && !isBooked;
 
   const hasPastSlots = useMemo(() => {
     const serviceSlots = (selectedSlots || []).filter(
@@ -760,7 +767,7 @@ export default function PricingCard({
   };
 
   const handleToggleService = () => {
-    if (isPaid || isBooked || hasPastSlots) return;
+    if (isPaid || isBooked || hasPastSlots || isBlockedForAgent) return;
     if (!selectedOption) return;
 
     if (setSelectedServices) {
@@ -1355,11 +1362,32 @@ export default function PricingCard({
                 </div>
               </div>
             )}
+          {isUnavailableForProperty && (
+            <div
+              className={`mt-2 px-2.5 py-2 rounded-md border flex items-start gap-2 text-[11px] leading-snug ${
+                isAdmin
+                  ? "bg-amber-50 border-amber-200 text-amber-800"
+                  : "bg-red-50 border-red-200 text-red-700"
+              }`}
+            >
+              <AlertTriangle
+                className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                  isAdmin ? "text-amber-600" : "text-red-600"
+                }`}
+              />
+              <span>
+                {isAdmin
+                  ? "No in-area vendor — override needed on Schedule"
+                  : unavailableReason ||
+                    "No vendor available for this service in this property's area."}
+              </span>
+            </div>
+          )}
           <div className="flex justify-center mt-3 pt-2">
             <button
               type="button"
               onClick={handleToggleService}
-              disabled={isPaid || isBooked || hasPastSlots || !selectedOption}
+              disabled={isPaid || isBooked || hasPastSlots || !selectedOption || isBlockedForAgent}
               title={
                 isPaid
                   ? "Cannot modify - service has been paid"
@@ -1367,13 +1395,16 @@ export default function PricingCard({
                     ? "Cannot modify - service schedule is in the past"
                     : isBooked
                       ? "Service is already booked"
-                      : !selectedOption
-                        ? "Please select an option first"
-                        : ""
+                      : isBlockedForAgent
+                        ? unavailableReason ||
+                          "No vendor available for this service in this property's area."
+                        : !selectedOption
+                          ? "Please select an option first"
+                          : ""
               }
               className={`
                 w-full sm:w-[80%] h-9 flex items-center justify-center gap-2 rounded-md font-medium text-[13px] transition-all
-                ${isPaid || isBooked || hasPastSlots || !selectedOption ? "cursor-not-allowed opacity-50" : "cursor-pointer active:scale-[0.98]"}
+                ${isPaid || isBooked || hasPastSlots || !selectedOption || isBlockedForAgent ? "cursor-not-allowed opacity-50" : "cursor-pointer active:scale-[0.98]"}
                 ${
                   isEffectivelySelected
                     ? "bg-white border-2 border-red-500 text-red-600 hover:bg-red-50 hover:border-red-600 font-semibold shadow-xs"

@@ -613,32 +613,41 @@ export async function batchResolveTravelPairs(
 }
 
 export async function resolveTravelToDestination(
-  origins: { address: string; isExternal?: boolean }[],
+  origins: { address: string; isExternal?: boolean; bidirectional?: boolean }[],
   destination: string,
 ): Promise<Map<string, TravelLegMetrics>> {
   const cleanDest = normalizeAddress(destination);
   if (!cleanDest || origins.length === 0) return new Map();
 
-  const pairs: TravelPairInput[] = origins
-    .map((o) => ({
-      origin: normalizeAddress(o.address),
+  const forwardPairs: TravelPairInput[] = [];
+  const reversePairs: TravelPairInput[] = [];
+
+  for (const o of origins) {
+    const origin = normalizeAddress(o.address);
+    if (!origin) continue;
+    forwardPairs.push({
+      origin,
       destination: cleanDest,
       isExternal: o.isExternal,
-    }))
-    .filter((p) => Boolean(p.origin));
+    });
+    if (o.bidirectional !== false) {
+      reversePairs.push({
+        origin: cleanDest,
+        destination: origin,
+        isExternal: o.isExternal,
+      });
+    }
+  }
 
-  // Query both directions (origin -> destination AND destination -> origin) in case
-  // one-way streets / traffic asymmetries differ when returning to a subsequent booking.
-  const reversePairs: TravelPairInput[] = pairs.map((p) => ({
-    origin: p.destination,
-    destination: p.origin,
-    isExternal: p.isExternal,
-  }));
+  if (forwardPairs.length === 0) return new Map();
+  if (reversePairs.length === 0) {
+    return batchResolveTravelPairs(forwardPairs);
+  }
 
   // Run forward (Nx1) and reverse (1xN) separately so each groups by a single shared anchor
-  // (2 batched Distance Matrix requests total instead of N+1).
+  // (at most 2 batched Distance Matrix requests total instead of N+1).
   const [fwdMap, revMap] = await Promise.all([
-    batchResolveTravelPairs(pairs),
+    batchResolveTravelPairs(forwardPairs),
     batchResolveTravelPairs(reversePairs),
   ]);
   const combined = new Map<string, TravelLegMetrics>(fwdMap);
@@ -648,11 +657,11 @@ export async function resolveTravelToDestination(
 
 /**
  * Synchronously checks session/memory cache for all requested `(origin -> destination)` pairs
- * (and their reverse direction). Returns a populated Map only when EVERY requested pair is
- * already cached; returns `null` if any pair still needs async resolution.
+ * (and their reverse direction when bidirectional !== false). Returns a populated Map only when
+ * EVERY requested pair is already cached; returns `null` if any pair still needs async resolution.
  */
 export function peekCachedTravelToDestination(
-  origins: { address: string; isExternal?: boolean }[],
+  origins: { address: string; isExternal?: boolean; bidirectional?: boolean }[],
   destination: string,
 ): Map<string, TravelLegMetrics> | null {
   hydrateSessionCache();
@@ -666,8 +675,14 @@ export function peekCachedTravelToDestination(
 
     const dirs: TravelPairInput[] = [
       { origin: cleanOrigin, destination: cleanDest, isExternal: originItem.isExternal },
-      { origin: cleanDest, destination: cleanOrigin, isExternal: originItem.isExternal },
     ];
+    if (originItem.bidirectional !== false) {
+      dirs.push({
+        origin: cleanDest,
+        destination: cleanOrigin,
+        isExternal: originItem.isExternal,
+      });
+    }
 
     for (const pair of dirs) {
       const key = makeTravelPairKey(pair.origin, pair.destination);
