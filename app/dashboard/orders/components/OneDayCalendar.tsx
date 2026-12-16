@@ -57,6 +57,7 @@ import {
   makeTravelPairKey,
   normalizeAddress,
   parseHHmmToMinutes,
+  peekCachedTravelToDestination,
   RECOMMEND_MAX_TRAVEL_MINUTES,
   resolveTravelToDestination,
   roundTravelToSlotBuffer,
@@ -128,7 +129,7 @@ interface CalendarProps {
   masterDate: Date;
   externalSetSelectedSlots?: Dispatch<SetStateAction<Slot[]>>;
   externalSelectedSlots?: Slot[];
-  externalBookedSlots?: Slot[];
+  externalBookedSlots?: (Slot | Record<string, any>)[];
   externalVendorsData?: VendorData[];
   externalServicesData?: Services[];
   onVendorSelected?: (vendorId: string) => void;
@@ -194,26 +195,187 @@ function isNextBookingSlotOnlyEnabled(vendor: VendorData): boolean {
   );
 }
 
+interface BookedSlotsIndex {
+  byVendorDate: Map<string, MinimalSlot[]>;
+  byDate: Map<string, MinimalSlot[]>;
+}
+
+const bookedSlotsIndexCache = new WeakMap<
+  readonly MinimalSlot[],
+  BookedSlotsIndex
+>();
+const EMPTY_MINIMAL_SLOTS: MinimalSlot[] = [];
+
+function getBookedSlotsIndex(
+  allBookedSlots: MinimalSlot[] | undefined | null,
+): BookedSlotsIndex | null {
+  if (!allBookedSlots || allBookedSlots.length === 0) return null;
+  let cached = bookedSlotsIndexCache.get(allBookedSlots);
+  if (cached) return cached;
+
+  const byVendorDate = new Map<string, MinimalSlot[]>();
+  const byDate = new Map<string, MinimalSlot[]>();
+
+  for (let i = 0; i < allBookedSlots.length; i++) {
+    const slot = allBookedSlots[i];
+    if (!slot?.date) continue;
+
+    let dateList = byDate.get(slot.date);
+    if (!dateList) {
+      dateList = [];
+      byDate.set(slot.date, dateList);
+    }
+    dateList.push(slot);
+
+    const primaryVendorKey = String(slot?.vendor?.uuid || slot?.vendor_id || "");
+    if (primaryVendorKey) {
+      const vdKey = `${primaryVendorKey}|${slot.date}`;
+      let vdList = byVendorDate.get(vdKey);
+      if (!vdList) {
+        vdList = [];
+        byVendorDate.set(vdKey, vdList);
+      }
+      vdList.push(slot);
+    }
+  }
+
+  cached = { byVendorDate, byDate };
+  bookedSlotsIndexCache.set(allBookedSlots, cached);
+  return cached;
+}
+
+function getIndexedBookedSlotsForVendorDate(
+  allBookedSlots: MinimalSlot[] | undefined | null,
+  vendorId: string,
+  date: string,
+): MinimalSlot[] {
+  if (!vendorId || !date) return EMPTY_MINIMAL_SLOTS;
+  const index = getBookedSlotsIndex(allBookedSlots);
+  if (!index) return EMPTY_MINIMAL_SLOTS;
+  return index.byVendorDate.get(`${vendorId}|${date}`) || EMPTY_MINIMAL_SLOTS;
+}
+
+function getIndexedBookedSlotsForDate(
+  allBookedSlots: MinimalSlot[] | undefined | null,
+  date: string,
+): MinimalSlot[] {
+  if (!date) return EMPTY_MINIMAL_SLOTS;
+  const index = getBookedSlotsIndex(allBookedSlots);
+  if (!index) return EMPTY_MINIMAL_SLOTS;
+  return index.byDate.get(date) || EMPTY_MINIMAL_SLOTS;
+}
+
+interface ParsedCalendarEventEntry {
+  event: CalendarEvent;
+  start: dayjs.Dayjs;
+  end: dayjs.Dayjs;
+  date: string;
+  locationNormalized: string;
+  summary: string;
+}
+
+const calendarEventsIndexCache = new WeakMap<
+  readonly CalendarEvent[],
+  Map<string, Map<string, ParsedCalendarEventEntry[]>>
+>();
+const EMPTY_PARSED_EVENTS: ParsedCalendarEventEntry[] = [];
+
+function getIndexedCalendarEventsForDate(
+  calendarEvents: CalendarEvent[] | undefined | null,
+  targetTimezone: string,
+  date: string,
+): ParsedCalendarEventEntry[] {
+  if (!calendarEvents || calendarEvents.length === 0 || !date) {
+    return EMPTY_PARSED_EVENTS;
+  }
+  const tz = targetTimezone || "America/Vancouver";
+  let byTz = calendarEventsIndexCache.get(calendarEvents);
+  if (!byTz) {
+    byTz = new Map();
+    calendarEventsIndexCache.set(calendarEvents, byTz);
+  }
+  let byDate = byTz.get(tz);
+  if (!byDate) {
+    byDate = new Map();
+    for (let i = 0; i < calendarEvents.length; i++) {
+      const event = calendarEvents[i];
+      if (!event || event.status === "cancelled") continue;
+      const summary = (event.summary || "").trim();
+      if (
+        /^Order\s*#\d+/i.test(summary) ||
+        /^External:\s*Order\s*#\d+/i.test(summary)
+      ) {
+        continue;
+      }
+      const start = parseToPropertyTimezone(event.start, tz);
+      const end = parseToPropertyTimezone(event.end, tz);
+      const evDate = start.format("YYYY-MM-DD");
+      const locationNormalized = normalizeAddress((event as any).location || "");
+      let list = byDate.get(evDate);
+      if (!list) {
+        list = [];
+        byDate.set(evDate, list);
+      }
+      list.push({
+        event,
+        start,
+        end,
+        date: evDate,
+        locationNormalized,
+        summary: event.summary || "External Event",
+      });
+    }
+    byTz.set(tz, byDate);
+  }
+  return byDate.get(date) || EMPTY_PARSED_EVENTS;
+}
+
+function mergeTravelLookupIfChanged(
+  prev: Map<string, TravelLegMetrics>,
+  additions: Map<string, TravelLegMetrics>,
+): Map<string, TravelLegMetrics> {
+  if (additions.size === 0) return prev;
+  let changed = false;
+  additions.forEach((val, key) => {
+    if (changed) return;
+    const existing = prev.get(key);
+    if (
+      !existing ||
+      existing.durationMins !== val.durationMins ||
+      existing.distanceKm !== val.distanceKm ||
+      existing.isFallback !== val.isFallback ||
+      existing.status !== val.status ||
+      existing.source !== val.source
+    ) {
+      changed = true;
+    }
+  });
+  if (!changed) return prev;
+  const next = new Map(prev);
+  additions.forEach((val, key) => next.set(key, val));
+  return next;
+}
+
 function getLatestBookedEndBoundary(
   date: string,
   vendorId: string,
   allBookedSlots: MinimalSlot[],
 ): dayjs.Dayjs | null {
-  const relevantBookedSlots =
-    allBookedSlots
-      ?.filter(
-        (s) =>
-          (s?.vendor?.uuid || s?.vendor_id) === vendorId && s?.date === date,
-      )
-      .map((s) => dayjs(`${s.date}T${s.end_time}`)) || [];
-
-  if (relevantBookedSlots.length === 0) {
+  const vendorSlots = getIndexedBookedSlotsForVendorDate(
+    allBookedSlots,
+    vendorId,
+    date,
+  );
+  if (vendorSlots.length === 0) {
     return null;
   }
 
-  return relevantBookedSlots.reduce((latest, current) =>
-    current.isAfter(latest) ? current : latest,
-  );
+  let latest = dayjs(`${vendorSlots[0].date}T${vendorSlots[0].end_time}`);
+  for (let i = 1; i < vendorSlots.length; i++) {
+    const current = dayjs(`${vendorSlots[i].date}T${vendorSlots[i].end_time}`);
+    if (current.isAfter(latest)) latest = current;
+  }
+  return latest;
 }
 
 function getVendorRequiredSlotStart(
@@ -316,6 +478,27 @@ export interface ValidStartSlotResult {
   >;
 }
 
+const tzFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getTzFormatter(tz: string): Intl.DateTimeFormat {
+  let formatter = tzFormatterCache.get(tz);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      hourCycle: "h23",
+    });
+    tzFormatterCache.set(tz, formatter);
+  }
+  return formatter;
+}
+
 export function parseToPropertyTimezone(
   isoString: string | undefined | null,
   targetTz?: string,
@@ -328,26 +511,24 @@ export function parseToPropertyTimezone(
   try {
     const d = new Date(isoString);
     if (isNaN(d.getTime())) return dayjs(isoString);
-    const formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-      hourCycle: "h23",
-    });
-    const parts = formatter.formatToParts(d);
-    const map: Record<string, string> = {};
-    parts.forEach((p) => {
-      map[p.type] = p.value;
-    });
-    const normalizedHour = map.hour === "24" ? "00" : map.hour;
-    return dayjs(
-      `${map.year}-${map.month}-${map.day}T${normalizedHour}:${map.minute}:${map.second}`,
-    );
+    const parts = getTzFormatter(tz).formatToParts(d);
+    let year = "";
+    let month = "";
+    let day = "";
+    let hour = "";
+    let minute = "";
+    let second = "";
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (p.type === "year") year = p.value;
+      else if (p.type === "month") month = p.value;
+      else if (p.type === "day") day = p.value;
+      else if (p.type === "hour") hour = p.value;
+      else if (p.type === "minute") minute = p.value;
+      else if (p.type === "second") second = p.value;
+    }
+    const normalizedHour = hour === "24" ? "00" : hour;
+    return dayjs(`${year}-${month}-${day}T${normalizedHour}:${minute}:${second}`);
   } catch {
     return dayjs(isoString);
   }
@@ -682,58 +863,30 @@ function findBestTwilightRecommendationForVendorDay(params: {
   return best;
 }
 
-export function getRequiredTravelBufferInfo(
+type BookingRef = {
+  start: dayjs.Dayjs;
+  end: dayjs.Dayjs;
+  address: string;
+  isSameProperty: boolean;
+  isExternal: boolean;
+  label: string;
+};
+
+function buildVendorDayBookingRefs(
   vendorId: string,
   date: string,
-  candidateStart: dayjs.Dayjs,
-  serviceDurationMins: number,
-  isTravelRequired: boolean = true,
-  currentPropertyAddress?: string,
-  allBookedSlots: MinimalSlot[] = [],
-  otherServiceSlots: MinimalSlot[] = [],
+  currentPropertyAddress: string | undefined,
+  allBookedSlots: MinimalSlot[],
+  otherServiceSlots: MinimalSlot[],
   selectedSlots: Slot[] = [],
-  calendarEvents: CalendarEvent[] = [],
-  targetTimezone?: string,
+  calendarEvents: CalendarEvent[],
+  targetTimezone: string,
   currentServiceUuid?: string,
-  travelOptions?: TravelEvaluationOptions,
-): TravelBufferInfo {
-  const serviceSlotsNeeded = Math.ceil(serviceDurationMins / 15);
-  const serviceEnd = candidateStart.add(serviceDurationMins, "minute");
-
-  if (!isTravelRequired || travelOptions?.ignoreTravelBuffers) {
-    // Service does not require travel (or admin schedule override ignores travel blocks)
-    return {
-      isValid: true,
-      travelBeforeMins: 0,
-      travelAfterMins: 0,
-      serviceSlotsNeeded,
-      totalSlotsNeeded: serviceSlotsNeeded,
-      slotTravelMeta: {
-        driveMins: 0,
-        bufferMins: 0,
-        isFromHome: false,
-        isSameProperty: !isTravelRequired,
-        isFallback: false,
-      },
-    };
-  }
-
-  type BookingRef = {
-    start: dayjs.Dayjs;
-    end: dayjs.Dayjs;
-    address: string;
-    isSameProperty: boolean;
-    isExternal: boolean;
-    label: string;
-  };
-
+): BookingRef[] {
   const vendorBookings: BookingRef[] = [];
 
-  allBookedSlots
-    ?.filter(
-      (s) => (s?.vendor?.uuid || s?.vendor_id) === vendorId && s?.date === date,
-    )
-    .forEach((s) => {
+  getIndexedBookedSlotsForVendorDate(allBookedSlots, vendorId, date).forEach(
+    (s) => {
       const bStart = dayjs(`${s.date}T${s.start_time}`);
       const bEnd = dayjs(`${s.date}T${s.end_time}`);
       const addr = buildBookedSlotAddress(s);
@@ -746,7 +899,8 @@ export function getRequiredTravelBufferInfo(
         isExternal: false,
         label: addr ? addr.split(",")[0] : "Previous shoot",
       });
-    });
+    },
+  );
 
   selectedSlots
     ?.filter(
@@ -789,31 +943,75 @@ export function getRequiredTravelBufferInfo(
       });
     });
 
-  // External Google Calendar Events
-  calendarEvents
-    ?.filter((event) => {
-      if (!event || event.status === "cancelled") return false;
-      const summary = (event.summary || "").trim();
-      if (/^Order\s*#\d+/i.test(summary) || /^External:\s*Order\s*#\d+/i.test(summary)) return false;
-      const bStart = parseToPropertyTimezone(event.start, targetTimezone);
-      return bStart.format("YYYY-MM-DD") === date;
-    })
-    .forEach((event) => {
-      const bStart = parseToPropertyTimezone(event.start, targetTimezone);
-      const bEnd = parseToPropertyTimezone(event.end, targetTimezone);
-      const addr = normalizeAddress((event as any).location || "");
+  getIndexedCalendarEventsForDate(calendarEvents, targetTimezone, date).forEach(
+    (entry) => {
+      const addr = entry.locationNormalized;
       const isSame = isSamePropertyAddress(currentPropertyAddress, addr);
       vendorBookings.push({
-        start: bStart,
-        end: bEnd,
+        start: entry.start,
+        end: entry.end,
         address: addr,
         isSameProperty: isSame,
         isExternal: true,
-        label: addr ? addr.split(",")[0] : (event.summary || "External Event"),
+        label: addr ? addr.split(",")[0] : entry.summary,
       });
-    });
+    },
+  );
 
   vendorBookings.sort((a, b) => a.start.valueOf() - b.start.valueOf());
+  return vendorBookings;
+}
+
+export function getRequiredTravelBufferInfo(
+  vendorId: string,
+  date: string,
+  candidateStart: dayjs.Dayjs,
+  serviceDurationMins: number,
+  isTravelRequired: boolean = true,
+  currentPropertyAddress?: string,
+  allBookedSlots: MinimalSlot[] = [],
+  otherServiceSlots: MinimalSlot[] = [],
+  selectedSlots: Slot[] = [],
+  calendarEvents: CalendarEvent[] = [],
+  targetTimezone?: string,
+  currentServiceUuid?: string,
+  travelOptions?: TravelEvaluationOptions,
+  precomputedBookings?: BookingRef[],
+): TravelBufferInfo {
+  const serviceSlotsNeeded = Math.ceil(serviceDurationMins / 15);
+  const serviceEnd = candidateStart.add(serviceDurationMins, "minute");
+
+  if (!isTravelRequired || travelOptions?.ignoreTravelBuffers) {
+    // Service does not require travel (or admin schedule override ignores travel blocks)
+    return {
+      isValid: true,
+      travelBeforeMins: 0,
+      travelAfterMins: 0,
+      serviceSlotsNeeded,
+      totalSlotsNeeded: serviceSlotsNeeded,
+      slotTravelMeta: {
+        driveMins: 0,
+        bufferMins: 0,
+        isFromHome: false,
+        isSameProperty: !isTravelRequired,
+        isFallback: false,
+      },
+    };
+  }
+
+  const vendorBookings =
+    precomputedBookings ??
+    buildVendorDayBookingRefs(
+      vendorId,
+      date,
+      currentPropertyAddress,
+      allBookedSlots,
+      otherServiceSlots,
+      selectedSlots,
+      calendarEvents,
+      targetTimezone || "America/Vancouver",
+      currentServiceUuid,
+    );
 
   // Overlapping booking check: if any booking directly overlaps [candidateStart, serviceEnd)
   const overlappingBooking = vendorBookings.find(
@@ -1127,60 +1325,58 @@ export function getVendorValidStartSlots(
   const ignoreTravelBuffers = Boolean(travelOptions?.ignoreTravelBuffers);
   const resolvedTravelLookup = travelOptions?.travelLookup;
 
-  const relevantBookedSlots =
-    allBookedSlots
-      ?.filter(
-        (s) =>
-          (s?.vendor?.uuid || s?.vendor_id) === vendorId && s?.date === date,
-      )
-      .map((s) => {
-        const bStart = dayjs(`${s.date}T${s.start_time}`);
-        const bEnd = dayjs(`${s.date}T${s.end_time}`);
-        const fullAddr = buildBookedSlotAddress(s);
-        const isSame = isSamePropertyAddress(currentPropertyAddress, fullAddr);
+  const relevantBookedSlots = getIndexedBookedSlotsForVendorDate(
+    allBookedSlots,
+    vendorId,
+    date,
+  ).map((s) => {
+    const bStart = dayjs(`${s.date}T${s.start_time}`);
+    const bEnd = dayjs(`${s.date}T${s.end_time}`);
+    const fullAddr = buildBookedSlotAddress(s);
+    const isSame = isSamePropertyAddress(currentPropertyAddress, fullAddr);
 
-        const toBookingLeg =
-          isTravelRequired && !ignoreTravelBuffers
-            ? resolveLegBuffer(
-                currentPropertyAddress || "",
-                fullAddr,
-                isSame,
-                false,
-                resolvedTravelLookup,
-              )
-            : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
-        const fromBookingLeg =
-          isTravelRequired && !ignoreTravelBuffers
-            ? resolveLegBuffer(
-                fullAddr,
-                currentPropertyAddress || "",
-                isSame,
-                false,
-                resolvedTravelLookup,
-              )
-            : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+    const toBookingLeg =
+      isTravelRequired && !ignoreTravelBuffers
+        ? resolveLegBuffer(
+            currentPropertyAddress || "",
+            fullAddr,
+            isSame,
+            false,
+            resolvedTravelLookup,
+          )
+        : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+    const fromBookingLeg =
+      isTravelRequired && !ignoreTravelBuffers
+        ? resolveLegBuffer(
+            fullAddr,
+            currentPropertyAddress || "",
+            isSame,
+            false,
+            resolvedTravelLookup,
+          )
+        : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
 
-        return {
-          start: bStart,
-          end: bEnd,
-          address: fullAddr,
-          isSameProperty: isSame,
-          bufferBeforeMins: toBookingLeg.bufferMins,
-          bufferAfterMins: fromBookingLeg.bufferMins,
-          driveAfterMins: fromBookingLeg.driveMins,
-          isFallbackAfter: fromBookingLeg.isFallback,
-          driveBeforeMins: toBookingLeg.driveMins,
-          isFallbackBefore: toBookingLeg.isFallback,
-          travelStart:
-            toBookingLeg.bufferMins > 0
-              ? bStart.subtract(toBookingLeg.bufferMins, "minute")
-              : bStart,
-          travelEnd:
-            fromBookingLeg.bufferMins > 0
-              ? bEnd.add(fromBookingLeg.bufferMins, "minute")
-              : bEnd,
-        };
-      }) || [];
+    return {
+      start: bStart,
+      end: bEnd,
+      address: fullAddr,
+      isSameProperty: isSame,
+      bufferBeforeMins: toBookingLeg.bufferMins,
+      bufferAfterMins: fromBookingLeg.bufferMins,
+      driveAfterMins: fromBookingLeg.driveMins,
+      isFallbackAfter: fromBookingLeg.isFallback,
+      driveBeforeMins: toBookingLeg.driveMins,
+      isFallbackBefore: toBookingLeg.isFallback,
+      travelStart:
+        toBookingLeg.bufferMins > 0
+          ? bStart.subtract(toBookingLeg.bufferMins, "minute")
+          : bStart,
+      travelEnd:
+        fromBookingLeg.bufferMins > 0
+          ? bEnd.add(fromBookingLeg.bufferMins, "minute")
+          : bEnd,
+    };
+  });
 
   const relevantOtherSlots =
     otherServiceSlots
@@ -1233,63 +1429,59 @@ export function getVendorValidStartSlots(
     })
     .filter(Boolean);
 
-  const relevantCalendarEvents = calendarEvents
-    ?.filter((event) => {
-      if (!event || event.status === "cancelled") return false;
-      const summary = (event.summary || "").trim();
-      if (/^Order\s*#\d+/i.test(summary) || /^External:\s*Order\s*#\d+/i.test(summary)) return false;
-      const bStart = parseToPropertyTimezone(event.start, targetTimezone);
-      return bStart.format("YYYY-MM-DD") === date;
-    })
-    .map((e) => {
-      const evStart = parseToPropertyTimezone(e.start, targetTimezone);
-      const evEnd = parseToPropertyTimezone(e.end, targetTimezone);
-      const evLoc = normalizeAddress((e as any).location || "");
-      const isSame = isSamePropertyAddress(currentPropertyAddress, evLoc);
+  const relevantCalendarEvents = getIndexedCalendarEventsForDate(
+    calendarEvents,
+    targetTimezone,
+    date,
+  ).map((entry) => {
+    const evStart = entry.start;
+    const evEnd = entry.end;
+    const evLoc = entry.locationNormalized;
+    const isSame = isSamePropertyAddress(currentPropertyAddress, evLoc);
 
-      const toEvLeg =
-        isTravelRequired && !ignoreTravelBuffers
-          ? resolveLegBuffer(
-              currentPropertyAddress || "",
-              evLoc,
-              isSame,
-              true,
-              resolvedTravelLookup,
-            )
-          : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
-      const fromEvLeg =
-        isTravelRequired && !ignoreTravelBuffers
-          ? resolveLegBuffer(
-              evLoc,
-              currentPropertyAddress || "",
-              isSame,
-              true,
-              resolvedTravelLookup,
-            )
-          : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+    const toEvLeg =
+      isTravelRequired && !ignoreTravelBuffers
+        ? resolveLegBuffer(
+            currentPropertyAddress || "",
+            evLoc,
+            isSame,
+            true,
+            resolvedTravelLookup,
+          )
+        : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
+    const fromEvLeg =
+      isTravelRequired && !ignoreTravelBuffers
+        ? resolveLegBuffer(
+            evLoc,
+            currentPropertyAddress || "",
+            isSame,
+            true,
+            resolvedTravelLookup,
+          )
+        : { driveMins: 0, bufferMins: 0, distanceKm: 0, isFallback: false };
 
-      return {
-        start: evStart,
-        end: evEnd,
-        address: evLoc,
-        summary: e.summary || "External Event",
-        isSameProperty: isSame,
-        bufferBeforeMins: toEvLeg.bufferMins,
-        bufferAfterMins: fromEvLeg.bufferMins,
-        driveAfterMins: fromEvLeg.driveMins,
-        isFallbackAfter: fromEvLeg.isFallback,
-        driveBeforeMins: toEvLeg.driveMins,
-        isFallbackBefore: toEvLeg.isFallback,
-        travelStart:
-          toEvLeg.bufferMins > 0
-            ? evStart.subtract(toEvLeg.bufferMins, "minute")
-            : evStart,
-        travelEnd:
-          fromEvLeg.bufferMins > 0
-            ? evEnd.add(fromEvLeg.bufferMins, "minute")
-            : evEnd,
-      };
-    });
+    return {
+      start: evStart,
+      end: evEnd,
+      address: evLoc,
+      summary: entry.summary,
+      isSameProperty: isSame,
+      bufferBeforeMins: toEvLeg.bufferMins,
+      bufferAfterMins: fromEvLeg.bufferMins,
+      driveAfterMins: fromEvLeg.driveMins,
+      isFallbackAfter: fromEvLeg.isFallback,
+      driveBeforeMins: toEvLeg.driveMins,
+      isFallbackBefore: toEvLeg.isFallback,
+      travelStart:
+        toEvLeg.bufferMins > 0
+          ? evStart.subtract(toEvLeg.bufferMins, "minute")
+          : evStart,
+      travelEnd:
+        fromEvLeg.bufferMins > 0
+          ? evEnd.add(fromEvLeg.bufferMins, "minute")
+          : evEnd,
+    };
+  });
 
   const now = parseToPropertyTimezone(new Date().toISOString(), targetTimezone);
   const isToday = currentDateObj.isSame(now, "day");
@@ -1409,6 +1601,63 @@ export function getVendorValidStartSlots(
     ...travelOptions,
   };
 
+  const precomputedVendorBookings =
+    isTravelRequired && !ignoreTravelBuffers
+      ? buildVendorDayBookingRefs(
+          vendorId,
+          date,
+          currentPropertyAddress,
+          allBookedSlots,
+          otherServiceSlots,
+          selectedSlots || [],
+          calendarEvents,
+          targetTimezone,
+          currentServiceUuid,
+        )
+      : undefined;
+
+  const allCandidateAnchors = [
+    ...relevantBookedSlots.map((b) => ({
+      start: b.start,
+      end: b.end,
+      isSameProperty: b.isSameProperty,
+      isSameOrder: false,
+      bufferAfterMins: b.bufferAfterMins,
+      bufferBeforeMins: b.bufferBeforeMins,
+      driveAfterMins: b.isSameProperty ? 0 : b.driveAfterMins,
+      driveBeforeMins: b.isSameProperty ? 0 : b.driveBeforeMins,
+      isFallbackAfter: b.isSameProperty ? false : b.isFallbackAfter,
+      isFallbackBefore: b.isSameProperty ? false : b.isFallbackBefore,
+      label: b.address ? b.address.split(",")[0] : "Booked shoot",
+    })),
+    ...relevantCalendarEvents.map((e) => ({
+      start: e.start,
+      end: e.end,
+      isSameProperty: e.isSameProperty,
+      isSameOrder: false,
+      bufferAfterMins: e.bufferAfterMins,
+      bufferBeforeMins: e.bufferBeforeMins,
+      driveAfterMins: e.isSameProperty ? 0 : e.driveAfterMins,
+      driveBeforeMins: e.isSameProperty ? 0 : e.driveBeforeMins,
+      isFallbackAfter: e.isSameProperty ? false : e.isFallbackAfter,
+      isFallbackBefore: e.isSameProperty ? false : e.isFallbackBefore,
+      label: e.address ? e.address.split(",")[0] : e.summary,
+    })),
+    ...relevantOtherSlots.map((o) => ({
+      start: o.start,
+      end: o.end,
+      isSameProperty: true,
+      isSameOrder: true,
+      bufferAfterMins: 0,
+      bufferBeforeMins: 0,
+      driveAfterMins: 0,
+      driveBeforeMins: 0,
+      isFallbackAfter: false,
+      isFallbackBefore: false,
+      label: "Current order",
+    })),
+  ];
+
   for (let i = 0; i < intervals.length; i++) {
     const candidate = intervals[i];
     if (!candidate.isFreeWorking) continue;
@@ -1427,6 +1676,7 @@ export function getVendorValidStartSlots(
       targetTimezone,
       currentServiceUuid,
       effectiveTravelOptions,
+      precomputedVendorBookings,
     );
 
     if (!travelInfo.isValid) continue;
@@ -1488,47 +1738,6 @@ export function getVendorValidStartSlots(
 
       // Check strict adjacency to an existing internal booking, external Google event, or same-order slot
       const collectedEnd = dayjs(collected[collected.length - 1].end);
-      const allCandidateAnchors = [
-        ...relevantBookedSlots.map((b) => ({
-          start: b.start,
-          end: b.end,
-          isSameProperty: b.isSameProperty,
-          isSameOrder: false,
-          bufferAfterMins: b.bufferAfterMins,
-          bufferBeforeMins: b.bufferBeforeMins,
-          driveAfterMins: b.isSameProperty ? 0 : b.driveAfterMins,
-          driveBeforeMins: b.isSameProperty ? 0 : b.driveBeforeMins,
-          isFallbackAfter: b.isSameProperty ? false : b.isFallbackAfter,
-          isFallbackBefore: b.isSameProperty ? false : b.isFallbackBefore,
-          label: b.address ? b.address.split(",")[0] : "Booked shoot",
-        })),
-        ...relevantCalendarEvents.map((e) => ({
-          start: e.start,
-          end: e.end,
-          isSameProperty: e.isSameProperty,
-          isSameOrder: false,
-          bufferAfterMins: e.bufferAfterMins,
-          bufferBeforeMins: e.bufferBeforeMins,
-          driveAfterMins: e.isSameProperty ? 0 : e.driveAfterMins,
-          driveBeforeMins: e.isSameProperty ? 0 : e.driveBeforeMins,
-          isFallbackAfter: e.isSameProperty ? false : e.isFallbackAfter,
-          isFallbackBefore: e.isSameProperty ? false : e.isFallbackBefore,
-          label: e.address ? e.address.split(",")[0] : e.summary,
-        })),
-        ...relevantOtherSlots.map((o) => ({
-          start: o.start,
-          end: o.end,
-          isSameProperty: true,
-          isSameOrder: true,
-          bufferAfterMins: 0,
-          bufferBeforeMins: 0,
-          driveAfterMins: 0,
-          driveBeforeMins: 0,
-          isFallbackAfter: false,
-          isFallbackBefore: false,
-          label: "Current order",
-        })),
-      ];
 
       const exactAfter = allCandidateAnchors.find((b) => {
         const gap = candidate.start.diff(b.end, "minute");
@@ -2759,10 +2968,11 @@ export default function OneDayCalendar({
 
   const AllBookedSlots = useMemo(() => {
     if (externalBookedSlots) {
-      return externalBookedSlots.map((s: any) => ({
-        ...s,
-        property_full_address: buildBookedSlotAddress(s),
-      }));
+      return externalBookedSlots.map((s: any) =>
+        s.property_full_address !== undefined
+          ? s
+          : { ...s, property_full_address: buildBookedSlotAddress(s) },
+      );
     }
     return (
       ordersData
@@ -2951,50 +3161,51 @@ export default function OneDayCalendar({
           });
         }
 
-        (AllBookedSlots || [])
-          .filter(
-            (s) =>
-              (s?.vendor?.uuid || s?.vendor_id) === vId && s?.date === currentDate,
-          )
-          .forEach((s) => {
-            const addr = buildBookedSlotAddress(s);
-            if (addr) {
-              originsMap.set(addr.toLowerCase(), {
-                address: addr,
-                isExternal: false,
-              });
-            }
-          });
+        getIndexedBookedSlotsForVendorDate(
+          AllBookedSlots,
+          vId,
+          currentDate,
+        ).forEach((s) => {
+          const addr = buildBookedSlotAddress(s);
+          if (addr) {
+            originsMap.set(addr.toLowerCase(), {
+              address: addr,
+              isExternal: false,
+            });
+          }
+        });
 
-        (vendor.calendar_events || [])
-          .filter((ev) => {
-            if (!ev || ev.status === "cancelled") return false;
-            const summary = (ev.summary || "").trim();
-            if (
-              /^Order\s*#\d+/i.test(summary) ||
-              /^External:\s*Order\s*#\d+/i.test(summary)
-            ) {
-              return false;
-            }
-            return (
-              parseToPropertyTimezone(ev.start, targetTimezone).format(
-                "YYYY-MM-DD",
-              ) === currentDate
-            );
-          })
-          .forEach((ev) => {
-            const loc = normalizeAddress((ev as any).location || "");
-            if (loc) {
-              originsMap.set(loc.toLowerCase(), {
-                address: loc,
-                isExternal: true,
-              });
-            }
-          });
+        getIndexedCalendarEventsForDate(
+          vendor.calendar_events,
+          targetTimezone,
+          currentDate,
+        ).forEach((ev) => {
+          if (ev.locationNormalized) {
+            originsMap.set(ev.locationNormalized.toLowerCase(), {
+              address: ev.locationNormalized,
+              isExternal: true,
+            });
+          }
+        });
       });
 
       const origins = Array.from(originsMap.values());
       if (origins.length === 0) return;
+
+      const applyResolvedMetrics = (resolved: Map<string, TravelLegMetrics>) => {
+        let usedFallback = false;
+        resolved.forEach((m) => {
+          if (m.isFallback) usedFallback = true;
+        });
+        setTravelLookup((prev) => mergeTravelLookupIfChanged(prev, resolved));
+        setHasTravelFallback((prev) => (prev === usedFallback ? prev : usedFallback));
+      };
+
+      const cachedMap = peekCachedTravelToDestination(origins, destinationAddress);
+      if (cachedMap) {
+        applyResolvedMetrics(cachedMap);
+        return;
+      }
 
       setIsLoadingTravel(true);
       try {
@@ -3003,18 +3214,7 @@ export default function OneDayCalendar({
           destinationAddress,
         );
         if (cancelled) return;
-
-        let usedFallback = false;
-        resolved.forEach((m) => {
-          if (m.isFallback) usedFallback = true;
-        });
-
-        setTravelLookup((prev) => {
-          const next = new Map(prev);
-          resolved.forEach((val, key) => next.set(key, val));
-          return next;
-        });
-        setHasTravelFallback(usedFallback);
+        applyResolvedMetrics(resolved);
       } finally {
         if (!cancelled) setIsLoadingTravel(false);
       }
@@ -3071,7 +3271,6 @@ export default function OneDayCalendar({
 
         const targetTimezone = propertyTimezone || "America/Vancouver";
         const originsMap = new Map<string, { address: string; isExternal: boolean }>();
-        const dateSet = new Set(targetDates);
 
         eligibleVendors.forEach((vendor) => {
           const vId = vendor.uuid || "";
@@ -3083,56 +3282,43 @@ export default function OneDayCalendar({
             });
           }
 
-          (AllBookedSlots || []).forEach((s) => {
-            if (
-              (s?.vendor?.uuid || s?.vendor_id) === vId &&
-              dateSet.has(s?.date)
-            ) {
-              const addr = buildBookedSlotAddress(s);
-              if (addr) {
-                originsMap.set(addr.toLowerCase(), {
-                  address: addr,
-                  isExternal: false,
-                });
-              }
-            }
-          });
+          targetDates.forEach((d) => {
+            getIndexedBookedSlotsForVendorDate(AllBookedSlots, vId, d).forEach(
+              (s) => {
+                const addr = buildBookedSlotAddress(s);
+                if (addr) {
+                  originsMap.set(addr.toLowerCase(), {
+                    address: addr,
+                    isExternal: false,
+                  });
+                }
+              },
+            );
 
-          (vendor.calendar_events || []).forEach((ev) => {
-            if (!ev || ev.status === "cancelled") return;
-            const summary = (ev.summary || "").trim();
-            if (
-              /^Order\s*#\d+/i.test(summary) ||
-              /^External:\s*Order\s*#\d+/i.test(summary)
-            ) {
-              return;
-            }
-            const evDate = parseToPropertyTimezone(
-              ev.start,
+            getIndexedCalendarEventsForDate(
+              vendor.calendar_events,
               targetTimezone,
-            ).format("YYYY-MM-DD");
-            if (dateSet.has(evDate)) {
-              const loc = normalizeAddress((ev as any).location || "");
-              if (loc) {
-                originsMap.set(loc.toLowerCase(), {
-                  address: loc,
+              d,
+            ).forEach((ev) => {
+              if (ev.locationNormalized) {
+                originsMap.set(ev.locationNormalized.toLowerCase(), {
+                  address: ev.locationNormalized,
                   isExternal: true,
                 });
               }
-            }
+            });
           });
         });
 
-        const resolvedMap = await resolveTravelToDestination(
-          Array.from(originsMap.values()),
-          destinationAddress,
-        );
+        const originsList = Array.from(originsMap.values());
+        const resolvedMap =
+          peekCachedTravelToDestination(originsList, destinationAddress) ??
+          (await resolveTravelToDestination(originsList, destinationAddress));
         if (cancelled) return;
 
-        // Merge into shared travelLookup for calendar reuse
-        const mergedLookup = new Map(travelLookup);
-        resolvedMap.forEach((val, key) => mergedLookup.set(key, val));
-        setTravelLookup(mergedLookup);
+        // Merge into shared travelLookup for calendar reuse without churn
+        const mergedLookup = mergeTravelLookupIfChanged(travelLookup, resolvedMap);
+        setTravelLookup((prev) => mergeTravelLookupIfChanged(prev, resolvedMap));
 
         const isFloorPlan = isFloorPlanService(
           service.title,
@@ -3711,7 +3897,7 @@ export default function OneDayCalendar({
       });
 
       // 2. Mark booked slots for this vendor and compute effective booking bounds
-      const vendorBookings = (AllBookedSlots || [])
+      const vendorBookings = getIndexedBookedSlotsForDate(AllBookedSlots, date)
         .filter((s) => {
           const slotVendorUuid =
             s?.vendor?.uuid ||
@@ -3722,13 +3908,13 @@ export default function OneDayCalendar({
                 String((v as any).id) === String(s?.vendor_id),
             )?.uuid ||
             s?.vendor_id;
-          const isSameVendor =
+          return (
             slotVendorUuid === vId ||
             String(slotVendorUuid) === String(vId) ||
             String(s?.vendor_id) === String(vId) ||
             ((vendor as any).id &&
-              String(s?.vendor_id) === String((vendor as any).id));
-          return isSameVendor && s?.date === date;
+              String(s?.vendor_id) === String((vendor as any).id))
+          );
         })
         .map((s) => {
           const parseDateTime = (d: string, t: string) => {
@@ -3896,19 +4082,16 @@ export default function OneDayCalendar({
       });
 
       // 4. Mark external Google Calendar events and travel buffers for this vendor
-      const vendorExtEvents = (vendor.calendar_events || [])
-        .filter((e) => {
-          if (!e || e.status === "cancelled") return false;
-          const summary = (e.summary || "").trim();
-          if (/^Order\s*#\d+/i.test(summary) || /^External:\s*Order\s*#\d+/i.test(summary)) return false;
-          const bStart = parseToPropertyTimezone(e.start, targetTimezone);
-          return bStart.format("YYYY-MM-DD") === date;
-        })
+      const vendorExtEvents = getIndexedCalendarEventsForDate(
+        vendor.calendar_events,
+        targetTimezone,
+        date,
+      )
         .map((e) => ({
-          start: parseToPropertyTimezone(e.start, targetTimezone),
-          end: parseToPropertyTimezone(e.end, targetTimezone),
-          summary: e.summary || "External Event",
-          location: normalizeAddress((e as any).location || ""),
+          start: e.start,
+          end: e.end,
+          summary: e.summary,
+          location: e.locationNormalized,
         }))
         .filter((e) => e.end.isAfter(e.start));
 
@@ -4672,6 +4855,7 @@ export default function OneDayCalendar({
   }, [computedEvents]);
 
   useEffect(() => {
+    if (!isTwilightService) return;
     async function loadTwilight() {
       if (!selectedCurrentListing && !tempPropertyData) return;
       const address = selectedCurrentListing
@@ -4739,6 +4923,7 @@ export default function OneDayCalendar({
 
     loadTwilight();
   }, [
+    isTwilightService,
     selectedCurrentListing,
     tempPropertyData,
     currentDate,
@@ -6558,7 +6743,8 @@ export default function OneDayCalendar({
             </span>
           </div>
         )}
-        <FullCalendar
+        <TooltipProvider delayDuration={150}>
+          <FullCalendar
           ref={calendarRef}
           plugins={[timeGridPlugin]}
           initialView="timeGridDay"
@@ -6676,8 +6862,7 @@ export default function OneDayCalendar({
                 className={`fc-event-main-frame w-full h-full relative flex flex-col items-center justify-center p-1 gap-0.5 ${isTwilightRecommended ? "twilight-recommended-slot" : ""}`}
               >
                 {isAvailable && availableVendors.length > 0 ? (
-                  <TooltipProvider delayDuration={200}>
-                    <div className="flex flex-wrap gap-0.5 items-center justify-center w-full">
+                  <div className="flex flex-wrap gap-0.5 items-center justify-center w-full">
                       {visibleVendors.map((vendor: VendorData) => {
                         const slotMeta = vendor.uuid
                           ? slotTravelMetaByVendor[vendor.uuid]
@@ -6811,8 +6996,7 @@ export default function OneDayCalendar({
                           </TooltipContent>
                         </Tooltip>
                       )}
-                    </div>
-                  </TooltipProvider>
+                  </div>
                 ) : eventInfo.event.classNames.includes("slot-booked") ? (
                   (() => {
                     const booking = eventInfo.event.extendedProps?.booking;
@@ -6866,133 +7050,127 @@ export default function OneDayCalendar({
 
                     if (isAdmin && booking) {
                       return (
-                        <TooltipProvider delayDuration={150}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <div className="w-full h-full cursor-pointer flex items-center justify-center">
-                                {eventInner}
-                              </div>
-                            </TooltipTrigger>
-                            <TooltipContent
-                              side="top"
-                              className="bg-white border border-gray-200 shadow-xl p-3 text-xs text-gray-700 space-y-1.5 font-alexandria rounded-md z-[999] min-w-[220px]"
-                            >
-                              <div className="font-semibold text-gray-800 border-b border-gray-100 pb-1 flex items-center justify-between gap-4">
-                                <span>
-                                  Order #
-                                  {booking.order_id ||
-                                    booking.order?.id ||
-                                    "N/A"}
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <div className="w-full h-full cursor-pointer flex items-center justify-center">
+                              {eventInner}
+                            </div>
+                          </TooltipTrigger>
+                          <TooltipContent
+                            side="top"
+                            className="bg-white border border-gray-200 shadow-xl p-3 text-xs text-gray-700 space-y-1.5 font-alexandria rounded-md z-[999] min-w-[220px]"
+                          >
+                            <div className="font-semibold text-gray-800 border-b border-gray-100 pb-1 flex items-center justify-between gap-4">
+                              <span>
+                                Order #
+                                {booking.order_id ||
+                                  booking.order?.id ||
+                                  "N/A"}
+                              </span>
+                              {(booking.start_time || booking.end_time) && (
+                                <span className="text-[10px] text-gray-400 font-normal">
+                                  {format12h(booking.start_time)} -{" "}
+                                  {format12h(booking.end_time)}
                                 </span>
-                                {(booking.start_time || booking.end_time) && (
-                                  <span className="text-[10px] text-gray-400 font-normal">
-                                    {format12h(booking.start_time)} -{" "}
-                                    {format12h(booking.end_time)}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="space-y-1">
-                                <p className="truncate">
-                                  <span className="font-medium text-gray-400">
-                                    Service:
-                                  </span>{" "}
-                                  {booking.service_name ||
-                                    booking.service?.name ||
-                                    "N/A"}
-                                </p>
-                                <p className="truncate">
-                                  <span className="font-medium text-gray-400">
-                                    Vendor:
-                                  </span>{" "}
-                                  {booking.vendor_name ||
-                                    (booking.vendor
-                                      ? `${booking.vendor.first_name} ${booking.vendor.last_name}`
-                                      : "N/A")}
-                                </p>
-                                <p className="truncate">
-                                  <span className="font-medium text-gray-400">
-                                    Address:
-                                  </span>{" "}
-                                  {booking.property_address ||
-                                    booking.address ||
-                                    booking.order?.property_address ||
-                                    "N/A"}
-                                </p>
-                                <p className="truncate">
-                                  <span className="font-medium text-gray-400">
-                                    Agent:
-                                  </span>{" "}
-                                  {booking.agent_name ||
-                                    (booking.agent
-                                      ? `${booking.agent.first_name} ${booking.agent.last_name}`
-                                      : "N/A")}
-                                </p>
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
+                              )}
+                            </div>
+                            <div className="space-y-1">
+                              <p className="truncate">
+                                <span className="font-medium text-gray-400">
+                                  Service:
+                                </span>{" "}
+                                {booking.service_name ||
+                                  booking.service?.name ||
+                                  "N/A"}
+                              </p>
+                              <p className="truncate">
+                                <span className="font-medium text-gray-400">
+                                  Vendor:
+                                </span>{" "}
+                                {booking.vendor_name ||
+                                  (booking.vendor
+                                    ? `${booking.vendor.first_name} ${booking.vendor.last_name}`
+                                    : "N/A")}
+                              </p>
+                              <p className="truncate">
+                                <span className="font-medium text-gray-400">
+                                  Address:
+                                </span>{" "}
+                                {booking.property_address ||
+                                  booking.address ||
+                                  booking.order?.property_address ||
+                                  "N/A"}
+                              </p>
+                              <p className="truncate">
+                                <span className="font-medium text-gray-400">
+                                  Agent:
+                                </span>{" "}
+                                {booking.agent_name ||
+                                  (booking.agent
+                                    ? `${booking.agent.first_name} ${booking.agent.last_name}`
+                                    : "N/A")}
+                              </p>
+                            </div>
+                          </TooltipContent>
+                        </Tooltip>
                       );
                     }
 
                     return eventInner;
                   })()
                 ) : eventInfo.event.classNames.includes("slot-external-event") ? (
-                  <TooltipProvider delayDuration={150}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div className="flex items-center justify-center w-full h-full px-1 text-center cursor-default">
-                          <span className="fc-event-title text-[9px] text-[#7C3AED] font-semibold text-center w-full truncate">
-                            {eventInfo.event.title || "External Event"}
-                          </span>
-                        </div>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="bg-[#1E1B4B] text-white text-[11px] p-2 rounded max-w-xs z-50 shadow-md">
-                        <p className="font-semibold text-violet-300">Google Calendar Event</p>
-                        <p className="text-white mt-0.5">{eventInfo.event.extendedProps?.summary || "Busy"}</p>
-                        {eventInfo.event.extendedProps?.location && (
-                          <p className="text-gray-300 text-[10px] mt-1">📍 {eventInfo.event.extendedProps.location}</p>
-                        )}
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="flex items-center justify-center w-full h-full px-1 text-center cursor-default">
+                        <span className="fc-event-title text-[9px] text-[#7C3AED] font-semibold text-center w-full truncate">
+                          {eventInfo.event.title || "External Event"}
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="bg-[#1E1B4B] text-white text-[11px] p-2 rounded max-w-xs z-50 shadow-md">
+                      <p className="font-semibold text-violet-300">Google Calendar Event</p>
+                      <p className="text-white mt-0.5">{eventInfo.event.extendedProps?.summary || "Busy"}</p>
+                      {eventInfo.event.extendedProps?.location && (
+                        <p className="text-gray-300 text-[10px] mt-1">📍 {eventInfo.event.extendedProps.location}</p>
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
                 ) : eventInfo.event.classNames.includes(
                     "slot-travel-adjustment",
                   ) && isAdmin ? (
-                  <TooltipProvider delayDuration={150}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div className="flex items-center justify-center w-full h-full px-1 text-center cursor-pointer">
-                          <span className="fc-event-title text-[9px] text-[#B45309] font-semibold text-center w-full truncate">
-                            {eventInfo.event.title}
-                          </span>
-                        </div>
-                      </TooltipTrigger>
-                      <TooltipContent
-                        side="top"
-                        className="bg-amber-950 text-amber-50 text-[11px] p-2 rounded max-w-xs z-50 shadow-md space-y-1"
-                      >
-                        <p className="font-semibold text-amber-200">
-                          Travel Adjustment Buffer
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="flex items-center justify-center w-full h-full px-1 text-center cursor-pointer">
+                        <span className="fc-event-title text-[9px] text-[#B45309] font-semibold text-center w-full truncate">
+                          {eventInfo.event.title}
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="top"
+                      className="bg-amber-950 text-amber-50 text-[11px] p-2 rounded max-w-xs z-50 shadow-md space-y-1"
+                    >
+                      <p className="font-semibold text-amber-200">
+                        Travel Adjustment Buffer
+                      </p>
+                      {(
+                        (eventInfo.event.extendedProps?.travelDetails as
+                          | {
+                              vendorName: string;
+                              minutes: number;
+                              reason: string;
+                            }[]
+                          | undefined) || []
+                      ).map((td, tIdx) => (
+                        <p key={tIdx} className="text-[10px]">
+                          <span className="font-semibold">
+                            {td.vendorName}:
+                          </span>{" "}
+                          {td.reason}
                         </p>
-                        {(
-                          (eventInfo.event.extendedProps?.travelDetails as
-                            | {
-                                vendorName: string;
-                                minutes: number;
-                                reason: string;
-                              }[]
-                            | undefined) || []
-                        ).map((td, tIdx) => (
-                          <p key={tIdx} className="text-[10px]">
-                            <span className="font-semibold">
-                              {td.vendorName}:
-                            </span>{" "}
-                            {td.reason}
-                          </p>
-                        ))}
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                      ))}
+                    </TooltipContent>
+                  </Tooltip>
                 ) : (
                   <div
                     className="fc-event-title fc-sticky text-center"
@@ -7039,17 +7217,15 @@ export default function OneDayCalendar({
 
             if (isTwilightRecommended) {
               return (
-                <TooltipProvider delayDuration={200}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>{content}</TooltipTrigger>
-                    <TooltipContent
-                      side="top"
-                      className="bg-orange-500 text-white border-none text-xs p-2"
-                    >
-                      Recommended for Twilight
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>{content}</TooltipTrigger>
+                  <TooltipContent
+                    side="top"
+                    className="bg-orange-500 text-white border-none text-xs p-2"
+                  >
+                    Recommended for Twilight
+                  </TooltipContent>
+                </Tooltip>
               );
             }
 
@@ -7106,7 +7282,8 @@ export default function OneDayCalendar({
               setSelectedDate(calendarDate);
             }
           }}
-        />
+          />
+        </TooltipProvider>
 
         {showVendorModal && clickedSlot && (
           <div

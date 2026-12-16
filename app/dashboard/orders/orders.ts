@@ -753,6 +753,9 @@ export interface TwilightResponse {
   formatted_sunset?: string;
 }
 
+const twilightWindowCache = new Map<string, TwilightResponse | null>();
+const twilightWindowInflight = new Map<string, Promise<TwilightResponse | null>>();
+
 export async function fetchBackendTwilightWindow(
   date: string,
   propertyId?: string,
@@ -761,54 +764,81 @@ export async function fetchBackendTwilightWindow(
   longitude?: number | null,
   timezone?: string | null
 ): Promise<TwilightResponse | null> {
-  const API_URL = process.env.NEXT_PUBLIC_API_URL;
-  try {
-    const params = new URLSearchParams();
-    if (date) params.append('date', date);
-    if (propertyId) params.append('property_id', propertyId);
-    if (address) params.append('address', address);
-    if (typeof latitude === 'number' && Number.isFinite(latitude)) {
-      params.append('latitude', String(latitude));
-    }
-    if (typeof longitude === 'number' && Number.isFinite(longitude)) {
-      params.append('longitude', String(longitude));
-    }
-    if (timezone) {
-      params.append('timezone', timezone);
-    }
+  const cacheKey = [
+    date || '',
+    propertyId || '',
+    (address || '').trim().toLowerCase(),
+    typeof latitude === 'number' && Number.isFinite(latitude) ? latitude.toFixed(5) : '',
+    typeof longitude === 'number' && Number.isFinite(longitude) ? longitude.toFixed(5) : '',
+    timezone || '',
+  ].join('|');
 
-    const res = await fetch(`${API_URL}/twilight-window?${params.toString()}`);
-    if (!res.ok) return null;
-    const json = await res.json().catch(() => null);
-    if (!json) return null;
-    if (!json.success || !json.data) return null;
-
-    const data = json.data;
-    const dateStr = data.date || date;
-    const sunsetISO = `${dateStr}T${data.sunset}:00`;
-
-    return {
-      address: address || '',
-      coordinates: {
-        latitude: typeof data.latitude === 'number' ? data.latitude : (latitude ?? 49.2827),
-        longitude: typeof data.longitude === 'number' ? data.longitude : (longitude ?? -123.1207),
-      },
-      date: dateStr,
-      sunrise: `${dateStr}T06:00:00`,
-      sunset: sunsetISO,
-      civil_twilight_begin: `${dateStr}T${data.window_start}:00`,
-      civil_twilight_end: `${dateStr}T${data.window_end}:00`,
-      nautical_twilight_begin: `${dateStr}T${data.window_start}:00`,
-      nautical_twilight_end: `${dateStr}T${data.window_end}:00`,
-      window_start: data.window_start,
-      window_end: data.window_end,
-      formatted_window: data.formatted_window,
-      formatted_sunset: data.formatted_sunset,
-    };
-  } catch (err) {
-    console.error('Failed to fetch backend twilight window:', err);
-    return null;
+  if (twilightWindowCache.has(cacheKey)) {
+    return twilightWindowCache.get(cacheKey) ?? null;
   }
+
+  const existingInflight = twilightWindowInflight.get(cacheKey);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
+  const API_URL = process.env.NEXT_PUBLIC_API_URL;
+  const requestPromise = (async (): Promise<TwilightResponse | null> => {
+    try {
+      const params = new URLSearchParams();
+      if (date) params.append('date', date);
+      if (propertyId) params.append('property_id', propertyId);
+      if (address) params.append('address', address);
+      if (typeof latitude === 'number' && Number.isFinite(latitude)) {
+        params.append('latitude', String(latitude));
+      }
+      if (typeof longitude === 'number' && Number.isFinite(longitude)) {
+        params.append('longitude', String(longitude));
+      }
+      if (timezone) {
+        params.append('timezone', timezone);
+      }
+
+      const res = await fetch(`${API_URL}/twilight-window?${params.toString()}`);
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      if (!json) return null;
+      if (!json.success || !json.data) return null;
+
+      const data = json.data;
+      const dateStr = data.date || date;
+      const sunsetISO = `${dateStr}T${data.sunset}:00`;
+
+      const result: TwilightResponse = {
+        address: address || '',
+        coordinates: {
+          latitude: typeof data.latitude === 'number' ? data.latitude : (latitude ?? 49.2827),
+          longitude: typeof data.longitude === 'number' ? data.longitude : (longitude ?? -123.1207),
+        },
+        date: dateStr,
+        sunrise: `${dateStr}T06:00:00`,
+        sunset: sunsetISO,
+        civil_twilight_begin: `${dateStr}T${data.window_start}:00`,
+        civil_twilight_end: `${dateStr}T${data.window_end}:00`,
+        nautical_twilight_begin: `${dateStr}T${data.window_start}:00`,
+        nautical_twilight_end: `${dateStr}T${data.window_end}:00`,
+        window_start: data.window_start,
+        window_end: data.window_end,
+        formatted_window: data.formatted_window,
+        formatted_sunset: data.formatted_sunset,
+      };
+      twilightWindowCache.set(cacheKey, result);
+      return result;
+    } catch (err) {
+      console.error('Failed to fetch backend twilight window:', err);
+      return null;
+    } finally {
+      twilightWindowInflight.delete(cacheKey);
+    }
+  })();
+
+  twilightWindowInflight.set(cacheKey, requestPromise);
+  return requestPromise;
 }
 
 export async function fetchTwilightTime(address: string, date: string): Promise<TwilightResponse | null> {

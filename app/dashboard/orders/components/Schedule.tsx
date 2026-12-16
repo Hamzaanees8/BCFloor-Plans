@@ -59,13 +59,18 @@ import {
   GetVendors,
 } from "../orders";
 import {
+  buildFullAddress,
   buildVendorHomeAddress,
   calculateSunsetWindowForDate,
   getTravelDiagnostics,
   getVendorMaxCommuteMinutes,
+  makeTravelPairKey,
+  normalizeAddress,
+  resolveTravelToDestination,
   roundTravelToSlotBuffer,
 } from "@/lib/travelTimeEngine";
 import { VendorData } from "../[id]/page";
+import { Order } from "../page";
 import { useOrderContext, Slot } from "../context/OrderContext";
 import VendorWorkCarousel from "./VendorWorkCarousel";
 import {
@@ -77,7 +82,7 @@ import {
 } from "../utils/serviceTimeUtils";
 import { Services } from "../../services/page";
 import { CleanedProductOption } from "../../services/services";
-import { useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useAppContext } from "@/app/context/AppContext";
 import { useOrganization } from "@/app/context/OrganizationContext";
 import { GetTourSettings } from "@/app/dashboard/global-settings/global-settings";
@@ -138,6 +143,8 @@ const Schedule = ({
   bookedServiceOverrides = {},
 }: ScheduleProps) => {
   const { organization } = useOrganization();
+  const { id } = useParams();
+  const orderIdParam = Array.isArray(id) ? id[0] : id;
   const searchParams = useSearchParams();
   const isEdit = searchParams.get("isEdit") === "true";
   const { isLoaded: isGoogleScriptLoaded, loadError: googleScriptError } = useLoadScript({
@@ -304,6 +311,35 @@ const Schedule = ({
         isServiceRequiringTravel(s, servicesData),
       ),
     [servicesToSchedule, servicesData],
+  );
+  const hasAnyTwilightService = React.useMemo(
+    () =>
+      travelServices.some((svc) => {
+        const svcObj = svc as any;
+        const matchedService = servicesData?.find(
+          (s: any) =>
+            s.uuid === svcObj?.uuid ||
+            String(s.id) === String(svcObj?.id) ||
+            (svcObj?.service &&
+              (s.uuid === svcObj?.service?.uuid ||
+                String(s.id) === String(svcObj?.service?.id || svcObj?.service))),
+        ) as any;
+        return Boolean(
+          matchedService?.category?.name === "Twilight Photos" ||
+          svcObj?.title?.toLowerCase()?.includes("twilight") ||
+          svcObj?.name?.toLowerCase()?.includes("twilight") ||
+          svcObj?.service?.name?.toLowerCase()?.includes("twilight") ||
+          matchedService?.name?.toLowerCase()?.includes("twilight") ||
+          matchedService?.title?.toLowerCase()?.includes("twilight") ||
+          svcObj?.is_twilight === true ||
+          svcObj?.is_twilight === 1 ||
+          svcObj?.is_twilight === "1" ||
+          matchedService?.is_twilight === true ||
+          matchedService?.is_twilight === 1 ||
+          matchedService?.is_twilight === "1",
+        );
+      }),
+    [travelServices, servicesData],
   );
   const nonTravelServices = React.useMemo(
     () =>
@@ -543,7 +579,84 @@ const Schedule = ({
     return "";
   }, [selectedCurrentListing, tempPropertyData]);
 
+  const canonicalDestinationAddress = React.useMemo(() => {
+    if (selectedCurrentListing) {
+      return buildFullAddress({
+        address: selectedCurrentListing.address,
+        city: selectedCurrentListing.city,
+        province: selectedCurrentListing.province,
+        country: selectedCurrentListing.country,
+      });
+    }
+    if (tempPropertyData) {
+      return buildFullAddress({
+        address: tempPropertyData.address,
+        city: tempPropertyData.city,
+        province: tempPropertyData.province,
+        country: tempPropertyData.country,
+      });
+    }
+    return "";
+  }, [selectedCurrentListing, tempPropertyData]);
+
+  const sharedAllBookedSlots = React.useMemo(() => {
+    const serviceByKey = new Map<string, any>();
+    servicesData.forEach((srv) => {
+      if (srv.uuid) serviceByKey.set(srv.uuid, srv);
+      if (srv.id !== undefined && srv.id !== null) {
+        serviceByKey.set(String(srv.id), srv);
+      }
+    });
+    const vendorByKey = new Map<string, VendorData>();
+    vendorsData.forEach((v) => {
+      if (v.uuid) vendorByKey.set(v.uuid, v);
+      if ((v as any).id !== undefined && (v as any).id !== null) {
+        vendorByKey.set(String((v as any).id), v);
+      }
+    });
+
+    return (
+      ordersData
+        ?.filter((order: Order) => order.uuid !== orderIdParam)
+        .flatMap((order: Order) => {
+          const orderFullAddress = buildFullAddress({
+            address: order.property_address || order.property?.address || "",
+            location: order.property_location || "",
+            city: order.property?.city || "",
+            province: order.property?.province || (order.property as any)?.state || "",
+            country: order.property?.country || "",
+          });
+          return (order.slots || []).map((s) => {
+            const serviceObj = serviceByKey.get(String(s.service_id));
+            const vendorObj = vendorByKey.get(String(s.vendor_id));
+            return {
+              ...s,
+              order_id: order.id,
+              order_uuid: order.uuid,
+              property_address: order.property_address || "",
+              property_location: order.property_location || "",
+              property_full_address: orderFullAddress,
+              agent_name: order.agent
+                ? `${order.agent.first_name} ${order.agent.last_name}`
+                : "N/A",
+              service_name:
+                serviceObj?.name || (s as any).service?.name || "Service",
+              vendor_name: vendorObj
+                ? `${vendorObj.first_name} ${vendorObj.last_name}`
+                : (s as any).vendor
+                  ? `${(s as any).vendor.first_name} ${(s as any).vendor.last_name}`
+                  : "N/A",
+            };
+          });
+        }) || []
+    );
+  }, [ordersData, orderIdParam, servicesData, vendorsData]);
+
   useEffect(() => {
+    if (!hasAnyTwilightService) {
+      setTwilightData(null);
+      return;
+    }
     let cancelled = false;
     async function loadTwilight() {
       const formattedDate = format(masterDate, "yyyy-MM-dd");
@@ -599,7 +712,7 @@ const Schedule = ({
     return () => {
       cancelled = true;
     };
-  }, [addressString, masterDate, selectedCurrentListing, propertyLocation?.timeZoneId]);
+  }, [hasAnyTwilightService, addressString, masterDate, selectedCurrentListing, propertyLocation?.timeZoneId]);
 
   useEffect(() => {
     async function loadAndCalculate() {
@@ -617,10 +730,87 @@ const Schedule = ({
       setIsCalculating(true);
 
       try {
-        // Fetch geocode once for all ops
-        const propertyCoords = await getCachedGeocode(addressString);
+        const uniqueVendorsMap = new Map<string, VendorData>();
+        vendorsData.forEach((v) => {
+          if (v.uuid) uniqueVendorsMap.set(v.uuid, v);
+        });
+        const uniqueVendors = Array.from(uniqueVendorsMap.values());
+        const distAddress = canonicalDestinationAddress || fullAddress;
 
-        // 1. Filter vendors by service/area
+        // Fetch geocode, property timezone, and shared home-to-property distances in parallel
+        const [propertyCoords, location] = await Promise.all([
+          getCachedGeocode(addressString),
+          getPropertyTimezone(fullAddress),
+          uniqueVendors.length > 0 && distAddress
+            ? calculateAllVendorDistances(distAddress, uniqueVendors)
+            : Promise.resolve(),
+        ]);
+
+        if (location) {
+          setPropertyLocation(location);
+        } else {
+          console.error("Failed to fetch property timezone");
+        }
+
+        const slotsToPreserve =
+          selectedSlots.length > 0
+            ? selectedSlots
+            : initialEditSlotsRef.current;
+
+        // Evaluate property geofence at most ONCE per unique vendor rather than once per (service x vendor)
+        const vendorGeoStatusMap = new Map<
+          string,
+          { inside: boolean; canOverride: boolean }
+        >();
+        await Promise.all(
+          uniqueVendors.map(async (vendor) => {
+            if (!vendor.uuid) return;
+            const enable_service_area = vendor.settings?.enable_service_area;
+            const isServiceAreaEnabled =
+              enable_service_area === 1 || enable_service_area === true;
+
+            if (!isServiceAreaEnabled) {
+              vendorGeoStatusMap.set(vendor.uuid, { inside: true, canOverride: false });
+              return;
+            }
+
+            const force_service_area = vendor.settings?.force_service_area;
+            const isForced =
+              force_service_area === 1 || force_service_area === true;
+
+            let hasCoordinates = false;
+            try {
+              const coords = JSON.parse(
+                vendor.coordinates as unknown as string,
+              );
+              hasCoordinates = Array.isArray(coords) && coords.length >= 3;
+            } catch {
+              hasCoordinates = false;
+            }
+
+            if (isForced) {
+              const inside = await isPropertyInsideVendorArea(
+                propertyCoords,
+                vendor,
+              );
+              vendorGeoStatusMap.set(vendor.uuid, { inside, canOverride: false });
+              return;
+            }
+
+            if (!hasCoordinates) {
+              vendorGeoStatusMap.set(vendor.uuid, { inside: true, canOverride: false });
+              return;
+            }
+
+            const inside = await isPropertyInsideVendorArea(
+              propertyCoords,
+              vendor,
+            );
+            vendorGeoStatusMap.set(vendor.uuid, { inside, canOverride: !inside });
+          }),
+        );
+
+        // 1. Filter vendors by service/area using precomputed per-vendor geofence status
         const result: Record<string, VendorData[]> = {};
         const overridable: Record<string, VendorData[]> = {};
 
@@ -636,57 +826,21 @@ const Schedule = ({
             continue;
           }
 
-          const insideResults = await Promise.all(
-            vendorsForService.map(async (vendor) => {
-              const enable_service_area = vendor.settings?.enable_service_area;
-              const isServiceAreaEnabled =
-                enable_service_area === 1 || enable_service_area === true;
+          const inArea: VendorData[] = [];
+          const canOverrideList: VendorData[] = [];
+          vendorsForService.forEach((vendor) => {
+            const status = vendor.uuid
+              ? vendorGeoStatusMap.get(vendor.uuid)
+              : undefined;
+            if (!status || status.inside) {
+              inArea.push(vendor);
+            } else if (status.canOverride) {
+              canOverrideList.push(vendor);
+            }
+          });
 
-              if (!isServiceAreaEnabled) {
-                return { vendor, inside: true, canOverride: false };
-              }
-
-              const force_service_area = vendor.settings?.force_service_area;
-              const isForced =
-                force_service_area === 1 || force_service_area === true;
-
-              let hasCoordinates = false;
-              try {
-                const coords = JSON.parse(
-                  vendor.coordinates as unknown as string,
-                );
-                hasCoordinates = Array.isArray(coords) && coords.length >= 3;
-              } catch {
-                hasCoordinates = false;
-              }
-
-              if (isForced) {
-                const inside = await isPropertyInsideVendorArea(
-                  propertyCoords,
-                  vendor,
-                );
-                return { vendor, inside, canOverride: false };
-              }
-
-              if (!hasCoordinates) {
-                return { vendor, inside: true, canOverride: false };
-              }
-
-              const inside = await isPropertyInsideVendorArea(
-                propertyCoords,
-                vendor,
-              );
-              return { vendor, inside, canOverride: !inside };
-            }),
-          );
-
-          result[service.uuid] = insideResults
-            .filter((r) => r.inside)
-            .map((r) => r.vendor);
-
-          overridable[service.uuid] = insideResults
-            .filter((r) => r.canOverride)
-            .map((r) => r.vendor);
+          result[service.uuid] = inArea;
+          overridable[service.uuid] = canOverrideList;
         }
 
         // ── Force-include previously-booked / assigned vendors ──────────
@@ -695,10 +849,6 @@ const Schedule = ({
         // always appears in result[service.uuid] — even if they are outside their service area
         // (e.g. booked via Admin Schedule Override) or fail geofence filtering.
         // This guarantees both Admins and Agents always see the assigned/booked vendor.
-        const slotsToPreserve =
-          selectedSlots.length > 0
-            ? selectedSlots
-            : initialEditSlotsRef.current;
         for (const service of servicesData) {
           const bookedVendorIds = new Set<string>();
 
@@ -741,31 +891,6 @@ const Schedule = ({
 
         setFilteredVendorsByService(result);
         setOverridableVendorsByService(overridable);
-
-        // 2. Load property timezone (uses cached geocode under the hood)
-        const location = await getPropertyTimezone(fullAddress);
-        if (location) {
-          setPropertyLocation(location);
-        } else {
-          console.error("Failed to fetch property timezone");
-        }
-
-        // 3. Calculate distances for ALL vendors (not just in-area/overridable)
-        // so that vendors shown in the "Not Offering This Service" group and the
-        // calendar slot popup also have correct travel times.
-        const uniqueVendorsMap = new Map<string, VendorData>();
-        vendorsData.forEach((v) => {
-          if (v.uuid) uniqueVendorsMap.set(v.uuid, v);
-        });
-
-        const uniqueVendors = Array.from(uniqueVendorsMap.values());
-
-        if (uniqueVendors.length > 0) {
-          for (let i = 0; i < uniqueVendors.length; i += 25) {
-            const batch = uniqueVendors.slice(i, i + 25);
-            await calculateAllVendorDistances(fullAddress, batch);
-          }
-        }
 
         lastAddressRef.current = addressString;
       } catch (err) {
@@ -854,60 +979,55 @@ const Schedule = ({
     address: string,
     availableVendors: VendorData[],
   ) {
-    if (!window.google || !window.google.maps) return;
+    const cleanDest = normalizeAddress(address);
+    if (!cleanDest || availableVendors.length === 0) return;
 
-    const service = new window.google.maps.DistanceMatrixService();
-    const destinations: string[] = [];
-    const vendorUUIDs: string[] = [];
+    const vendorHomePairs: { vendorUUID: string; homeAddress: string }[] = [];
+    const seenOrigins = new Map<string, boolean>();
 
     availableVendors.forEach((vendor) => {
-      const originAddress = vendor?.addresses?.find(
-        (addr) => addr.type === "start_location",
-      );
-
-      if (
-        originAddress?.address_line_1 &&
-        originAddress?.city &&
-        originAddress?.province &&
-        originAddress?.country
-      ) {
-        const fullAddress = `${originAddress.address_line_1}, ${originAddress.city}, ${originAddress.province}, ${originAddress.country}`;
-        destinations.push(fullAddress);
-        vendorUUIDs.push(vendor.uuid || "");
+      const homeAddress = normalizeAddress(buildVendorHomeAddress(vendor));
+      if (vendor.uuid && homeAddress) {
+        vendorHomePairs.push({ vendorUUID: vendor.uuid, homeAddress });
+        if (!seenOrigins.has(homeAddress)) {
+          seenOrigins.set(homeAddress, true);
+        }
       }
     });
 
-    if (destinations.length === 0) return;
+    if (vendorHomePairs.length === 0) return;
 
+    const origins = Array.from(seenOrigins.keys()).map((addr) => ({
+      address: addr,
+      isExternal: false,
+    }));
+
+    // Uses travelTimeEngine's shared session/memory cache & deduped Distance Matrix calls,
+    // warming both directions so OneDayCalendar calendars hit memory/session cache immediately.
+    const travelMap = await resolveTravelToDestination(origins, cleanDest);
     const estimatedTimes: Record<string, number> = {};
 
-    await new Promise<void>((resolve) => {
-      service.getDistanceMatrix(
-        {
-          origins: [address],
-          destinations,
-          travelMode: window.google.maps.TravelMode.DRIVING,
-        },
-        (response, status) => {
-          if (status === "OK" && response?.rows?.[0]?.elements?.length) {
-            response.rows[0].elements.forEach((element, i) => {
-              const vendorUUID = vendorUUIDs[i];
-              if (vendorUUID && element.status === "OK") {
-                const durationInMinutes = Math.ceil(
-                  element.duration.value / 60,
-                );
-                estimatedTimes[vendorUUID] = durationInMinutes;
-              }
-            });
-          } else {
-            console.error("Distance Matrix failed:", status, response);
-          }
-          resolve();
-        },
-      );
+    vendorHomePairs.forEach(({ vendorUUID, homeAddress }) => {
+      const forwardKey = makeTravelPairKey(homeAddress, cleanDest);
+      const reverseKey = makeTravelPairKey(cleanDest, homeAddress);
+      const metrics = travelMap.get(forwardKey) ?? travelMap.get(reverseKey);
+      if (metrics) {
+        estimatedTimes[vendorUUID] = Math.ceil(metrics.durationMins);
+      }
     });
 
-    setVendorDistances((prev) => ({ ...prev, ...estimatedTimes }));
+    if (Object.keys(estimatedTimes).length === 0) return;
+
+    setVendorDistances((prev) => {
+      let changed = false;
+      for (const [k, v] of Object.entries(estimatedTimes)) {
+        if (prev[k] !== v) {
+          changed = true;
+          break;
+        }
+      }
+      return changed ? { ...prev, ...estimatedTimes } : prev;
+    });
   }
 
   const checkVendorBookableForAgent = (
@@ -2230,6 +2350,7 @@ const Schedule = ({
                                       serviceDates[serviceKey] || masterDate
                                     }
                                     onVendorSelected={handleVendorChange}
+                                    externalBookedSlots={sharedAllBookedSlots}
                                     isCalculating={isCalculating}
                                     twilightData={twilightData}
                                     googleReady={googleReady}

@@ -613,6 +613,60 @@ export async function resolveTravelToDestination(
   return batchResolveTravelPairs([...pairs, ...reversePairs]);
 }
 
+/**
+ * Synchronously checks session/memory cache for all requested `(origin -> destination)` pairs
+ * (and their reverse direction). Returns a populated Map only when EVERY requested pair is
+ * already cached; returns `null` if any pair still needs async resolution.
+ */
+export function peekCachedTravelToDestination(
+  origins: { address: string; isExternal?: boolean }[],
+  destination: string,
+): Map<string, TravelLegMetrics> | null {
+  hydrateSessionCache();
+  const cleanDest = normalizeAddress(destination);
+  if (!cleanDest || origins.length === 0) return new Map();
+
+  const results = new Map<string, TravelLegMetrics>();
+  for (const originItem of origins) {
+    const cleanOrigin = normalizeAddress(originItem.address);
+    if (!cleanOrigin) continue;
+
+    const dirs: TravelPairInput[] = [
+      { origin: cleanOrigin, destination: cleanDest, isExternal: originItem.isExternal },
+      { origin: cleanDest, destination: cleanOrigin, isExternal: originItem.isExternal },
+    ];
+
+    for (const pair of dirs) {
+      const key = makeTravelPairKey(pair.origin, pair.destination);
+      if (results.has(key)) continue;
+
+      if (!pair.origin || !pair.destination) {
+        results.set(key, estimateFallbackMetrics(pair));
+        continue;
+      }
+
+      if (isSamePropertyAddress(pair.origin, pair.destination)) {
+        results.set(key, {
+          durationMins: 0,
+          distanceKm: 0,
+          isFallback: false,
+          source: "same_property",
+          status: "OK",
+        });
+        continue;
+      }
+
+      const cached = getCachedLeg(key);
+      if (!cached) {
+        return null;
+      }
+      results.set(key, { ...cached, source: "cache" });
+    }
+  }
+
+  return results;
+}
+
 function normalizeDayMinutes(mins: number): number {
   return ((Math.round(mins) % 1440) + 1440) % 1440;
 }
