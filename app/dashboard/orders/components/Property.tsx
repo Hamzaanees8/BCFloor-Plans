@@ -263,6 +263,24 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         setPropertyLongitude(null);
     }, [selectedAgentId]);
 
+    const restoreOriginalPropertyAddress = useCallback(() => {
+        if (!currentListing) return;
+        setSuite(currentListing.suite || "");
+        setAddress(currentListing.address || "");
+        setCity(currentListing.city || "");
+        setProvince(currentListing.province || "");
+        setPostalCode(currentListing.postal_code || "");
+        setCountry(currentListing.country || "CA");
+        setPropertyLatitude(null);
+        setPropertyLongitude(null);
+        setDuplicateListing(null);
+        setFieldErrors((prev) => {
+            const next = { ...prev };
+            delete next.address;
+            return next;
+        });
+    }, [currentListing]);
+
     const proceedWithListingChange = useCallback((id: string | null | 'NEW', keepDialogOpen = false) => {
         clearSelections();
         if (id === 'NEW') {
@@ -1253,7 +1271,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                     ? "A property with this address already exists. You cannot change this property to a duplicate address."
                                                     : "This listing already exists. Do you want to continue with that listing?"}
                                             </p>
-                                            {!currentListing?.uuid && (
+                                            {!currentListing?.uuid ? (
                                                 <div className='flex items-center gap-3'>
                                                     <button
                                                         type="button"
@@ -1265,6 +1283,16 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                         className='px-4 py-1.5 bg-red-600 text-white rounded-md text-[13px] font-[500] hover:bg-red-700 transition-colors'
                                                     >
                                                         Continue with Existing Listing
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <div className='flex items-center gap-3'>
+                                                    <button
+                                                        type="button"
+                                                        onClick={restoreOriginalPropertyAddress}
+                                                        className='px-4 py-1.5 bg-white text-red-600 border border-red-300 rounded-md text-[13px] font-[500] hover:bg-red-100 transition-colors'
+                                                    >
+                                                        Cancel
                                                     </button>
                                                 </div>
                                             )}
@@ -1715,7 +1743,12 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                         <div className="col-span-4 border-b border-[#BBBBBB]">
                                                         </div>
                                                         <div className="flex flex-col md:flex-row md:justify-center gap-[5px]  mt-2 font-alexandria">
-                                                            <button onClick={() => { setOpenAddListingDialog(false) }}
+                                                            <button onClick={() => {
+                                                                if (currentListing?.uuid && duplicateListing) {
+                                                                    restoreOriginalPropertyAddress();
+                                                                }
+                                                                setOpenAddListingDialog(false);
+                                                            }}
                                                                 className="bg-white w-full md:w-[176px] h-[40px] text-[20px] rounded-sm font-[400] border transition-all"
                                                                 style={{ borderColor: roleSettings.pageTabColor, color: roleSettings.pageTabColor }}>
                                                                 Cancel

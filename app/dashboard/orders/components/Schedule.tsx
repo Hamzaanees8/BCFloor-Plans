@@ -58,7 +58,9 @@ import {
   fetchBackendTwilightWindow,
   TwilightResponse,
   GetVendors,
+  convertVendorWorkHoursToPropertyTimezone,
 } from "../orders";
+import { toast } from "sonner";
 import {
   buildFullAddress,
   buildVendorHomeAddress,
@@ -1340,8 +1342,108 @@ const Schedule = ({
                     }
                     handleVendorChange(value);
                   };
-                  const showAllVendors = showAllVendorsMap[serviceKey] ?? 0;
-                  const scheduleOverride = scheduleOverrideMap[serviceKey] ?? 0;
+  const timeStrToMinutes = (timeStr?: string): number | null => {
+    if (!timeStr) return null;
+    const parts = timeStr.split(":").map(Number);
+    if (isNaN(parts[0]) || isNaN(parts[1])) return null;
+    return parts[0] * 60 + parts[1];
+  };
+
+  const hasSlotsRequiringScheduleOverride = (
+    serviceUuid: string | undefined,
+    serviceNumericId: string | number | undefined,
+    serviceSlots: Slot[],
+  ): { requiresOverride: boolean; reason?: string } => {
+    if (!serviceSlots.length) return { requiresOverride: false };
+
+    const eligibleVendorIds = new Set(
+      (serviceUuid ? (filteredVendorsByService[serviceUuid] ?? []) : [])
+        .map((v) => v.uuid)
+        .filter((uuid): uuid is string => typeof uuid === "string"),
+    );
+
+    const propertyTz = propertyLocation?.timeZoneId || "America/Vancouver";
+
+    for (const slot of serviceSlots) {
+      const vendorId = slot.vendor?.uuid || slot.vendor_id;
+      if (!vendorId) continue;
+
+      if (!eligibleVendorIds.has(vendorId)) {
+        return {
+          requiresOverride: true,
+          reason:
+            "The selected vendor is outside the normal service/travel area. Change to an eligible vendor or select a slot within schedule before turning Schedule Override off.",
+        };
+      }
+
+      const vendor = vendorsData.find((v) => v.uuid === vendorId);
+      if (!vendor?.work_hours || !slot.date) {
+        return {
+          requiresOverride: true,
+          reason:
+            "The booked slot is outside the vendor's normal schedule. Please select a slot within the vendor's schedule before turning Schedule Override off, or keep Schedule Override on.",
+        };
+      }
+
+      const vendorTz = vendor.work_hours.timezone || "America/Vancouver";
+      const convertedWH = convertVendorWorkHoursToPropertyTimezone(
+        slot.date,
+        vendor.work_hours,
+        vendorTz,
+        propertyTz,
+      );
+
+      const [y, m, d] = slot.date.split("-").map(Number);
+      const dayOfWeek = format(new Date(y, m - 1, d), "EEE").toLowerCase();
+      const daySchedule = convertedWH.work_days?.find(
+        (wd) => wd.day === dayOfWeek,
+      );
+
+      const isOff =
+        daySchedule &&
+        (daySchedule.is_off === "1" ||
+          daySchedule.is_off === 1 ||
+          daySchedule.is_off === true);
+
+      if (isOff) {
+        return {
+          requiresOverride: true,
+          reason:
+            "This slot is booked on the vendor's day off. Please select a slot on an active working day before turning Schedule Override off, or keep Schedule Override on.",
+        };
+      }
+
+      const whStart = timeStrToMinutes(
+        daySchedule?.start_time || convertedWH.start_time,
+      );
+      const whEnd = timeStrToMinutes(
+        daySchedule?.end_time || convertedWH.end_time,
+      );
+      const slotStart = timeStrToMinutes(slot.start_time);
+      const slotEnd = timeStrToMinutes(slot.end_time);
+
+      if (
+        whStart === null ||
+        whEnd === null ||
+        slotStart === null ||
+        slotEnd === null ||
+        slotStart < whStart ||
+        slotEnd > whEnd
+      ) {
+        return {
+          requiresOverride: true,
+          reason:
+            "This slot is booked outside the vendor's normal schedule. Please select a slot within the vendor's schedule before turning Schedule Override off, or keep Schedule Override on.",
+        };
+      }
+    }
+
+    return { requiresOverride: false };
+  };
+
+  const showAllVendors = showAllVendorsMap[serviceKey] ?? 0;
+  const isAdmin = userType === "admin";
+  const scheduleOverride = isAdmin ? (scheduleOverrideMap[serviceKey] ?? 0) : 0;
                   const recommendTime = recommendTimeMap[serviceKey] ?? 0;
 
                   const currentService = servicesData?.find(
@@ -1637,12 +1739,41 @@ const Schedule = ({
                                 <Switch
                                   id={`schedule-override-${idx}`}
                                   checked={!!scheduleOverride}
-                                  onCheckedChange={(checked) =>
+                                  onCheckedChange={(checked) => {
+                                    if (!checked) {
+                                      const check = hasSlotsRequiringScheduleOverride(
+                                        service.uuid,
+                                        service.id,
+                                        serviceSlots,
+                                      );
+                                      if (check.requiresOverride) {
+                                        toast.warning(
+                                          check.reason ||
+                                            "This slot is booked outside the vendor's normal schedule. Please select a slot within the vendor's schedule before turning Schedule Override off, or keep Schedule Override on.",
+                                        );
+                                        return;
+                                      }
+                                    }
+
+                                    const nextVal: 0 | 1 = checked ? 1 : 0;
                                     setScheduleOverrideMap((prev) => ({
                                       ...prev,
-                                      [serviceKey]: checked ? 1 : 0,
-                                    }))
-                                  }
+                                      [serviceKey]: nextVal,
+                                    }));
+                                    setSelectedSlots((prev) =>
+                                      prev.map((slot) => {
+                                        const matchesService =
+                                          String(slot.service_id) ===
+                                            String(service.uuid) ||
+                                          (service.id &&
+                                            String(slot.service_id) ===
+                                              String(service.id));
+                                        return matchesService
+                                          ? { ...slot, schedule_override: nextVal }
+                                          : slot;
+                                      }),
+                                    );
+                                  }}
                                   className="data-[state=checked]:bg-green-500 data-[state=unchecked]:bg-red-500"
                                 />
                                 <label
@@ -2509,7 +2640,7 @@ const Schedule = ({
                                     calendarIdx={idx}
                                     serviceKey={serviceKey}
                                     showAllVendorsMap={showAllVendorsMap}
-                                    scheduleOverrideMap={scheduleOverrideMap}
+                                    scheduleOverrideMap={isAdmin ? scheduleOverrideMap : {}}
                                     recommendTimeMap={recommendTimeMap}
                                     recommendTime={recommendTime}
                                     showAllVendors={showAllVendors}

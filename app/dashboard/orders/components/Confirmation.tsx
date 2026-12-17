@@ -116,6 +116,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     isBookNowMode,
     floorplanAreas,
     floorplanNotes,
+    scheduleOverrideMap,
   } = useOrderContext();
   const { userType } = useAppContext();
   const router = useRouter();
@@ -772,6 +773,16 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
             groupedSlots[key].push(slot);
           });
 
+          const resolveSlotScheduleOverride = (slot: Slot): number => {
+            if (
+              role === "admin" &&
+              scheduleOverrideMap[slot.service_id] !== undefined
+            ) {
+              return scheduleOverrideMap[slot.service_id] ? 1 : 0;
+            }
+            return slot.schedule_override ? 1 : 0;
+          };
+
           // Merge consecutive slots for each group
           const mergedSlots: Array<{
             uuid?: string;
@@ -817,7 +828,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                   service_id: slot.service_id,
                   vendor_id: slot.vendor_id,
                   show_all_vendors: slot.show_all_vendors ? 1 : 0,
-                  schedule_override: slot.schedule_override ? 1 : 0,
+                  schedule_override: resolveSlotScheduleOverride(slot),
                   recommend_time: slot.recommend_time ? 1 : 0,
                   travel: slot.travel ?? undefined,
                   buffer_minutes: slot.buffer_minutes ?? 0,
@@ -839,7 +850,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                 service_id: firstSlot.service_id,
                 vendor_id: firstSlot.vendor_id,
                 show_all_vendors: firstSlot.show_all_vendors ? 1 : 0,
-                schedule_override: firstSlot.schedule_override ? 1 : 0,
+                schedule_override: resolveSlotScheduleOverride(firstSlot),
                 recommend_time: firstSlot.recommend_time ? 1 : 0,
                 travel: firstSlot.travel ?? undefined,
                 buffer_minutes: firstSlot.buffer_minutes ?? 0,

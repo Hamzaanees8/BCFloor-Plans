@@ -1115,6 +1115,53 @@ export function getRequiredTravelBufferInfo(
       };
     }
 
+    if (enforceMaxCommute && priorBooking.isSameProperty) {
+      const nonSamePrior = [...priorBookings]
+        .reverse()
+        .find((b) => !b.isSameProperty);
+      if (nonSamePrior) {
+        const originLeg = resolveLegBuffer(
+          nonSamePrior.address,
+          currentPropertyAddress || "",
+          false,
+          nonSamePrior.isExternal,
+          travelLookup,
+        );
+        if (!originLeg.isFallback && originLeg.driveMins > maxCommuteMins) {
+          return {
+            isValid: false,
+            travelBeforeMins: 0,
+            travelAfterMins: 0,
+            serviceSlotsNeeded,
+            totalSlotsNeeded: serviceSlotsNeeded,
+            exceededMaxCommute: true,
+          };
+        }
+      } else {
+        const homeAddr = normalizeAddress(travelOptions?.vendorHomeAddress || "");
+        const homeLeg =
+          homeAddr && currentPropertyAddress
+            ? resolveLegBuffer(
+                homeAddr,
+                currentPropertyAddress,
+                isSamePropertyAddress(homeAddr, currentPropertyAddress),
+                false,
+                travelLookup,
+              )
+            : { driveMins: 0, bufferMins: 0, distanceKm: null, isFallback: !homeAddr };
+        if (homeAddr && !homeLeg.isFallback && homeLeg.driveMins > maxCommuteMins) {
+          return {
+            isValid: false,
+            travelBeforeMins: 0,
+            travelAfterMins: 0,
+            serviceSlotsNeeded,
+            totalSlotsNeeded: serviceSlotsNeeded,
+            exceededMaxCommute: true,
+          };
+        }
+      }
+    }
+
     const gapBeforeMins = candidateStart.diff(priorBooking.end, "minute");
     if (gapBeforeMins < legBefore.bufferMins) {
       return {
@@ -2177,6 +2224,7 @@ export function getVendorDayBounds(
   twilightData: TwilightResponse | null,
   selectedSlotsOnDate: Slot[] = [],
   scheduleOverride: number = 0,
+  isAdmin: boolean = false,
 ): { startTime: string; endTime: string } {
   let earliestMinutes = 24 * 60;
   let latestMinutes = 0;
@@ -2184,7 +2232,7 @@ export function getVendorDayBounds(
   vendors.forEach((vendor) => {
     if (!vendor.uuid) return;
     const vendorHasNextBookingFlag = isNextBookingSlotOnlyEnabled(vendor);
-    const useFullDay = scheduleOverride === 1 && !vendorHasNextBookingFlag;
+    const useFullDay = isAdmin && scheduleOverride === 1 && !vendorHasNextBookingFlag;
 
     if (useFullDay) {
       earliestMinutes = Math.min(earliestMinutes, 0);
@@ -3650,6 +3698,7 @@ export default function OneDayCalendar({
       twilightData,
       selectedSlotsOnCurrentDate,
       scheduleOverride,
+      isAdmin,
     );
 
     const groupSelectedSlotsForEvents = (slotsList: Slots[]): Slots[] => {
@@ -4269,6 +4318,7 @@ export default function OneDayCalendar({
         : true;
 
       const useFullDay =
+        isAdmin &&
         scheduleOverride === 1 &&
         !(isSpecialService && vendorHasNextBookingFlag);
 
@@ -4980,6 +5030,14 @@ export default function OneDayCalendar({
 
   const isDateAvailable = useCallback(
     (targetDate: string): boolean => {
+      const hasBookedSlotOnDate = selectedSlots.some(
+        (s: Slot) =>
+          (s.service_id === service.uuid ||
+            (service.id && String(s.service_id) === String(service.id))) &&
+          s.date === targetDate,
+      );
+      if (hasBookedSlotOnDate) return true;
+
       const activeVendors = vendorsData.filter(
         (v) => v.uuid && selectedVendors?.includes(v.uuid),
       );
@@ -5016,6 +5074,7 @@ export default function OneDayCalendar({
           ? vendorHasNextBookingFlag
           : true;
         const useFullDay =
+          isAdmin &&
           scheduleOverride === 1 &&
           !(isSpecialService && vendorHasNextBookingFlag);
 
@@ -5150,15 +5209,19 @@ export default function OneDayCalendar({
 
   const handleNextDay = useCallback(() => {
     let nextDate = dayjs(currentDate).add(1, "day");
+    let foundAvailable = false;
     for (let i = 0; i < 30; i++) {
       const dateStr = nextDate.format("YYYY-MM-DD");
       if (isDateAvailable(dateStr)) {
+        foundAvailable = true;
         break;
       }
       nextDate = nextDate.add(1, "day");
     }
 
-    const targetDateStr = nextDate.format("YYYY-MM-DD");
+    const targetDateStr = (
+      foundAvailable ? nextDate : dayjs(currentDate).add(1, "day")
+    ).format("YYYY-MM-DD");
     lastMasterDateStr.current = targetDateStr;
     setCurrentDate(targetDateStr);
     setSelectedDate(targetDateStr);
@@ -5293,6 +5356,7 @@ export default function OneDayCalendar({
           ? vendorHasNextBookingFlag
           : true;
         const useFullDayClick =
+          isAdmin &&
           scheduleOverride === 1 &&
           !(isSpecialServiceClick && vendorHasNextBookingFlag);
 
@@ -6390,11 +6454,19 @@ export default function OneDayCalendar({
 
     setEvents(updatedEvents);
 
+    const existingServiceOverride = selectedSlots.find(
+      (s) =>
+        s.service_id === service.uuid ||
+        (service.id && String(s.service_id) === String(service.id)),
+    )?.schedule_override;
+
     const newSlots = slots.map((slot) => ({
       service_id: service.uuid ?? "",
       vendor_id: vendor.uuid ? vendor.uuid : "",
       show_all_vendors: showAllVendorsMap[serviceKey] ?? 0,
-      schedule_override: scheduleOverride ?? 0,
+      schedule_override: isAdmin
+        ? (scheduleOverride ?? 0)
+        : (existingServiceOverride ? 1 : 0),
       recommend_time: recommendTimeMap[serviceKey] ?? 0,
       travel: travelTypeVal,
       buffer_minutes: bufferMinutesVal,
@@ -7410,7 +7482,8 @@ export default function OneDayCalendar({
                                 : true;
                               const useFullDayModal = isNoTravelModal
                                 ? !vendorHasNextBookingFlag
-                                : scheduleOverride === 1 &&
+                                : isAdmin &&
+                                  scheduleOverride === 1 &&
                                   !(
                                     isSpecialServiceModal &&
                                     vendorHasNextBookingFlag
