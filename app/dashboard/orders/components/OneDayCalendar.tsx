@@ -38,7 +38,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { getEffectiveServiceDuration, getVendorServiceTimeAdjustment } from "../utils/serviceTimeUtils";
-import { Loader2, X, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Loader2, X, AlertTriangle, CheckCircle2, Calendar as CalendarIcon, ChevronDown } from "lucide-react";
 import ConfirmationDialog from "@/components/ConfirmationDialog";
 import {
   batchResolveTravelPairs,
@@ -50,6 +50,7 @@ import {
   DEFAULT_MAX_COMMUTE_MINUTES,
   EXTERNAL_NO_LOCATION_BUFFER_MINS,
   getSlotTravelColor,
+  getVendorHomeMaxCommuteMinutes,
   getVendorMaxCommuteMinutes,
   INTERNAL_FALLBACK_BUFFER_MINS,
   isProposedTwilightBlockValid,
@@ -143,6 +144,7 @@ interface CalendarProps {
   hideStatusBorder?: boolean;
   minRequiredDuration?: number;
   googleReady?: boolean;
+  isAllVendorsMode?: boolean;
 }
 
 interface MinimalSlot {
@@ -453,7 +455,9 @@ export interface TravelEvaluationOptions {
   travelLookup?: Map<string, TravelLegMetrics>;
   vendorHomeAddress?: string;
   maxCommuteMins?: number;
+  homeMaxCommuteMins?: number;
   enforceMaxCommute?: boolean;
+  enforceHomeCommute?: boolean;
   ignoreTravelBuffers?: boolean;
 }
 
@@ -981,8 +985,8 @@ export function getRequiredTravelBufferInfo(
   const serviceSlotsNeeded = Math.ceil(serviceDurationMins / 15);
   const serviceEnd = candidateStart.add(serviceDurationMins, "minute");
 
-  if (!isTravelRequired || travelOptions?.ignoreTravelBuffers) {
-    // Service does not require travel (or admin schedule override ignores travel blocks)
+  if (!isTravelRequired) {
+    // Service does not require travel
     return {
       isValid: true,
       travelBeforeMins: 0,
@@ -993,11 +997,12 @@ export function getRequiredTravelBufferInfo(
         driveMins: 0,
         bufferMins: 0,
         isFromHome: false,
-        isSameProperty: !isTravelRequired,
+        isSameProperty: true,
         isFallback: false,
       },
     };
   }
+  const ignoreBuffers = Boolean(travelOptions?.ignoreTravelBuffers);
 
   const vendorBookings =
     precomputedBookings ??
@@ -1044,7 +1049,9 @@ export function getRequiredTravelBufferInfo(
   const travelLookup = travelOptions?.travelLookup;
   const maxCommuteMins =
     travelOptions?.maxCommuteMins ?? DEFAULT_MAX_COMMUTE_MINUTES;
-  const enforceMaxCommute = Boolean(travelOptions?.enforceMaxCommute);
+  const homeMaxCommuteMins = travelOptions?.homeMaxCommuteMins ?? maxCommuteMins;
+  const enforceMaxCommute = !ignoreBuffers && Boolean(travelOptions?.enforceMaxCommute);
+  const enforceHomeCommute = !ignoreBuffers && Boolean(travelOptions?.enforceHomeCommute);
 
   let travelBeforeMins = 0;
   let travelAfterMins = 0;
@@ -1065,10 +1072,10 @@ export function getRequiredTravelBufferInfo(
       : { driveMins: 0, bufferMins: 0, distanceKm: null, isFallback: !homeAddr };
 
     if (
-      enforceMaxCommute &&
+      (enforceMaxCommute || enforceHomeCommute) &&
       homeAddr &&
       !homeLeg.isFallback &&
-      homeLeg.driveMins > maxCommuteMins
+      homeLeg.driveMins > homeMaxCommuteMins
     ) {
       return {
         isValid: false,
@@ -1149,7 +1156,7 @@ export function getRequiredTravelBufferInfo(
                 travelLookup,
               )
             : { driveMins: 0, bufferMins: 0, distanceKm: null, isFallback: !homeAddr };
-        if (homeAddr && !homeLeg.isFallback && homeLeg.driveMins > maxCommuteMins) {
+        if (homeAddr && !homeLeg.isFallback && (enforceMaxCommute || enforceHomeCommute) && homeLeg.driveMins > homeMaxCommuteMins) {
           return {
             isValid: false,
             travelBeforeMins: 0,
@@ -1163,7 +1170,7 @@ export function getRequiredTravelBufferInfo(
     }
 
     const gapBeforeMins = candidateStart.diff(priorBooking.end, "minute");
-    if (gapBeforeMins < legBefore.bufferMins) {
+    if (!ignoreBuffers && gapBeforeMins < legBefore.bufferMins) {
       return {
         isValid: false,
         travelBeforeMins: 0,
@@ -1213,7 +1220,7 @@ export function getRequiredTravelBufferInfo(
     }
 
     const gapAfterMins = subsequentBooking.start.diff(serviceEnd, "minute");
-    if (gapAfterMins < legAfter.bufferMins) {
+    if (!ignoreBuffers && gapAfterMins < legAfter.bufferMins) {
       return {
         isValid: false,
         travelBeforeMins: 0,
@@ -1649,7 +1656,7 @@ export function getVendorValidStartSlots(
   };
 
   const precomputedVendorBookings =
-    isTravelRequired && !ignoreTravelBuffers
+    isTravelRequired
       ? buildVendorDayBookingRefs(
           vendorId,
           date,
@@ -2418,6 +2425,7 @@ export default function OneDayCalendar({
   hideStatusBorder,
   minRequiredDuration,
   googleReady,
+  isAllVendorsMode,
 }: CalendarProps) {
   const [internalGoogleReady, setInternalGoogleReady] = useState<boolean>(
     () =>
@@ -2462,9 +2470,14 @@ export default function OneDayCalendar({
   const vendorsData = externalVendorsData || contextVendorsData;
   const servicesData = externalServicesData || contextServicesData;
   const { userType } = useAppContext();
-  const globalCommuteMinutes = (portalSettings as any)?.commute_minutes as
+  const globalCommuteMinutes = ((portalSettings as any)?.default_commute_minutes ??
+    (portalSettings as any)?.commute_minutes) as number | undefined;
+  const orgMaxCommuteMinutes = (portalSettings as any)?.max_commute_minutes as
     | number
     | undefined;
+  const globalRestrictHomeCommute = Boolean(
+    (portalSettings as any)?.restrict_home_commute,
+  );
   const isAdmin =
     userType === "admin" || (userType as string)?.toLowerCase() === "admin";
   const isAgent =
@@ -2712,6 +2725,12 @@ export default function OneDayCalendar({
 
   // Vendor Break Override confirmation dialog state (admin only)
   const [showConfirmBreakOverride, setShowConfirmBreakOverride] = useState(false);
+  const [pendingFarVendorSlot, setPendingFarVendorSlot] = useState<{
+    vendor: VendorData;
+    proposed: { start: string; end: string }[];
+    travelMins: number;
+    maxCommuteMins: number;
+  } | null>(null);
   const [pendingBreakOverride, setPendingBreakOverride] = useState<{
     vendor: VendorData;
     slots: { start: string; end: string }[];
@@ -3172,6 +3191,21 @@ export default function OneDayCalendar({
     recommendTime || recommendTimeMap?.[serviceKey],
   );
 
+  const [isCalendarExpanded, setIsCalendarExpanded] = useState(!isRecommendActive);
+
+  useEffect(() => {
+    setIsCalendarExpanded(!isRecommendActive);
+  }, [isRecommendActive]);
+
+  useEffect(() => {
+    if (isCalendarExpanded) {
+      const raf = requestAnimationFrame(() => {
+        calendarRef.current?.getApi()?.updateSize();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [isCalendarExpanded]);
+
   // Reset multi-day scan window when Recommend Best Time is turned off or address changes
   useEffect(() => {
     if (!isRecommendActive) {
@@ -3444,6 +3478,7 @@ export default function OneDayCalendar({
             const vendorMaxCommute = getVendorMaxCommuteMinutes(
               vendor,
               globalCommute,
+              orgMaxCommuteMinutes,
             );
             const maxRecommendTravel = Math.min(
               RECOMMEND_MAX_TRAVEL_MINUTES,
@@ -3487,7 +3522,15 @@ export default function OneDayCalendar({
                 travelLookup: mergedLookup,
                 vendorHomeAddress: buildVendorHomeAddress(vendor),
                 maxCommuteMins: vendorMaxCommute,
+                homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
+                  vendor,
+                  globalCommute,
+                  orgMaxCommuteMinutes,
+                ),
                 enforceMaxCommute: !isAdmin,
+                enforceHomeCommute:
+                  globalRestrictHomeCommute &&
+                  !(isAdmin && scheduleOverride === 1),
                 ignoreTravelBuffers: false,
               },
             );
@@ -3610,14 +3653,14 @@ export default function OneDayCalendar({
         }
 
         matches.sort((a, b) => {
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          const timeCmp = a.startISO.localeCompare(b.startISO);
+          if (timeCmp !== 0) return timeCmp;
           if (a.driveMins !== b.driveMins) return a.driveMins - b.driveMins;
           const sameOrderDiff =
             (a.isSameOrderVendor ? 0 : 1) - (b.isSameOrderVendor ? 0 : 1);
           if (sameOrderDiff !== 0) return sameOrderDiff;
-          const slackDiff = (a.slackMins ?? 0) - (b.slackMins ?? 0);
-          if (slackDiff !== 0) return slackDiff;
-          if (a.date !== b.date) return a.date.localeCompare(b.date);
-          return a.startISO.localeCompare(b.startISO);
+          return (a.slackMins ?? 0) - (b.slackMins ?? 0);
         });
 
         if (!cancelled) {
@@ -4328,8 +4371,17 @@ export default function OneDayCalendar({
         maxCommuteMins: getVendorMaxCommuteMinutes(
           vendor,
           globalCommuteMinutes,
+          orgMaxCommuteMinutes,
+        ),
+        homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
+          vendor,
+          globalCommuteMinutes,
+          orgMaxCommuteMinutes,
         ),
         enforceMaxCommute: !isAdmin,
+        enforceHomeCommute:
+          globalRestrictHomeCommute &&
+          !(isAdmin && scheduleOverride === 1),
         ignoreTravelBuffers: ignoreTravelForOverride,
       };
       const maxRecommendForVendor = Math.min(
@@ -4900,6 +4952,8 @@ export default function OneDayCalendar({
     isRecommendActive,
     serviceKey,
     scheduleOverride,
+    globalRestrictHomeCommute,
+    orgMaxCommuteMinutes,
     twilightData,
     servicesData,
     portalSettings?.allow_booking_through_lunch,
@@ -5084,8 +5138,17 @@ export default function OneDayCalendar({
           maxCommuteMins: getVendorMaxCommuteMinutes(
             vendor,
             globalCommuteMinutes,
+            orgMaxCommuteMinutes,
+          ),
+          homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
+            vendor,
+            globalCommuteMinutes,
+            orgMaxCommuteMinutes,
           ),
           enforceMaxCommute: !isAdmin,
+          enforceHomeCommute:
+            globalRestrictHomeCommute &&
+            !(isAdmin && scheduleOverride === 1),
           ignoreTravelBuffers: isAdmin && scheduleOverride === 1,
         };
 
@@ -5193,6 +5256,8 @@ export default function OneDayCalendar({
       service,
       portalSettings?.allow_booking_through_lunch,
       globalCommuteMinutes,
+      globalRestrictHomeCommute,
+      orgMaxCommuteMinutes,
       userType,
       isAdmin,
       selectedSlots,
@@ -5378,8 +5443,17 @@ export default function OneDayCalendar({
           maxCommuteMins: getVendorMaxCommuteMinutes(
             vendor,
             globalCommuteMinutes,
+            orgMaxCommuteMinutes,
+          ),
+          homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
+            vendor,
+            globalCommuteMinutes,
+            orgMaxCommuteMinutes,
           ),
           enforceMaxCommute: !isAdmin,
+          enforceHomeCommute:
+            globalRestrictHomeCommute &&
+            !(isAdmin && scheduleOverride === 1),
           ignoreTravelBuffers: isAdmin && scheduleOverride === 1,
         };
 
@@ -5482,6 +5556,8 @@ export default function OneDayCalendar({
       service,
       portalSettings?.allow_booking_through_lunch,
       globalCommuteMinutes,
+      globalRestrictHomeCommute,
+      orgMaxCommuteMinutes,
       userType,
       isAdmin,
       vendorsData,
@@ -6262,6 +6338,44 @@ export default function OneDayCalendar({
     forceProceed = false,
   ) => {
     const isAdmin = userType === "admin";
+    const matchedSvc = getServiceDurationForVendor(vendor).matchedService;
+    const isTravelReq = matchedSvc?.is_travel_required !== false;
+
+    const isAllMode = isAllVendorsMode ?? selectedVendors.length !== 1;
+    const homeAddrForWarn = buildVendorHomeAddress(vendor);
+    const cachedHomeTravel =
+      vendor.uuid && homeAddrForWarn && destinationAddress
+        ? travelLookup.get(makeTravelPairKey(homeAddrForWarn, destinationAddress))
+        : undefined;
+    const travelMins =
+      vendor.uuid && vendorDistances[vendor.uuid] !== undefined
+        ? vendorDistances[vendor.uuid]
+        : cachedHomeTravel?.durationMins;
+
+    if (
+      isAdmin &&
+      isTravelReq &&
+      !forceProceed &&
+      isAllMode &&
+      vendor.uuid &&
+      travelMins !== undefined
+    ) {
+      const maxCommuteMins = getVendorHomeMaxCommuteMinutes(
+        vendor,
+        globalCommuteMinutes,
+        orgMaxCommuteMinutes,
+      );
+      if (travelMins > maxCommuteMins) {
+        setPendingFarVendorSlot({
+          vendor,
+          proposed,
+          travelMins,
+          maxCommuteMins,
+        });
+        return;
+      }
+    }
+
     const allowBookingThroughLunch =
       userType === "admin" &&
       (portalSettings?.allow_booking_through_lunch ?? false);
@@ -6388,6 +6502,7 @@ export default function OneDayCalendar({
           maxCommuteMins: getVendorMaxCommuteMinutes(
             vendor,
             globalCommuteMinutes,
+            orgMaxCommuteMinutes,
           ),
           enforceMaxCommute: false,
           ignoreTravelBuffers: false,
@@ -6723,7 +6838,7 @@ export default function OneDayCalendar({
               )}
             </div>
           ) : (
-            <div className="divide-y divide-[#E2E8F0] max-h-[180px] overflow-y-auto">
+            <div className="divide-y divide-[#E2E8F0] max-h-[180px] overflow-y-auto custom-scroll">
               {recommendedMatches.map((rec) => {
                 const recColor = getSlotTravelColor(rec.driveMins, {
                   isFromHome: false,
@@ -6742,8 +6857,10 @@ export default function OneDayCalendar({
                     key={rec.id}
                     type="button"
                     onClick={() => handleSelectRecommendedMatch(rec)}
-                    className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors hover:bg-white cursor-pointer ${
-                      isSelectedRec ? "bg-emerald-50" : ""
+                    className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isSelectedRec
+                        ? "bg-emerald-200/80 hover:bg-emerald-200"
+                        : "hover:bg-white"
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -6808,8 +6925,7 @@ export default function OneDayCalendar({
       )}
 
       <div
-        ref={containerRef}
-        className={`mt-[20px] relative custom-scroll ${className || ""}`}
+        className="mt-[20px] overflow-hidden"
         style={{
           border: hideStatusBorder
             ? "2px solid #BBBBBB"
@@ -6819,12 +6935,38 @@ export default function OneDayCalendar({
                 ? "3px solid #6bae41"
                 : "2px solid #BBBBBB",
           borderRadius: "6px",
-          maxHeight: 430,
-          height: 430,
-          overflowY: "auto",
           width: "100%",
         }}
       >
+        <button
+          type="button"
+          onClick={() => setIsCalendarExpanded((prev) => !prev)}
+          className="w-full px-3 py-2 bg-[#F4F4F4] border-b border-[#DDDDDD] flex items-center justify-between gap-2 cursor-pointer hover:bg-[#EAEAEA] transition-colors"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#424242]">
+            <CalendarIcon className="w-4 h-4 text-[#4290E9] shrink-0" />
+            <span>Calendar · {dayjs(currentDate).format("MMM D, YYYY")}</span>
+          </div>
+          <div className="flex items-center gap-1 text-xs font-medium text-[#555555]">
+            <span>{isCalendarExpanded ? "Minimize" : "Expand"}</span>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform duration-200 ${
+                isCalendarExpanded ? "rotate-180" : ""
+              }`}
+            />
+          </div>
+        </button>
+
+        <div
+          ref={containerRef}
+          className={`relative custom-scroll ${isCalendarExpanded ? "" : "hidden"} ${className || ""}`}
+          style={{
+            maxHeight: 430,
+            height: 430,
+            overflowY: "auto",
+            width: "100%",
+          }}
+        >
         {(isCalculating || isLoadingTravel) && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/90 gap-3 z-[100]">
             <Loader2 className="w-8 h-8 animate-spin text-[#6bae41]" />
@@ -7503,8 +7645,18 @@ export default function OneDayCalendar({
                                 maxCommuteMins: getVendorMaxCommuteMinutes(
                                   vendor,
                                   globalCommuteMinutes,
+                                  orgMaxCommuteMinutes,
                                 ),
+                                homeMaxCommuteMins:
+                                  getVendorHomeMaxCommuteMinutes(
+                                    vendor,
+                                    globalCommuteMinutes,
+                                    orgMaxCommuteMinutes,
+                                  ),
                                 enforceMaxCommute: !isAdmin,
+                                enforceHomeCommute:
+                                  globalRestrictHomeCommute &&
+                                  !(isAdmin && scheduleOverride === 1),
                                 ignoreTravelBuffers:
                                   isAdmin && scheduleOverride === 1,
                               };
@@ -7652,6 +7804,7 @@ export default function OneDayCalendar({
           </div>
         )}
         <style>{customStyles}</style>
+        </div>
       </div>
 
       {twilightData && isTwilightService && (
@@ -7796,6 +7949,28 @@ export default function OneDayCalendar({
             ? "Book Shorter Duration"
             : "Override & Book"
         }
+        cancelText="Cancel"
+      />
+      <ConfirmationDialog
+        open={Boolean(pendingFarVendorSlot)}
+        setOpen={(open) => {
+          if (!open) setPendingFarVendorSlot(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingFarVendorSlot) return;
+          const { vendor, proposed } = pendingFarVendorSlot;
+          setPendingFarVendorSlot(null);
+          await assignVendorWithLunchCheck(vendor, proposed, true);
+        }}
+        onCancel={() => setPendingFarVendorSlot(null)}
+        hideShowAgain={true}
+        title="Long Travel Distance Warning"
+        description={
+          pendingFarVendorSlot
+            ? `${pendingFarVendorSlot.vendor.first_name} ${pendingFarVendorSlot.vendor.last_name} has an estimated travel time of ${pendingFarVendorSlot.travelMins} min from their start location (${buildVendorHomeAddress(pendingFarVendorSlot.vendor) || "Not set"}), which exceeds the allowed commute limit of ${pendingFarVendorSlot.maxCommuteMins} min for this property. Do you want to select this slot anyway?`
+            : ""
+        }
+        confirmText="Select Vendor Anyway"
         cancelText="Cancel"
       />
     </>

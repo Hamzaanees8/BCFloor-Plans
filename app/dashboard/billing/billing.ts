@@ -293,6 +293,181 @@ export function computeSplitOrderInvoiceTotals(orderInvoices: any[]): {
   };
 }
 
+export const isLateCancellationFeeInvoice = (inv?: any): boolean => {
+  if (!inv) return false;
+  return String(inv.notes || "").toLowerCase().includes("late cancellation fee");
+};
+
+export function resolveOrderInvoiceTotals(
+  invoicesList: any[],
+  billing: {
+    total_amount?: number;
+    tax_amount?: number | null;
+    grand_total?: number | null;
+    tax_rate?: number | string | null;
+  },
+  fallbackTargetInvoice?: any,
+) {
+  const activeInvoices = (invoicesList || []).filter(
+    (inv: any) => !isVoidOrCancelled(inv?.status) && !isRenewalInvoice(inv),
+  );
+  const lateFeeInvoices = activeInvoices.filter((inv: any) =>
+    isLateCancellationFeeInvoice(inv),
+  );
+  const regularInvoices = activeInvoices.filter(
+    (inv: any) => !isLateCancellationFeeInvoice(inv),
+  );
+
+  const feeSubtotal = lateFeeInvoices.reduce(
+    (sum: number, inv: any) => sum + parseFloat(inv.subtotal || "0"),
+    0,
+  );
+  const feeTax = lateFeeInvoices.reduce(
+    (sum: number, inv: any) => sum + parseFloat(inv.tax_amount || "0"),
+    0,
+  );
+  const feeTotal = lateFeeInvoices.reduce(
+    (sum: number, inv: any) => sum + parseFloat(inv.total || "0"),
+    0,
+  );
+
+  const primaryInvoice =
+    regularInvoices.find(
+      (inv: any) =>
+        inv.notes?.toLowerCase().includes("consolidated") &&
+        (inv.agent_type === "primary" ||
+          !inv.split_details ||
+          inv.agent_type !== "co-agent"),
+    ) ||
+    regularInvoices.find(
+      (inv: any) =>
+        !inv.notes?.toLowerCase().includes("service invoice") &&
+        (inv.agent_type === "primary" ||
+          !inv.split_details ||
+          inv.agent_type !== "co-agent"),
+    ) ||
+    (fallbackTargetInvoice && !isLateCancellationFeeInvoice(fallbackTargetInvoice)
+      ? fallbackTargetInvoice
+      : null) ||
+    regularInvoices.find(
+      (inv: any) => !inv.notes?.toLowerCase().includes("service invoice"),
+    ) ||
+    null;
+
+  const serviceInvoices = regularInvoices.filter((inv: any) =>
+    inv.notes?.toLowerCase().includes("service invoice"),
+  );
+
+  const taxRate = parseFloat(
+    primaryInvoice?.tax_rate ||
+      regularInvoices[0]?.tax_rate ||
+      lateFeeInvoices[0]?.tax_rate ||
+      (billing.tax_rate != null ? String(billing.tax_rate) : "0"),
+  );
+
+  let subtotalVal: number;
+  let taxAmount: number;
+  let grandTotalVal: number;
+
+  if (primaryInvoice && parseFloat(primaryInvoice.subtotal || "0") > 0) {
+    subtotalVal = parseFloat(primaryInvoice.subtotal) + feeSubtotal;
+    taxAmount =
+      (parseFloat(primaryInvoice.tax_amount || "0") > 0
+        ? parseFloat(primaryInvoice.tax_amount)
+        : parseFloat(primaryInvoice.subtotal) * (taxRate / 100)) + feeTax;
+    grandTotalVal =
+      (parseFloat(primaryInvoice.total || "0") > 0
+        ? parseFloat(primaryInvoice.total)
+        : parseFloat(primaryInvoice.subtotal) +
+          parseFloat(primaryInvoice.tax_amount || "0")) + feeTotal;
+  } else if (serviceInvoices.length > 0) {
+    subtotalVal =
+      serviceInvoices.reduce(
+        (sum: number, inv: any) => sum + parseFloat(inv.subtotal || "0"),
+        0,
+      ) + feeSubtotal;
+    taxAmount =
+      serviceInvoices.reduce(
+        (sum: number, inv: any) => sum + parseFloat(inv.tax_amount || "0"),
+        0,
+      ) + feeTax;
+    grandTotalVal =
+      serviceInvoices.reduce(
+        (sum: number, inv: any) => sum + parseFloat(inv.total || "0"),
+        0,
+      ) + feeTotal;
+  } else {
+    subtotalVal = billing.total_amount || 0;
+    taxAmount =
+      billing.tax_amount != null
+        ? billing.tax_amount
+        : subtotalVal * (taxRate / 100);
+    grandTotalVal =
+      billing.grand_total != null ? billing.grand_total : subtotalVal + taxAmount;
+  }
+
+  return {
+    primaryInvoice: primaryInvoice || regularInvoices[0] || lateFeeInvoices[0] || null,
+    taxRate,
+    subtotalVal,
+    taxAmount,
+    grandTotalVal,
+  };
+}
+
+export function getCancellationFeeInvoice(
+  invoicesList: any[],
+  serviceUuid?: string,
+  serviceId?: number | string,
+  orderId?: number | string,
+) {
+  if (!Array.isArray(invoicesList) || invoicesList.length === 0) return null;
+
+  return (
+    invoicesList.find((inv: any) => {
+      if (isVoidOrCancelled(inv?.status)) return false;
+      if (!isLateCancellationFeeInvoice(inv)) return false;
+
+      const matchesItem = inv?.items?.some((i: any) => {
+        const sUuid =
+          i.order_service?.uuid || i.orderService?.uuid || i.order_service_uuid;
+        const sId =
+          i.order_service_id || i.order_service?.id || i.orderService?.id;
+        const svcId =
+          i.order_service?.service_id ||
+          i.order_service?.service?.id ||
+          i.orderService?.service_id ||
+          i.orderService?.service?.id ||
+          i.service_id;
+
+        return (
+          (serviceUuid &&
+            (sUuid === serviceUuid ||
+              String(sId) === String(serviceUuid) ||
+              (svcId != null && String(svcId) === String(serviceUuid)))) ||
+          (serviceId != null &&
+            (String(svcId) === String(serviceId) ||
+              String(sId) === String(serviceId)))
+        );
+      });
+      if (matchesItem) return true;
+
+      const notes = String(inv?.notes || "").toLowerCase();
+      if (serviceId != null && notes.includes(`service #${serviceId}`.toLowerCase())) {
+        return true;
+      }
+      if (
+        orderId != null &&
+        notes.includes(`order #${orderId}`.toLowerCase()) &&
+        !notes.includes("service #")
+      ) {
+        return true;
+      }
+      return false;
+    }) || null
+  );
+}
+
 export function getBestTargetInvoice(
   invoicesList: any[],
   serviceUuid?: string,
@@ -350,10 +525,12 @@ export function getBestTargetInvoice(
     return inv.agent_type === "primary" || (!inv.split_details && inv.agent_type !== "co-agent" && inv.agent_type !== "co_agent");
   };
 
-  // 1. If serviceUuid or serviceId is provided: filter invoices containing this service
+  // 1. If serviceUuid or serviceId is provided: filter invoices containing this service (excluding Late Cancellation Fee invoices)
   if (serviceUuid || serviceId != null) {
-    const serviceInvoices = effectiveInvoices.filter((inv: any) =>
-      inv.items?.some((i: any) => {
+    const serviceInvoices = effectiveInvoices.filter(
+      (inv: any) =>
+        !isLateCancellationFeeInvoice(inv) &&
+        inv.items?.some((i: any) => {
         const sUuid = i.order_service?.uuid || i.orderService?.uuid || i.order_service_uuid;
         const sId = i.order_service_id || i.order_service?.id || i.orderService?.id;
         const svcId =

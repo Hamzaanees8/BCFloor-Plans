@@ -1,4 +1,5 @@
 export const DEFAULT_MAX_COMMUTE_MINUTES = 120;
+export const DEFAULT_HOME_COMMUTE_MINUTES = 60;
 export const EXTERNAL_NO_LOCATION_BUFFER_MINS = 60;
 export const INTERNAL_FALLBACK_BUFFER_MINS = 30;
 export const RECOMMEND_MAX_TRAVEL_MINUTES = 30;
@@ -225,15 +226,38 @@ export function buildFullAddress(parts: {
 }
 
 export function buildVendorHomeAddress(vendor: any): string {
-  const originAddress = vendor?.addresses?.find(
+  const startLocation = vendor?.addresses?.find(
     (addr: any) => addr?.type === "start_location",
   );
-  if (!originAddress?.address_line_1) return "";
+  // On the vendor form, start_location.address_line_1 is a static title (e.g. "Main Office")
+  // and address_line_2 holds the actual street address. Never send the static title to Maps;
+  // fall back to the vendor's company/headquarter (or billing) address if address_line_2 is empty.
+  const startStreet = String(startLocation?.address_line_2 || "").trim();
+  if (startStreet) {
+    return buildFullAddress({
+      address_line_1: startStreet,
+      city: startLocation.city,
+      province: startLocation.province,
+      country: startLocation.country,
+    });
+  }
+
+  const fallbackAddr =
+    vendor?.addresses?.find(
+      (addr: any) =>
+        addr?.type === "company" && String(addr?.address_line_1 || "").trim(),
+    ) ||
+    vendor?.addresses?.find(
+      (addr: any) =>
+        addr?.type === "billing" && String(addr?.address_line_1 || "").trim(),
+    );
+
+  if (!fallbackAddr) return "";
   return buildFullAddress({
-    address_line_1: originAddress.address_line_1,
-    city: originAddress.city,
-    province: originAddress.province,
-    country: originAddress.country,
+    address_line_1: String(fallbackAddr.address_line_1).trim(),
+    city: fallbackAddr.city,
+    province: fallbackAddr.province,
+    country: fallbackAddr.country,
   });
 }
 
@@ -290,19 +314,109 @@ export function roundTravelToSlotBuffer(
   return Math.max(15, Math.ceil(driveMinutes / 15) * 15);
 }
 
+export function isVendorHomeCommuteRestricted(vendor: any): boolean {
+  const val = vendor?.settings?.restrict_home_commute;
+  return val === true || val === 1 || val === "1" || val === "true";
+}
+
 export function getVendorMaxCommuteMinutes(
   vendor: any,
-  globalCommuteMinutes?: number | null,
+  globalCommuteOrPortalSettings?:
+    | number
+    | {
+        default_commute_minutes?: number | null;
+        max_commute_minutes?: number | null;
+        commute_minutes?: number | null;
+      }
+    | null,
+  orgMaxCommuteMinutes?: number | null,
 ): number {
+  let orgDefault: number | null | undefined;
+  let orgMax: number | null | undefined = orgMaxCommuteMinutes;
+
+  if (
+    globalCommuteOrPortalSettings &&
+    typeof globalCommuteOrPortalSettings === "object"
+  ) {
+    orgDefault =
+      globalCommuteOrPortalSettings.default_commute_minutes ??
+      globalCommuteOrPortalSettings.commute_minutes;
+    if (orgMax === undefined) {
+      orgMax = globalCommuteOrPortalSettings.max_commute_minutes;
+    }
+  } else {
+    orgDefault = globalCommuteOrPortalSettings;
+  }
+
   const vendorCap = Number(vendor?.work_hours?.commute_minutes);
+  const defaultCap = Number(orgDefault);
+  let resolved = DEFAULT_MAX_COMMUTE_MINUTES;
+
   if (Number.isFinite(vendorCap) && vendorCap > 0) {
-    return vendorCap;
+    resolved = vendorCap;
+  } else if (Number.isFinite(defaultCap) && defaultCap > 0) {
+    resolved = defaultCap;
   }
-  const globalCap = Number(globalCommuteMinutes);
-  if (Number.isFinite(globalCap) && globalCap > 0) {
-    return globalCap;
+
+  const maxCap = Number(orgMax);
+  if (Number.isFinite(maxCap) && maxCap > 0) {
+    return Math.min(resolved, maxCap);
   }
-  return DEFAULT_MAX_COMMUTE_MINUTES;
+  return resolved;
+}
+
+export function getVendorHomeMaxCommuteMinutes(
+  vendor: any,
+  globalCommuteOrPortalSettings?:
+    | number
+    | {
+        default_commute_minutes?: number | null;
+        max_commute_minutes?: number | null;
+        commute_minutes?: number | null;
+      }
+    | null,
+  orgMaxCommuteMinutes?: number | null,
+): number {
+  if (!isVendorHomeCommuteRestricted(vendor)) {
+    return getVendorMaxCommuteMinutes(
+      vendor,
+      globalCommuteOrPortalSettings,
+      orgMaxCommuteMinutes,
+    );
+  }
+
+  let orgDefault: number | null | undefined;
+  let orgMax: number | null | undefined = orgMaxCommuteMinutes;
+
+  if (
+    globalCommuteOrPortalSettings &&
+    typeof globalCommuteOrPortalSettings === "object"
+  ) {
+    orgDefault =
+      globalCommuteOrPortalSettings.default_commute_minutes ??
+      globalCommuteOrPortalSettings.commute_minutes;
+    if (orgMax === undefined) {
+      orgMax = globalCommuteOrPortalSettings.max_commute_minutes;
+    }
+  } else {
+    orgDefault = globalCommuteOrPortalSettings;
+  }
+
+  const homeCap = Number(vendor?.settings?.home_commute_minutes);
+  const defaultCap = Number(orgDefault);
+  let resolved = DEFAULT_HOME_COMMUTE_MINUTES;
+
+  if (Number.isFinite(homeCap) && homeCap > 0) {
+    resolved = homeCap;
+  } else if (Number.isFinite(defaultCap) && defaultCap > 0) {
+    resolved = defaultCap;
+  }
+
+  const maxCap = Number(orgMax);
+  if (Number.isFinite(maxCap) && maxCap > 0) {
+    return Math.min(resolved, maxCap);
+  }
+  return resolved;
 }
 
 export function getSlotTravelColor(

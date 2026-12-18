@@ -271,11 +271,52 @@ export interface NotificationData {
         agent_phone?: string;
         agent_company?: string;
         reason?: string;
+        summary?: string;
+        payment_scope?: string;
+        payment_summary?: {
+            order_total?: number;
+            paid_this_transaction?: number;
+            total_paid_to_date?: number;
+            remaining_balance?: number;
+            payment_status_label?: string;
+            currency?: string;
+        };
+        change_items?: Array<{
+            action: "added" | "removed" | "modified";
+            category: string;
+            label: string;
+            detail?: string | null;
+            before?: string | null;
+            after?: string | null;
+            vendor_uuid?: string | null;
+        }>;
+        services_snapshot?: Array<{
+            service_id?: number | string;
+            service_name: string;
+            option_title?: string | null;
+            amount: number;
+            slots?: Array<{
+                date?: string | null;
+                start_time?: string | null;
+                end_time?: string | null;
+                vendor_name?: string | null;
+            }>;
+        }>;
+        sheet_name?: string;
+        sheet_type?: string;
+        copies?: number;
+        with_bleed?: boolean;
+        print_status?: string;
+        notes?: string | null;
         services?: Array<{
             uuid?: string;
             service_id?: number | string;
             service_name?: string;
+            option_title?: string | null;
             amount?: string | number;
+            is_paid_in_this_payment?: boolean;
+            service_payment_status?: "paid_now" | "previously_paid" | "unpaid" | "discount";
+            is_discount?: boolean;
         }>;
         [key: string]: any;
     };

@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { useIsMobile } from "@/hooks/use-mobile";
 import MobileNotificationsList from "@/components/mobile/notifications/MobileNotificationsList";
 import { CheckCheck, Loader2, Printer } from "lucide-react";
+import { formatNotificationSummary } from "@/lib/notificationSummary";
 
 const getNotificationCreatorType = (
   notification: NotificationData | null | undefined
@@ -429,6 +430,21 @@ const Page = () => {
       cell: ({ row }) => {
         const typeStr = (row.original.type || "").toLowerCase();
         const subjectStr = (row.original.Subject || "").toLowerCase();
+        const changeItems = row.original.meta_data?.change_items;
+        const isPriceChange =
+          typeStr.includes("price_change") ||
+          typeStr.includes("price change") ||
+          ((typeStr === "order_updated" || typeStr === "admin_order_updated") &&
+            ((Array.isArray(changeItems) &&
+              changeItems.length > 0 &&
+              changeItems.every(
+                (item) =>
+                  item.category === "amount" ||
+                  (item.category === "service" && item.action === "modified")
+              )) ||
+              (Boolean(row.original.diff_data?.amount) &&
+                !row.original.diff_data?.slots)));
+
         const isApproval =
           row.original.type === "admin_approval_required" ||
           typeStr.includes("approval") ||
@@ -447,20 +463,88 @@ const Page = () => {
           typeStr.includes("print_request") ||
           typeStr.includes("print request") ||
           subjectStr.includes("print request");
+        const isPayment =
+          (row.original.source || "").toLowerCase() === "agentpayment" ||
+          (row.original.source || "").toLowerCase() === "vendorpayment" ||
+          typeStr.includes("payment");
+        const isCancelledOrDeleted =
+          typeStr.includes("cancel") || typeStr.includes("delete");
 
-        const formattedType = (row.original.type || row.original.Subject)
-          ?.replace(/_/g, " ")
-          ?.replace(/\b\w/g, (char: string) => char.toUpperCase());
+        const EVENT_LABELS: Record<string, string> = {
+          order_created: "Order Created",
+          admin_order_created: "Order Created",
+          order_updated: "Order Updated",
+          admin_order_updated: "Order Updated",
+          order_updated_vendor: "Order Updated",
+          order_deleted: "Order Deleted",
+          admin_order_deleted: "Order Deleted",
+          price_changed: "Price Change",
+          admin_price_changed: "Price Change",
+          agent_payment: "Agent Payment",
+          agent_payment_confirmed: "Agent Payment",
+          vendor_payment: "Vendor Payment",
+          slot_booked: "Slot Booked",
+          service_cancelled: "Service Cancelled",
+          service_completed: "Service Completed",
+          media_uploaded: "Media Uploaded",
+          admin_approval_required: "Approval Required",
+          admin_print_request_ready: "Print Ready",
+          print_request_completed: "Print Completed",
+          print_request: "Print Request",
+        };
+
+        const formattedType =
+          EVENT_LABELS[typeStr] ||
+          (row.original.type || row.original.Subject)
+            ?.replace(/_/g, " ")
+            ?.replace(/\b\w/g, (char: string) => char.toUpperCase());
+
+        if (isPriceChange) {
+          return (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13px] font-[600] text-indigo-900 bg-indigo-100/90 border border-indigo-300 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0" />
+                Price Change
+              </span>
+            </div>
+          );
+        }
 
         if (isPrintRequest) {
-          const displayLabel = typeStr.includes("completed")
-            ? "Print Request Completed"
-            : "Print Request";
+          const displayLabel =
+            EVENT_LABELS[typeStr] ||
+            (typeStr.includes("completed")
+              ? "Print Completed"
+              : typeStr.includes("ready")
+                ? "Print Ready"
+                : "Print Request");
           return (
             <div className="flex items-center gap-1.5">
               <span className="text-[13px] font-[600] text-purple-900 bg-purple-100/90 border border-purple-300 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5">
                 <Printer className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                 {displayLabel}
+              </span>
+            </div>
+          );
+        }
+
+        if (isPayment) {
+          return (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13px] font-[600] text-teal-900 bg-teal-100/90 border border-teal-300 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-600 shrink-0" />
+                {formattedType}
+              </span>
+            </div>
+          );
+        }
+
+        if (isCancelledOrDeleted) {
+          return (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13px] font-[600] text-rose-900 bg-rose-100/90 border border-rose-300 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0" />
+                {formattedType}
               </span>
             </div>
           );
@@ -525,32 +609,28 @@ const Page = () => {
             : "-";
 
         return (
-          <div className="text-[15px] font-[400] text-[#7D7D7D]">
+          <div className="text-[14px] font-[400] text-[#7D7D7D] max-w-[240px] whitespace-normal leading-snug">
             {text}
           </div>
         );
       },
     },
     {
-      header: "Differences",
+      header: "Summary",
       cell: ({ row }) => {
         const notification = row.original;
-        const summary = notification.meta_data?.changes_summary;
-        if (Array.isArray(summary) && summary.length > 0) {
-          return (
-            <div className="text-[13px] font-[400] text-[#7D7D7D] truncate max-w-[200px]" title={summary.join(", ")}>
-              {summary.join(", ")}
-            </div>
-          );
+        const text = formatNotificationSummary(notification);
+        if (text === "-") {
+          return <div className="text-[14px] font-[400] text-[#7D7D7D]">-</div>;
         }
-        if (notification.diff_data?.amount) {
-          return (
-            <div className="text-[13px] font-[400] text-[#7D7D7D]">
-              ${notification.diff_data.amount.before} → ${notification.diff_data.amount.after}
-            </div>
-          );
-        }
-        return <div className="text-[15px] font-[400] text-[#7D7D7D]">-</div>;
+        return (
+          <div
+            className="text-[13px] font-[400] text-[#666666] min-w-[220px] max-w-[360px] whitespace-normal break-words leading-snug line-clamp-2"
+            title={text}
+          >
+            {text}
+          </div>
+        );
       },
     },
     {
@@ -578,7 +658,7 @@ const Page = () => {
             : null;
 
         return (
-          <div className="text-[15px] font-[400] text-[#7D7D7D]">
+          <div className="text-[13px] font-[400] text-[#7D7D7D] whitespace-nowrap">
             {date}
           </div>
         );

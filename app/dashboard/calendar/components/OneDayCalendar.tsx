@@ -35,6 +35,7 @@ import {
 import {
   buildFullAddress,
   buildVendorHomeAddress,
+  getVendorHomeMaxCommuteMinutes,
   getVendorMaxCommuteMinutes,
   normalizeAddress,
   resolveTravelToDestination,
@@ -550,8 +551,12 @@ export default function OneDayCalendar({
           {
             travelLookup,
             vendorHomeAddress: buildVendorHomeAddress(vendor),
-            maxCommuteMins: getVendorMaxCommuteMinutes(vendor, (portalSettings as any)?.commute_minutes),
+            maxCommuteMins: getVendorMaxCommuteMinutes(vendor, portalSettings as any),
+            homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(vendor, portalSettings as any),
             enforceMaxCommute: userType !== 'admin',
+            enforceHomeCommute:
+              Boolean((portalSettings as any)?.restrict_home_commute) &&
+              !(userType === 'admin' && scheduleOverride === 1),
             ignoreTravelBuffers: userType === 'admin' && scheduleOverride === 1,
           }
         );
@@ -601,8 +606,12 @@ export default function OneDayCalendar({
           {
             travelLookup,
             vendorHomeAddress: buildVendorHomeAddress(vendor),
-            maxCommuteMins: getVendorMaxCommuteMinutes(vendor, (portalSettings as any)?.commute_minutes),
+            maxCommuteMins: getVendorMaxCommuteMinutes(vendor, portalSettings as any),
+            homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(vendor, portalSettings as any),
             enforceMaxCommute: userType !== 'admin',
+            enforceHomeCommute:
+              Boolean((portalSettings as any)?.restrict_home_commute) &&
+              !(userType === 'admin' && scheduleOverride === 1),
             ignoreTravelBuffers: userType === 'admin' && scheduleOverride === 1,
           }
         );

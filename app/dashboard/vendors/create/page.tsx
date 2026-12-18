@@ -46,7 +46,7 @@ import {
   VerifyGoogleCalendar,
   WorkHours,
 } from "../vendors";
-import { GetOrganizations, Organization } from "../../global-settings/global-settings";
+import { GetOrganizations, GetTourSettings, Organization } from "../../global-settings/global-settings";
 
 import { Loader2, ArrowLeft, Wrench, ArrowRight } from "lucide-react";
 import TravelTable from "@/components/TravelTable";
@@ -276,12 +276,14 @@ const VendorForm = () => {
     break_start: "13:00",
     break_end: "14:00",
     timezone: "",
-    commuteTime: 30,
+    commuteTime: null,
     repeat: true,
     googleSync: false,
     googleSyncEnabled: true,
     emailType: "",
     next_booking_slot_only: false,
+    restrict_home_commute: false,
+    home_commute_minutes: 60,
   });
   const [selectedServices, setSelectedServices] = useState<SelectedService[]>(
     []
@@ -305,6 +307,9 @@ const VendorForm = () => {
   const [travelPayMode, setTravelPayMode] = useState<string>("inherit");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState<string>("");
+  const [orgDefaultCommute, setOrgDefaultCommute] = useState<number | null>(null);
+  const [orgMaxCommute, setOrgMaxCommute] = useState<number | null>(null);
+  const [orgRestrictHomeCommute, setOrgRestrictHomeCommute] = useState<boolean>(false);
   // const [inmiles, setInMiles] = useState<boolean>(false);
   const router = useRouter();
   const params = useParams();
@@ -401,6 +406,20 @@ const VendorForm = () => {
       console.log("Token not found.");
       return;
     }
+    GetTourSettings()
+      .then((res) => {
+        const ps = res?.data?.portal_settings;
+        if (ps) {
+          setOrgDefaultCommute(
+            ps.default_commute_minutes != null ? Number(ps.default_commute_minutes) : null
+          );
+          setOrgMaxCommute(
+            ps.max_commute_minutes != null ? Number(ps.max_commute_minutes) : null
+          );
+          setOrgRestrictHomeCommute(Boolean(ps.restrict_home_commute));
+        }
+      })
+      .catch(() => {});
 
     GetServices()
       .then((res) => setServicesData(Array.isArray(res.data) ? res.data : []))
@@ -451,6 +470,20 @@ const VendorForm = () => {
       console.log("Token not found.");
       return;
     }
+    GetTourSettings()
+      .then((res) => {
+        const ps = res?.data?.portal_settings;
+        if (ps) {
+          setOrgDefaultCommute(
+            ps.default_commute_minutes != null ? Number(ps.default_commute_minutes) : null
+          );
+          setOrgMaxCommute(
+            ps.max_commute_minutes != null ? Number(ps.max_commute_minutes) : null
+          );
+          setOrgRestrictHomeCommute(Boolean(ps.restrict_home_commute));
+        }
+      })
+      .catch(() => {});
     if (idToUse) {
       VendorTourMedia(idToUse)
         .then((data) => {
@@ -597,7 +630,7 @@ const VendorForm = () => {
           timezone: currentUser.work_hours?.timezone || "America/Vancouver",
           break_start: currentUser.work_hours?.break_start || "",
           break_end: currentUser.work_hours?.break_end || "",
-          commuteTime: currentUser.work_hours?.commute_minutes || 0,
+          commuteTime: currentUser.work_hours?.commute_minutes ?? null,
           repeat:
             currentUser.work_hours?.repeat_weekly === "1" ||
             currentUser.work_hours?.repeat_weekly === "true",
@@ -607,6 +640,10 @@ const VendorForm = () => {
           next_booking_slot_only:
             [1, "1", true, "true"].includes(currentUser.settings?.next_booking_slot_only as any) ||
             [1, "1", true, "true"].includes(currentUser.work_hours?.next_booking_slot_only as any),
+          restrict_home_commute: [1, "1", true, "true"].includes(
+            currentUser.settings?.restrict_home_commute as any
+          ),
+          home_commute_minutes: currentUser.settings?.home_commute_minutes ?? 60,
         }));
       }
       setPayOutsidePlatform(
@@ -940,6 +977,28 @@ const VendorForm = () => {
       validationErrors.map_coordinates = ["Map coordinates are required and must have at least 3 points"];
     }
 
+    if (
+      orgMaxCommute !== null &&
+      workHours.commuteTime !== null &&
+      workHours.commuteTime !== undefined &&
+      Number(workHours.commuteTime) > orgMaxCommute
+    ) {
+      validationErrors["work_hours.commute_minutes"] = [
+        `Commute time cannot exceed the organization maximum of ${orgMaxCommute} minutes.`,
+      ];
+    }
+
+    if (
+      orgMaxCommute !== null &&
+      workHours.home_commute_minutes !== null &&
+      workHours.home_commute_minutes !== undefined &&
+      Number(workHours.home_commute_minutes) > orgMaxCommute
+    ) {
+      validationErrors["settings.home_commute_minutes"] = [
+        `Home commute time cannot exceed the organization maximum of ${orgMaxCommute} minutes.`,
+      ];
+    }
+
     const profileValidationErrors: Record<string, string[]> = { ...validationErrors };
 
     if (primaryPhone.trim() && !isValidPhoneNumber(primaryPhone)) {
@@ -1079,7 +1138,7 @@ const VendorForm = () => {
           break_start: convertTo24HourFormat(workHours.break_start),
           break_end: convertTo24HourFormat(workHours.break_end),
           timezone: workHours.timezone,
-          commute_minutes: workHours.commuteTime,
+          commute_minutes: workHours.commuteTime ?? null,
           repeat_weekly: workHours.repeat ? "1" : "0",
 
         },
@@ -1124,6 +1183,8 @@ const VendorForm = () => {
           is_kilometers: inkilometers ? 1 : 0,
           travel_pay_mode: travelPayMode,
           next_booking_slot_only: workHours.next_booking_slot_only ? 1 : 0,
+          restrict_home_commute: orgRestrictHomeCommute && workHours.restrict_home_commute ? 1 : 0,
+          home_commute_minutes: orgRestrictHomeCommute ? (workHours.home_commute_minutes ?? null) : null,
           tax_enabled: taxEnabled,
           tax_country: taxCountry,
           tax_exempt: taxExempt,
@@ -3079,6 +3140,9 @@ const VendorForm = () => {
             setGalleryImages={setGalleryImages}
             coords={map_coordinates}
             setmap_coordinates={setmap_coordinates}
+            orgDefaultCommute={orgDefaultCommute}
+            orgMaxCommute={orgMaxCommute}
+            orgRestrictHomeCommute={orgRestrictHomeCommute}
           />
         )}
       </div>

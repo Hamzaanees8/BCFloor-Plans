@@ -674,6 +674,12 @@ export interface PortalSettingsPayload {
   finished_areas_free_allowance?: number;
   finished_areas_rate_per_sq_ft?: number;
   finished_areas_enable_allowance?: boolean;
+  cancellation_threshold_hours?: number;
+  cancellation_fee_percentage?: number;
+  allow_cancel_after_threshold?: boolean;
+  default_commute_minutes?: number | null;
+  max_commute_minutes?: number | null;
+  restrict_home_commute?: boolean;
 }
 
 export interface PortalAreaAllowanceSettings {

@@ -41,6 +41,12 @@ const PortalSettings = React.forwardRef<
         finished_areas_free_allowance?: number | string;
         finished_areas_rate_per_sq_ft?: number | string;
         finished_areas_enable_allowance?: boolean;
+        cancellation_threshold_hours?: number | string;
+        cancellation_fee_percentage?: number | string;
+        allow_cancel_after_threshold: boolean;
+        default_commute_minutes?: number | string;
+        max_commute_minutes?: number | string;
+        restrict_home_commute: boolean;
     }>({
         disable_next_day_booking: false,
         booking_cutoff_time: "17:00",
@@ -57,6 +63,12 @@ const PortalSettings = React.forwardRef<
         finished_areas_free_allowance: 0,
         finished_areas_rate_per_sq_ft: 0,
         finished_areas_enable_allowance: false,
+        cancellation_threshold_hours: 24,
+        cancellation_fee_percentage: 25,
+        allow_cancel_after_threshold: true,
+        default_commute_minutes: "",
+        max_commute_minutes: "",
+        restrict_home_commute: false,
     });
 
     // Area states
@@ -101,6 +113,12 @@ const PortalSettings = React.forwardRef<
                         finished_areas_free_allowance: settings.finished_areas_free_allowance ?? 0,
                         finished_areas_rate_per_sq_ft: settings.finished_areas_rate_per_sq_ft ?? 0,
                         finished_areas_enable_allowance: settings.finished_areas_enable_allowance ?? false,
+                        cancellation_threshold_hours: settings.cancellation_threshold_hours ?? 24,
+                        cancellation_fee_percentage: settings.cancellation_fee_percentage ?? 25,
+                        allow_cancel_after_threshold: settings.allow_cancel_after_threshold ?? true,
+                        default_commute_minutes: settings.default_commute_minutes ?? "",
+                        max_commute_minutes: settings.max_commute_minutes ?? "",
+                        restrict_home_commute: settings.restrict_home_commute ?? false,
                     });
                 }
             })
@@ -115,6 +133,22 @@ const PortalSettings = React.forwardRef<
     }, []);
 
     const handleSave = async () => {
+        const parsedDefaultCommute = formState.default_commute_minutes !== "" && formState.default_commute_minutes !== undefined
+            ? Math.round(Number(formState.default_commute_minutes))
+            : null;
+        const parsedMaxCommute = formState.max_commute_minutes !== "" && formState.max_commute_minutes !== undefined
+            ? Math.round(Number(formState.max_commute_minutes))
+            : null;
+
+        if (
+            parsedDefaultCommute !== null &&
+            parsedMaxCommute !== null &&
+            parsedDefaultCommute > parsedMaxCommute
+        ) {
+            toast.error("Default commute time cannot exceed maximum commute time.");
+            return;
+        }
+
         setIsSaving(true);
         try {
             await SavePortalSettings({
@@ -133,6 +167,12 @@ const PortalSettings = React.forwardRef<
                 finished_areas_free_allowance: Number(formState.finished_areas_free_allowance || 0),
                 finished_areas_rate_per_sq_ft: Number(formState.finished_areas_rate_per_sq_ft || 0),
                 finished_areas_enable_allowance: Boolean(formState.finished_areas_enable_allowance),
+                cancellation_threshold_hours: Math.max(0, Math.min(720, Math.round(Number(formState.cancellation_threshold_hours ?? 24)))),
+                cancellation_fee_percentage: Math.max(0, Math.min(100, Number(formState.cancellation_fee_percentage ?? 25))),
+                allow_cancel_after_threshold: Boolean(formState.allow_cancel_after_threshold),
+                default_commute_minutes: parsedDefaultCommute && parsedDefaultCommute > 0 ? parsedDefaultCommute : null,
+                max_commute_minutes: parsedMaxCommute && parsedMaxCommute > 0 ? parsedMaxCommute : null,
+                restrict_home_commute: Boolean(formState.restrict_home_commute),
             });
 
             toast.success("Settings updated successfully");
@@ -154,7 +194,7 @@ const PortalSettings = React.forwardRef<
 
     return (
         <div className="w-full flex-col flex rounded-lg">
-            <Accordion type="multiple" defaultValue={["area-settings", "scheduling-preferences"]} className="w-full mt-0 space-y-4">
+            <Accordion type="multiple" defaultValue={["area-settings", "scheduling-preferences", "cancellation-policy"]} className="w-full mt-0 space-y-4">
                 
                 {/* 1. AREA & MEASUREMENT SETTINGS */}
                 <AccordionItem value="area-settings" className="border-none">
@@ -300,6 +340,145 @@ const PortalSettings = React.forwardRef<
                                             className="h-[42px] border-[1px] border-[#BBBBBB]"
                                             style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
                                         />
+                                    </div>
+                                ) : <div className="col-span-1" />}
+
+                                {/* Restrict Home Commute */}
+                                <div className="col-span-1 md:col-span-2 flex flex-col gap-1">
+                                    <div className="flex items-center gap-3">
+                                        <Switch
+                                            id="org-restrict-home-commute"
+                                            checked={formState.restrict_home_commute}
+                                            onCheckedChange={(val) => setFormState(prev => ({ ...prev, restrict_home_commute: val }))}
+                                            className="data-[state=unchecked]:bg-red-500 data-[state=checked]:bg-[#6BAE41]"
+                                        />
+                                        <Label htmlFor="org-restrict-home-commute" className="cursor-pointer font-medium text-sm">
+                                            Restrict vendor travel from home within commute time
+                                        </Label>
+                                    </div>
+                                    <p className="text-xs text-gray-500 ml-11">
+                                        When enabled, vendors whose travel from home to the property exceeds the commute time limit are hidden on the scheduling screen unless Schedule Override is turned on.
+                                    </p>
+                                </div>
+
+                                {/* Default Vendor Commute Time */}
+                                <div className="col-span-1">
+                                    <Label htmlFor="default-commute-minutes" className="text-sm font-semibold mb-2 block">
+                                        Default Vendor Commute Time (Minutes)
+                                    </Label>
+                                    <Input
+                                        id="default-commute-minutes"
+                                        type="number"
+                                        min={1}
+                                        placeholder="e.g. 60"
+                                        value={formState.default_commute_minutes ?? ""}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, default_commute_minutes: e.target.value }))}
+                                        className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                        style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Applied when a vendor has not set their own commute time.
+                                    </p>
+                                </div>
+
+                                {/* Max Allowed Vendor Commute Time */}
+                                <div className="col-span-1">
+                                    <Label htmlFor="max-commute-minutes" className="text-sm font-semibold mb-2 block">
+                                        Maximum Allowed Commute Time (Minutes)
+                                    </Label>
+                                    <Input
+                                        id="max-commute-minutes"
+                                        type="number"
+                                        min={1}
+                                        placeholder="No limit"
+                                        value={formState.max_commute_minutes ?? ""}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, max_commute_minutes: e.target.value }))}
+                                        className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                        style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        No vendor in this organization can set a commute time higher than this limit.
+                                    </p>
+                                </div>
+                            </fieldset>
+                        </div>
+                    </AccordionContent>
+                </AccordionItem>
+
+                {/* 3. CANCELLATION POLICY */}
+                <AccordionItem value="cancellation-policy" className="border-none">
+                    <AccordionTrigger
+                        className={`px-[14px] py-[19px] border-t-[1px] border-b-[1px] border-[#BBBBBB] h-[60px] ${userType}-text text-[18px] font-[600] ${userType === "admin"
+                            ? "[&>svg]:text-[#4290E9]"
+                            : "[&>svg]:text-[#6BAE41]"
+                            } [&>svg]:w-6 [&>svg]:h-6 [&>svg]:stroke-[2] [&>svg]:stroke-current`}
+                        style={{
+                            backgroundColor: `var(--${userType}-page-bg, #E4E4E4)`,
+                        }}
+                    >
+                        <p>CANCELLATION POLICY</p>
+                    </AccordionTrigger>
+                    <AccordionContent className="rounded-b-lg pb-0">
+                        <div className="w-full px-6 py-6 shadow-sm font-alexandria" style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}>
+                            <fieldset disabled={isSaving} className="grid grid-cols-1 md:grid-cols-2 gap-6 text-[#424242]">
+                                {/* Allow Cancellation After Threshold */}
+                                <div className="col-span-1 md:col-span-2 flex flex-col gap-1">
+                                    <div className="flex items-center gap-3">
+                                        <Switch
+                                            id="allow-cancel-after-threshold"
+                                            checked={formState.allow_cancel_after_threshold}
+                                            onCheckedChange={(val) => setFormState(prev => ({ ...prev, allow_cancel_after_threshold: val }))}
+                                            className="data-[state=unchecked]:bg-red-500 data-[state=checked]:bg-[#6BAE41]"
+                                        />
+                                        <Label htmlFor="allow-cancel-after-threshold" className="cursor-pointer font-medium text-sm">
+                                            Allow Late Cancellation After Threshold (With Cancellation Fee)
+                                        </Label>
+                                    </div>
+                                    <p className="text-xs text-gray-500 ml-11">
+                                        When enabled, cancellations inside the threshold window are allowed and billed a separate Late Cancellation Fee invoice (or deducted from refunds). When disabled, cancellations are blocked once the window starts.
+                                    </p>
+                                </div>
+
+                                {/* Free Cancellation Window (Hours) */}
+                                <div className="col-span-1">
+                                    <Label htmlFor="cancellation-threshold-hours" className="text-sm font-semibold mb-2 block">
+                                        Free Cancellation Window (Hours Before Booking)
+                                    </Label>
+                                    <Input
+                                        id="cancellation-threshold-hours"
+                                        type="number"
+                                        min={0}
+                                        max={720}
+                                        value={formState.cancellation_threshold_hours}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, cancellation_threshold_hours: e.target.value }))}
+                                        className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                        style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Cancellations made at least this many hours before the earliest slot are free (0–720 hours).
+                                    </p>
+                                </div>
+
+                                {/* Cancellation Fee Percentage */}
+                                {formState.allow_cancel_after_threshold ? (
+                                    <div className="col-span-1">
+                                        <Label htmlFor="cancellation-fee-percentage" className="text-sm font-semibold mb-2 block">
+                                            Late Cancellation Fee (%)
+                                        </Label>
+                                        <Input
+                                            id="cancellation-fee-percentage"
+                                            type="number"
+                                            min={0}
+                                            max={100}
+                                            step="0.01"
+                                            value={formState.cancellation_fee_percentage}
+                                            onChange={(e) => setFormState(prev => ({ ...prev, cancellation_fee_percentage: e.target.value }))}
+                                            className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                            style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                        />
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            Percentage of the order or service subtotal charged on a new Late Cancellation Fee invoice (0–100%).
+                                        </p>
                                     </div>
                                 ) : <div className="col-span-1" />}
                             </fieldset>

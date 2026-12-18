@@ -1,13 +1,17 @@
 "use client";
 
 import React from "react";
-import { ShieldAlert, Receipt, Mail, Info } from "lucide-react";
+import { ShieldAlert, Receipt, Mail, Info, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface BlockedMediaMessageProps {
   serviceName?: string;
   orderService?: any;
-  onOpenInvoice?: (serviceName?: string, orderServiceUuid?: string) => void;
+  onOpenInvoice?: (serviceName?: string, orderServiceUuid?: string) => void | Promise<any>;
+  onOpenSpecificInvoice?: (invoice: any) => void | Promise<any>;
+  serviceOwnInvoice?: any;
+  cancelFeeInvoice?: any;
+  isFeePaid?: boolean;
   bookingIndex?: number;
   isCancelled?: boolean;
 }
@@ -16,9 +20,14 @@ export const BlockedMediaMessage: React.FC<BlockedMediaMessageProps> = ({
   serviceName,
   orderService,
   onOpenInvoice,
+  onOpenSpecificInvoice,
+  serviceOwnInvoice,
+  cancelFeeInvoice,
+  isFeePaid,
   bookingIndex,
   isCancelled,
 }) => {
+  const [loadingBtn, setLoadingBtn] = React.useState<"fee" | "service" | "details" | null>(null);
   const isCancelledBooking =
     isCancelled ||
     orderService?.status === "cancelled" ||
@@ -119,20 +128,84 @@ export const BlockedMediaMessage: React.FC<BlockedMediaMessageProps> = ({
 
           {/* Actions */}
           <div className="pt-2 flex flex-wrap items-center gap-3">
-            {onOpenInvoice && (
+            {cancelFeeInvoice && onOpenSpecificInvoice && (
               <Button
-                onClick={() =>
-                  onOpenInvoice(
-                    displayName,
-                    orderService?.uuid || orderService?.service?.uuid,
-                  )
+                disabled={loadingBtn !== null}
+                onClick={async () => {
+                  setLoadingBtn("fee");
+                  try {
+                    await onOpenSpecificInvoice(cancelFeeInvoice);
+                  } finally {
+                    setLoadingBtn(null);
+                  }
+                }}
+                className={
+                  isFeePaid
+                    ? "h-10 px-4 text-sm font-medium border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                    : "h-10 px-4 text-sm font-medium bg-[#DC9600] hover:bg-[#b87d00] text-white flex items-center gap-2"
                 }
+              >
+                {loadingBtn === "fee" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Receipt className="w-4 h-4" />
+                )}
+                {loadingBtn === "fee"
+                  ? "Loading..."
+                  : isFeePaid
+                    ? "View Cancellation Fee"
+                    : "Pay Cancellation Fee"}
+              </Button>
+            )}
+
+            {serviceOwnInvoice && onOpenSpecificInvoice ? (
+              <Button
+                disabled={loadingBtn !== null}
+                onClick={async () => {
+                  setLoadingBtn("service");
+                  try {
+                    await onOpenSpecificInvoice(serviceOwnInvoice);
+                  } finally {
+                    setLoadingBtn(null);
+                  }
+                }}
                 variant="outline"
                 className="h-10 px-4 text-sm font-medium border-gray-300 text-gray-700 hover:bg-gray-50 flex items-center gap-2"
               >
-                <Receipt className="w-4 h-4 text-gray-500" />
-                View Invoice Details
+                {loadingBtn === "service" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Receipt className="w-4 h-4 text-gray-500" />
+                )}
+                {loadingBtn === "service" ? "Loading..." : "View Service Invoice"}
               </Button>
+            ) : (
+              !cancelFeeInvoice &&
+              onOpenInvoice && (
+                <Button
+                  disabled={loadingBtn !== null}
+                  onClick={async () => {
+                    setLoadingBtn("details");
+                    try {
+                      await onOpenInvoice(
+                        displayName,
+                        orderService?.uuid || orderService?.service?.uuid,
+                      );
+                    } finally {
+                      setLoadingBtn(null);
+                    }
+                  }}
+                  variant="outline"
+                  className="h-10 px-4 text-sm font-medium border-gray-300 text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                >
+                  {loadingBtn === "details" ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Receipt className="w-4 h-4 text-gray-500" />
+                  )}
+                  {loadingBtn === "details" ? "Loading..." : "View Invoice Details"}
+                </Button>
+              )
             )}
 
             <Button

@@ -17,6 +17,8 @@ export interface VendorSettings {
   force_service_area: number;
   is_kilometers: number;
   next_booking_slot_only: number;
+  restrict_home_commute?: number;
+  home_commute_minutes?: number | null;
   tax_enabled?: boolean;
   tax_country?: string;
   tax_exempt?: boolean;
@@ -59,7 +61,7 @@ export interface WorkHours {
   repeat_weekly: string;
   break_start?: string | null;
   break_end?: string | null;
-  commute_minutes?: number;
+  commute_minutes?: number | null;
   timezone?: string;
   next_booking_slot_only?: boolean | number | string;
 }

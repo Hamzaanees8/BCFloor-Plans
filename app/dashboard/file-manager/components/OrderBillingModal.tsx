@@ -49,6 +49,8 @@ import {
   formatOrderDate,
   getBillings,
   getBestTargetInvoice,
+  getCancellationFeeInvoice,
+  resolveOrderInvoiceTotals,
   prepareOrderInvoicePreview,
   prepareServiceInvoicePreview,
   getServiceActualInvoicePricing,
@@ -300,26 +302,12 @@ export default function OrderBillingModal({
       userType,
     );
 
-    const primaryInvoice =
-      rawInvoices.find(
-        (inv) =>
-          !isRenewalInvoice(inv) &&
-          !isVoidOrCancelled(inv.status) &&
-          inv.notes?.toLowerCase().includes("consolidated") &&
-          (inv.agent_type === "primary" || (inv.agent && !inv.split_details)),
-      ) ||
-      rawInvoices.find(
-        (inv) =>
-          !isRenewalInvoice(inv) &&
-          !isVoidOrCancelled(inv.status) &&
-          !inv.notes?.toLowerCase().includes("service invoice") &&
-          (inv.agent_type === "primary" || (inv.agent && !inv.split_details)),
-      ) ||
-      targetOrderInvoice ||
-      rawInvoices.find(
-        (inv) => !inv.notes?.toLowerCase().includes("service invoice"),
-      ) ||
-      rawInvoices[0];
+    const resolvedOrderTotals = resolveOrderInvoiceTotals(
+      rawInvoices,
+      billing,
+      targetOrderInvoice,
+    );
+    const primaryInvoice = resolvedOrderTotals.primaryInvoice;
 
     const isOrderPaid =
       billing.status === "paid" ||
@@ -372,10 +360,7 @@ export default function OrderBillingModal({
       ? computeSplitOrderInvoiceTotals(rawInvoices)
       : { subtotal: 0, tax: 0, total: 0, paid: 0, taxDetails: null };
 
-    const taxRate = parseFloat(
-      primaryInvoice?.tax_rate ||
-        (billing.tax_rate != null ? String(billing.tax_rate) : "0"),
-    );
+    const taxRate = resolvedOrderTotals.taxRate;
     const orderTaxDetails =
       (orderHasSplits && splitTotals.taxDetails) ||
       primaryInvoice?.tax_details ||
@@ -389,33 +374,17 @@ export default function OrderBillingModal({
     const subtotalVal =
       orderHasSplits && combinedInvoicesSubtotal > 0
         ? combinedInvoicesSubtotal
-        : primaryInvoice &&
-            parseFloat(primaryInvoice.subtotal || "0") > 0 &&
-            !orderHasSplits
-          ? parseFloat(primaryInvoice.subtotal)
-          : billing.total_amount || 0;
+        : resolvedOrderTotals.subtotalVal;
 
     const taxAmount =
       orderHasSplits && combinedInvoicesTax > 0
         ? combinedInvoicesTax
-        : primaryInvoice &&
-            parseFloat(primaryInvoice.tax_amount || "0") > 0 &&
-            !orderHasSplits
-          ? parseFloat(primaryInvoice.tax_amount)
-          : billing.tax_amount != null
-            ? billing.tax_amount
-            : subtotalVal * (taxRate / 100);
+        : resolvedOrderTotals.taxAmount;
 
     const grandTotalVal =
       orderHasSplits && combinedInvoicesTotal > 0
         ? combinedInvoicesTotal
-        : primaryInvoice &&
-            parseFloat(primaryInvoice.total || "0") > 0 &&
-            !orderHasSplits
-          ? parseFloat(primaryInvoice.total)
-          : billing.grand_total != null
-            ? billing.grand_total
-            : subtotalVal + taxAmount;
+        : resolvedOrderTotals.grandTotalVal;
 
     const totalRefunded = billing.total_refunded || 0;
     const effectiveGrandTotal = Math.max(0, grandTotalVal - totalRefunded);
@@ -1718,6 +1687,18 @@ export default function OrderBillingModal({
                         userType,
                         sectionRole,
                       );
+                      const cancelFeeInvoice = getCancellationFeeInvoice(
+                        sectionInvoices,
+                        serviceUuid,
+                        service.service_id,
+                        orderData?.id,
+                      );
+                      const isCancelFeePaid = cancelFeeInvoice
+                        ? isPaidOrSucceeded(cancelFeeInvoice.status) ||
+                          (parseFloat(cancelFeeInvoice.paid_amount || 0) > 0 &&
+                            parseFloat(cancelFeeInvoice.paid_amount || 0) >=
+                              parseFloat(cancelFeeInvoice.total || 0) - 0.01)
+                        : false;
 
                       const isServiceRefunded =
                         isRefunded(service.status) ||
@@ -1856,6 +1837,28 @@ export default function OrderBillingModal({
                                       className="h-[30px] px-3 bg-[#666666] border border-[#666666] text-white rounded-[6px] text-xs font-medium flex items-center justify-center min-w-[90px] cursor-not-allowed shadow-none"
                                     >
                                       No Invoice
+                                    </Button>
+                                  )}
+
+                                  {cancelFeeInvoice && (
+                                    <Button
+                                      onClick={() =>
+                                        handleOpenInvoiceDoc(
+                                          cancelFeeInvoice,
+                                          serviceUuid,
+                                          service.service_id,
+                                        )
+                                      }
+                                      disabled={actionLoading !== null}
+                                      className={
+                                        isCancelFeePaid
+                                          ? "h-[30px] px-3 bg-[#6BAE41] hover:bg-[#5fa43a] text-white rounded-[6px] text-xs font-normal transition-all flex items-center justify-center min-w-[90px] cursor-pointer"
+                                          : "h-[30px] px-3 bg-[#DC9600] hover:bg-[#b87d00] text-white rounded-[6px] text-xs font-normal transition-all flex items-center justify-center min-w-[90px] cursor-pointer active:scale-[0.98]"
+                                      }
+                                    >
+                                      {isCancelFeePaid
+                                        ? "View Cancellation Fee"
+                                        : "Pay Cancellation Fee"}
                                     </Button>
                                   )}
 

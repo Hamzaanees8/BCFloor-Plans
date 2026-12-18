@@ -857,6 +857,7 @@ const FileManager = () => {
     }
   }, [orderId, orderData?.id, orderData?.uuid]);
   const [viewingInvoice, setViewingInvoice] = useState<any | null>(null);
+  const [openingInvoiceKey, setOpeningInvoiceKey] = useState<string | null>(null);
   const [deleteInvoiceModal, setDeleteInvoiceModal] = useState<{
     open: boolean;
     invoice: any;
@@ -1343,6 +1344,12 @@ const FileManager = () => {
   const getMissingServicesForInvoice = React.useCallback(
     (invoice?: any) => {
       if (userType !== "agent") return [];
+      if (
+        invoice &&
+        String(invoice.notes || "").toLowerCase().includes("late cancellation fee")
+      ) {
+        return [];
+      }
       if (!filesData) return []; // media not loaded yet
 
       let targetServices = services;
@@ -1382,6 +1389,11 @@ const FileManager = () => {
       }
 
       return targetServices.filter((svc) => {
+        const svcStatus = String(svc.status || "").toLowerCase();
+        const nestedStatus = String((svc.service as any)?.status || "").toLowerCase();
+        if (svcStatus === "cancelled" || nestedStatus === "cancelled") {
+          return false;
+        }
         const id = svc.service_id;
         return (
           !serviceIdsWithMedia.has(id) && !serviceIdsWithMedia.has(String(id))
@@ -1848,6 +1860,113 @@ const FileManager = () => {
     return invoice;
   };
 
+  const findBookingInvoices = (booking: any) => {
+    if (!booking || userType === "vendor") {
+      return { cancelFeeInvoice: null, serviceOwnInvoice: null, isFeePaid: false };
+    }
+    const cancelFeeInvoice =
+      (invoices || []).find((inv: any) => {
+        if (isVoidOrCancelled(inv?.status)) return false;
+        const notes = String(inv?.notes || "").toLowerCase();
+        if (!notes.includes("late cancellation fee")) return false;
+        const matchesItem = inv?.items?.some(
+          (i: any) =>
+            (booking.uuid &&
+              (i.order_service?.uuid === booking.uuid ||
+                i.order_service_uuid === booking.uuid)) ||
+            (booking.id && Number(i.order_service_id) === Number(booking.id)),
+        );
+        if (matchesItem) return true;
+        if (
+          booking.service_id &&
+          notes.includes(`service #${booking.service_id}`.toLowerCase())
+        ) {
+          return true;
+        }
+        if (
+          orderData?.id &&
+          notes.includes(`order #${orderData.id}`.toLowerCase()) &&
+          !notes.includes("service #")
+        ) {
+          return true;
+        }
+        return false;
+      }) || null;
+
+    const serviceOwnInvoice = (() => {
+      const candidates = (invoices || []).filter((inv: any) => {
+        const notes = String(inv?.notes || "").toLowerCase();
+        if (notes.includes("late cancellation fee")) return false;
+        const matchesItem = inv?.items?.some((i: any) => {
+          const os = i.order_service || i.orderService;
+          const osId = i.order_service_id || i.orderServiceId || os?.id;
+          const osUuid = os?.uuid || i.order_service_uuid;
+          if (booking.uuid && osUuid === booking.uuid) return true;
+          if (booking.id && osId && Number(osId) === Number(booking.id)) {
+            return true;
+          }
+          if (booking.service?.name) {
+            const desc = String(i.description || "").toLowerCase();
+            const sName = booking.service.name.toLowerCase();
+            if (desc.includes(sName) || sName.includes(desc)) {
+              return true;
+            }
+          }
+          return false;
+        });
+        return Boolean(matchesItem);
+      });
+      const singleSvc = candidates.find(
+        (inv: any) =>
+          !String(inv?.notes || "").toLowerCase().includes("consolidated") ||
+          inv?.items?.length === 1,
+      );
+      return singleSvc || candidates[0] || null;
+    })();
+
+    const isFeePaid = cancelFeeInvoice
+      ? String(cancelFeeInvoice.status || "").toLowerCase() === "paid" ||
+        (parseFloat(cancelFeeInvoice.paid_amount || "0") > 0 &&
+          parseFloat(cancelFeeInvoice.paid_amount || "0") >=
+            parseFloat(cancelFeeInvoice.total || "0") - 0.01)
+      : false;
+
+    return { cancelFeeInvoice, serviceOwnInvoice, isFeePaid };
+  };
+
+  const openSpecificInvoice = async (targetInvoice: any, loadingKey?: string) => {
+    if (!targetInvoice) return;
+    if (loadingKey) setOpeningInvoiceKey(loadingKey);
+    try {
+      let resolvedInvoice = targetInvoice;
+      if (orderData?.uuid) {
+        try {
+          const res = await GetInvoicesByOrder(orderData.uuid);
+          if (res && res.data && Array.isArray(res.data)) {
+            setInvoices(res.data);
+            const refreshed = res.data.find(
+              (inv: any) =>
+                (targetInvoice.uuid && inv.uuid === targetInvoice.uuid) ||
+                (targetInvoice.id && Number(inv.id) === Number(targetInvoice.id)),
+            );
+            if (refreshed) resolvedInvoice = refreshed;
+          }
+        } catch (e) {
+          console.error("Failed to refresh invoices:", e);
+        }
+      }
+      try {
+        const synced = await syncExtraItemsToInvoice(resolvedInvoice);
+        setViewingInvoice(synced);
+      } catch (err) {
+        console.error("Failed to sync extra items:", err);
+        setViewingInvoice(resolvedInvoice);
+      }
+    } finally {
+      if (loadingKey) setOpeningInvoiceKey(null);
+    }
+  };
+
   const handleOpenInvoice = async (
     serviceName?: string,
     orderServiceUuid?: string,
@@ -1985,14 +2104,19 @@ const FileManager = () => {
     const invoicesToSearch =
       scopedInvoices.length > 0 ? scopedInvoices : allInvoices;
 
-    // Find all invoices that contain a matching item
+    // Find all invoices that contain a matching item (excluding Late Cancellation Fee invoices, which have their own button)
+    const isNotLateFee = (inv: any) =>
+      !String(inv?.notes || "").toLowerCase().includes("late cancellation fee");
+
     let matchingInvoices = invoicesToSearch.filter(
       (inv: any) =>
-        !isVoidOrCancelled(inv.status) && inv.items?.some(isItemMatch),
+        isNotLateFee(inv) &&
+        !isVoidOrCancelled(inv.status) &&
+        inv.items?.some(isItemMatch),
     );
     if (matchingInvoices.length === 0) {
-      matchingInvoices = invoicesToSearch.filter((inv: any) =>
-        inv.items?.some(isItemMatch),
+      matchingInvoices = invoicesToSearch.filter(
+        (inv: any) => isNotLateFee(inv) && inv.items?.some(isItemMatch),
       );
     }
 
@@ -2293,6 +2417,8 @@ const FileManager = () => {
             (currentBookedService?.service as any)?.media_access === false)));
 
     if (isMediaBlockedForAgent) {
+      const { cancelFeeInvoice, serviceOwnInvoice, isFeePaid } =
+        findBookingInvoices(currentBookedService);
       return (
         <BlockedMediaMessage
           serviceName={
@@ -2300,6 +2426,10 @@ const FileManager = () => {
           }
           orderService={currentBookedService}
           onOpenInvoice={handleOpenInvoice}
+          onOpenSpecificInvoice={openSpecificInvoice}
+          serviceOwnInvoice={serviceOwnInvoice}
+          cancelFeeInvoice={cancelFeeInvoice}
+          isFeePaid={isFeePaid}
           bookingIndex={activeServiceIndex}
           isCancelled={isServiceCancelled}
         />
@@ -4401,9 +4531,64 @@ const FileManager = () => {
                       {/* Status Badge */}
                       <div className="flex items-center gap-2">
                         {booking.status === "cancelled" ? (
-                          <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-red-600 text-white uppercase tracking-wider">
-                            CANCELLED
-                          </span>
+                          (() => {
+                            const { cancelFeeInvoice, serviceOwnInvoice, isFeePaid } =
+                              findBookingInvoices(booking);
+
+                            return (
+                              <>
+                                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-red-600 text-white uppercase tracking-wider">
+                                  CANCELLED
+                                </span>
+                                {serviceOwnInvoice && (
+                                  <button
+                                    disabled={openingInvoiceKey !== null}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openSpecificInvoice(
+                                        serviceOwnInvoice,
+                                        `sub-service-${booking.uuid}`,
+                                      );
+                                    }}
+                                    className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border-2 ${userType}-border ${userType}-text bg-white hover-${userType}-bg hover:!text-white transition-all flex items-center gap-1 disabled:opacity-60`}
+                                  >
+                                    {openingInvoiceKey === `sub-service-${booking.uuid}` && (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    )}
+                                    {openingInvoiceKey === `sub-service-${booking.uuid}`
+                                      ? "Loading..."
+                                      : "View Invoice"}
+                                  </button>
+                                )}
+                                {cancelFeeInvoice && (
+                                  <button
+                                    disabled={openingInvoiceKey !== null}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openSpecificInvoice(
+                                        cancelFeeInvoice,
+                                        `sub-fee-${booking.uuid}`,
+                                      );
+                                    }}
+                                    className={
+                                      isFeePaid
+                                        ? `text-[10px] font-bold px-2.5 py-0.5 rounded-full border-2 ${userType}-border ${userType}-text bg-white hover-${userType}-bg hover:!text-white transition-all flex items-center gap-1 disabled:opacity-60`
+                                        : "text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#DC9600] text-white hover:bg-[#b87d00] transition-colors flex items-center gap-1 disabled:opacity-60"
+                                    }
+                                  >
+                                    {openingInvoiceKey === `sub-fee-${booking.uuid}` && (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    )}
+                                    {openingInvoiceKey === `sub-fee-${booking.uuid}`
+                                      ? "Loading..."
+                                      : isFeePaid
+                                        ? "View Cancellation Fee"
+                                        : "Pay Cancellation Fee"}
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()
                         ) : userType !== "vendor" ? (
                           isRefunded ? (
                             <button
@@ -4653,30 +4838,96 @@ const FileManager = () => {
             })()}
 
           <div className="pb-24 md:pb-0">
-            {activeServiceGroup && (activeServiceGroup[activeServiceIndex]?.status === "cancelled" || (activeServiceGroup[activeServiceIndex]?.service as any)?.status === "cancelled") && userType !== "agent" && (
-              <div className="w-full bg-red-50 border border-red-200 rounded-lg p-4 mb-4 flex items-center justify-between font-alexandria shadow-sm">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center shrink-0 text-red-600 font-bold text-sm">
-                    !
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold bg-red-600 text-white px-2 py-0.5 rounded uppercase tracking-wider">
-                        Cancelled Service
-                      </span>
-                      <span className="text-sm font-semibold text-red-900">
-                        {activeServiceGroup[activeServiceIndex]?.service?.name || "This Service"}
-                      </span>
+            {activeServiceGroup &&
+              (activeServiceGroup[activeServiceIndex]?.status === "cancelled" ||
+                (activeServiceGroup[activeServiceIndex]?.service as any)?.status ===
+                  "cancelled") &&
+              (() => {
+                const activeBooking = activeServiceGroup[activeServiceIndex];
+                const { cancelFeeInvoice, serviceOwnInvoice, isFeePaid } =
+                  findBookingInvoices(activeBooking);
+
+                return (
+                  <div className="w-full bg-red-50 border border-red-200 rounded-lg p-4 mb-4 flex flex-wrap items-center justify-between gap-3 font-alexandria shadow-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center shrink-0 text-red-600 font-bold text-sm">
+                        !
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold bg-red-600 text-white px-2 py-0.5 rounded uppercase tracking-wider">
+                            Cancelled Service
+                          </span>
+                          <span className="text-sm font-semibold text-red-900">
+                            {activeBooking?.service?.name || "This Service"}
+                          </span>
+                        </div>
+                        <p className="text-xs text-red-700 mt-0.5">
+                          {userType === "vendor"
+                            ? "This service booking has been cancelled. Uploading and modifying files is disabled."
+                            : userType === "agent"
+                              ? "This service booking was cancelled. Media access is restricted."
+                              : "This service booking was cancelled. Media access is restricted for the agent."}
+                        </p>
+                      </div>
                     </div>
-                    <p className="text-xs text-red-700 mt-0.5">
-                      {userType === "vendor"
-                        ? "This service booking has been cancelled. Uploading and modifying files is disabled."
-                        : "This service booking was cancelled. Media access is restricted for the agent."}
-                    </p>
+
+                    {userType !== "vendor" &&
+                      (serviceOwnInvoice || cancelFeeInvoice) && (
+                        <div className="flex items-center gap-2 ml-auto">
+                          {serviceOwnInvoice && (
+                            <button
+                              disabled={openingInvoiceKey !== null}
+                              onClick={() =>
+                                openSpecificInvoice(
+                                  serviceOwnInvoice,
+                                  `banner-service-${activeBooking?.uuid}`,
+                                )
+                              }
+                              className={`h-[34px] px-4 text-xs font-semibold rounded-[6px] border ${userType}-border ${userType}-text bg-white hover-${userType}-bg hover:!text-white transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60`}
+                            >
+                              {openingInvoiceKey ===
+                                `banner-service-${activeBooking?.uuid}` && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              )}
+                              {openingInvoiceKey ===
+                              `banner-service-${activeBooking?.uuid}`
+                                ? "Loading..."
+                                : "View Invoice"}
+                            </button>
+                          )}
+                          {cancelFeeInvoice && (
+                            <button
+                              disabled={openingInvoiceKey !== null}
+                              onClick={() =>
+                                openSpecificInvoice(
+                                  cancelFeeInvoice,
+                                  `banner-fee-${activeBooking?.uuid}`,
+                                )
+                              }
+                              className={
+                                isFeePaid
+                                  ? `h-[34px] px-4 text-xs font-semibold rounded-[6px] border ${userType}-border ${userType}-text bg-white hover-${userType}-bg hover:!text-white transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60`
+                                  : "h-[34px] px-4 text-xs font-semibold rounded-[6px] bg-[#DC9600] text-white hover:bg-[#b87d00] transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
+                              }
+                            >
+                              {openingInvoiceKey ===
+                                `banner-fee-${activeBooking?.uuid}` && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              )}
+                              {openingInvoiceKey ===
+                              `banner-fee-${activeBooking?.uuid}`
+                                ? "Loading..."
+                                : isFeePaid
+                                  ? "View Cancellation Fee"
+                                  : "Pay Cancellation Fee"}
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </div>
-                </div>
-              </div>
-            )}
+                );
+              })()}
             {renderContent()}
           </div>
         </>

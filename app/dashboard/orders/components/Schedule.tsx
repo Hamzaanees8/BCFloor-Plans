@@ -67,7 +67,7 @@ import {
   calculateSunsetWindowForDate,
   DEFAULT_MAX_COMMUTE_MINUTES,
   getTravelDiagnostics,
-  getVendorMaxCommuteMinutes,
+  getVendorHomeMaxCommuteMinutes,
   makeTravelPairKey,
   normalizeAddress,
   resolveTravelToDestination,
@@ -1115,8 +1115,14 @@ const Schedule = ({
     isTravelReq: boolean,
     srvSlots: Slot[],
     selVendor: string | string[],
+    svcScheduleOverride: number = 0,
   ): boolean => {
-    if (!isAgent || !isTravelReq) return true;
+    if (!isTravelReq) return true;
+    if (svcScheduleOverride === 1) return true;
+    const globalRestrictHome = Boolean(
+      (portalSettings as any)?.restrict_home_commute,
+    );
+    if (!globalRestrictHome) return true;
     if (
       srvSlots.some((s) => (s.vendor?.uuid || s.vendor_id) === v.uuid) ||
       (selVendor &&
@@ -1127,7 +1133,7 @@ const Schedule = ({
       return true;
     }
     const homeDist = vendorDistances[v.uuid ?? ""];
-    const maxCommute = getVendorMaxCommuteMinutes(v, null);
+    const maxCommute = getVendorHomeMaxCommuteMinutes(v, portalSettings as any);
     if (homeDist !== undefined && homeDist > maxCommute) {
       const hasOrderOnDate = (ordersData || []).some((ord: any) =>
         (ord.slots || []).some(
@@ -1136,12 +1142,27 @@ const Schedule = ({
             sl.date === dateStr,
         ),
       );
-      const hasEventOnDate = (v.calendar_events || []).some(
-        (ev: any) =>
-          ev &&
-          ev.status !== "cancelled" &&
-          String(ev.start || "").slice(0, 10) === dateStr,
-      );
+      const tz = propertyLocation?.timeZoneId || "America/Vancouver";
+      const hasEventOnDate = (v.calendar_events || []).some((ev: any) => {
+        if (!ev || ev.status === "cancelled" || !ev.start) return false;
+        const rawStart = String(ev.start);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawStart.trim())) {
+          return rawStart.trim() === dateStr;
+        }
+        try {
+          const d = new Date(rawStart);
+          if (isNaN(d.getTime())) return rawStart.slice(0, 10) === dateStr;
+          const localDate = new Intl.DateTimeFormat("en-CA", {
+            timeZone: tz,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(d);
+          return localDate === dateStr;
+        } catch {
+          return rawStart.slice(0, 10) === dateStr;
+        }
+      });
       const hasSelectedOrderOnDate = selectedSlots.some(
         (sl) =>
           (sl.vendor?.uuid || sl.vendor_id) === v.uuid &&
@@ -1298,9 +1319,9 @@ const Schedule = ({
                         ? vendorDistances[chosenVendor.uuid]
                         : undefined;
                       const maxCommuteMins = chosenVendor
-                        ? getVendorMaxCommuteMinutes(
+                        ? getVendorHomeMaxCommuteMinutes(
                             chosenVendor,
-                            (portalSettings as any)?.commute_minutes ?? null,
+                            portalSettings as any,
                           )
                         : DEFAULT_MAX_COMMUTE_MINUTES;
 
@@ -1868,6 +1889,7 @@ const Schedule = ({
                                 isTravelRequired,
                                 serviceSlots,
                                 selectedVendor,
+                                scheduleOverride,
                               ),
                             );
                             const allVisibleUUIDs = new Set(
@@ -2624,6 +2646,20 @@ const Schedule = ({
                                                 ...extraVendors,
                                                 ...bookedVendors,
                                               ]
+                                                .filter((v) =>
+                                                  checkVendorBookableForAgent(
+                                                    v,
+                                                    format(
+                                                      serviceDates[serviceKey] ||
+                                                        masterDate,
+                                                      "yyyy-MM-dd",
+                                                    ),
+                                                    isTravelRequired,
+                                                    serviceSlots,
+                                                    selectedVendor,
+                                                    scheduleOverride,
+                                                  ),
+                                                )
                                                 .map((v) => v.uuid)
                                                 .filter(
                                                   (uuid): uuid is string =>
@@ -2645,6 +2681,7 @@ const Schedule = ({
                                     recommendTime={recommendTime}
                                     showAllVendors={showAllVendors}
                                     scheduleOverride={scheduleOverride}
+                                    isAllVendorsMode={selectedVendor === "all"}
                                     setSelectedDate={(date) => {
                                       if (date) {
                                         const [y, m, d] = date
@@ -3154,7 +3191,7 @@ const Schedule = ({
                                 matchedVendor.uuid && vendorDistances[matchedVendor.uuid] !== undefined
                                   ? vendorDistances[matchedVendor.uuid]
                                   : null,
-                              maxCommuteMins: getVendorMaxCommuteMinutes(matchedVendor, null),
+                              maxCommuteMins: getVendorHomeMaxCommuteMinutes(matchedVendor, portalSettings as any),
                               nextBookingSlotOnly: Boolean(matchedVendor.settings?.next_booking_slot_only),
                             }
                           : null,
@@ -3312,7 +3349,7 @@ const Schedule = ({
                           </div>
                           <div>
                             <span className="font-medium">Vendor Max Commute:</span>{" "}
-                            {vendor ? `${getVendorMaxCommuteMinutes(vendor, null)} min` : "N/A"}
+                            {vendor ? `${getVendorHomeMaxCommuteMinutes(vendor, portalSettings as any)} min` : "N/A"}
                           </div>
                         </div>
 

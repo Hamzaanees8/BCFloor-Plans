@@ -11,6 +11,8 @@ import {
   CheckCircle,
   FolderOpen,
   ExternalLink,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import React, { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
@@ -25,6 +27,11 @@ import { GetFilesData } from "@/app/dashboard/file-manager/file-manager";
 import { GetOneOrder } from "@/app/dashboard/orders/orders";
 import { GetServices } from "@/app/dashboard/services/services";
 import { GetOneListing } from "@/app/dashboard/listings/listing";
+import PaymentNotificationDetails from "./notifications/PaymentNotificationDetails";
+import OrderUpdatedNotificationDetails from "./notifications/OrderUpdatedNotificationDetails";
+import PrintRequestNotificationDetails from "./notifications/PrintRequestNotificationDetails";
+import OrderServicesSlotsList from "./notifications/OrderServicesSlotsList";
+import { formatNotificationSummary } from "@/lib/notificationSummary";
 
 export interface AgentData {
   uuid?: string;
@@ -196,6 +203,13 @@ export default function QuickViewCard(props: QuickViewCardProps) {
   const [resolvedListingId, setResolvedListingId] = useState<string | null>(initialListingId ? String(initialListingId) : null);
   const [loadedOrderServices, setLoadedOrderServices] = useState<any[]>([]);
   const [loadedOrder, setLoadedOrder] = useState<any | null>(null);
+  const [showSecondaryNotifDetails, setShowSecondaryNotifDetails] = useState(false);
+
+  const notifUuid = (data as NotificationData)?.uuid;
+
+  React.useEffect(() => {
+    setShowSecondaryNotifDetails(false);
+  }, [notifUuid, notifOrderUuid]);
   // Starts true for approval notifications so the link is blocked until service detection finishes
   const [isResolvingService, setIsResolvingService] = useState<boolean>(
     type === "notification" && isApprovalNotification && !!notifOrderUuid
@@ -566,9 +580,35 @@ export default function QuickViewCard(props: QuickViewCardProps) {
                         <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
                       )}
                       <span>
-                        {data?.type
-                          ?.replace(/_/g, " ")
-                          ?.replace(/\b\w/g, (char) => char.toUpperCase())}
+                        {(() => {
+                          const rawType = (data?.type || "").toLowerCase();
+                          const map: Record<string, string> = {
+                            order_created: "Order Created",
+                            admin_order_created: "Order Created",
+                            order_updated: "Order Updated",
+                            admin_order_updated: "Order Updated",
+                            order_updated_vendor: "Order Updated",
+                            price_changed: "Price Change",
+                            admin_price_changed: "Price Change",
+                            agent_payment: "Agent Payment",
+                            agent_payment_confirmed: "Agent Payment",
+                            vendor_payment: "Vendor Payment",
+                            slot_booked: "Slot Booked",
+                            service_cancelled: "Service Cancelled",
+                            service_completed: "Service Completed",
+                            media_uploaded: "Media Uploaded",
+                            admin_approval_required: "Approval Required",
+                            admin_print_request_ready: "Print Ready",
+                            print_request_completed: "Print Completed",
+                            print_request: "Print Request",
+                          };
+                          return (
+                            map[rawType] ||
+                            data?.type
+                              ?.replace(/_/g, " ")
+                              ?.replace(/\b\w/g, (char) => char.toUpperCase())
+                          );
+                        })()}
                       </span>
                     </div>
                     {isApprovalNotification && (
@@ -1176,522 +1216,257 @@ export default function QuickViewCard(props: QuickViewCardProps) {
               <>
                 {(data as NotificationData).source === "AgentPayment" ||
                   (data as NotificationData).source === "VendorPayment" ? (
-                  <div className="grid grid-cols-1 gap-y-[12px]">
-                    {/* Header Info */}
-                    <div className="flex flex-col gap-[4px] mb-2">
-                      <span className="text-[15px] font-[400] text-[#666666]">
-                        <span className="font-bold">Payment Type:</span>{" "}
-                        {data.source === "AgentPayment"
-                          ? "Agent Payment"
-                          : "Vendor Payment"}
-                      </span>
-                      <span className="text-[15px] font-[400] text-[#666666]">
-                        <span className="font-bold">Date:</span>{" "}
-                        {data.meta_data?.timestamp
-                          ? format(
-                            new Date(data.meta_data.timestamp),
-                            "MMM dd, yyyy h:mm a",
-                          )
-                          : "N/A"}
-                      </span>
-                    </div>
-
-                    {/* Property Address Section */}
-                    {/* {data.meta_data?.property_address && (
-                      <div className="bg-blue-50 p-3 border border-blue-100 rounded-md">
-                        <div className="text-[10px] text-[#8E8E8E] uppercase font-[700] mb-2">
-                          Property Address
-                        </div>
-                        <p className="text-[15px] text-[#666666] leading-relaxed">
-                          {data.meta_data.property_address}
-                        </p>
-                      </div>
-                    )} */}
-
-                    {/* Payment Details */}
-                    {data.diff_data?.payment_details?.after && (
-                      <div className="bg-white p-3 border rounded-md space-y-3">
-                        <div className="text-[12px] text-[#8E8E8E] uppercase font-[700]">
-                          Payment Information
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-2">
-                          {data.source === "VendorPayment" && (
-                            <>
-                              <div className="flex justify-between text-[15px]">
-                                <span className="text-[#666666]">Vendor:</span>
-                                <span
-                                  className={`${userType}-text font-medium`}
-                                >
-                                  {data.meta_data?.vendor_name || "Unknown"}
-                                </span>
-                              </div>
-                              {data.meta_data?.vendor_email && (
-                                <div className="flex justify-between text-[15px]">
-                                  <span className="text-[#666666]">Email:</span>
-                                  <span className="text-[#666666] text-sm">
-                                    {data.meta_data.vendor_email}
-                                  </span>
-                                </div>
-                              )}
-                            </>
-                          )}
-
-                          {data.source === "AgentPayment" && (
-                            <>
-                              <div className="flex justify-between text-[15px]">
-                                <span className="text-[#666666]">Agent:</span>
-                                <span
-                                  className={`${userType}-text font-medium`}
-                                >
-                                  {data.meta_data?.agent_name || "Unknown"}
-                                </span>
-                              </div>
-                              {data.meta_data?.agent_email && (
-                                <div className="flex justify-between text-[15px]">
-                                  <span className="text-[#666666]">Email:</span>
-                                  <span className="text-[#666666] text-sm">
-                                    {data.meta_data.agent_email}
-                                  </span>
-                                </div>
-                              )}
-                            </>
-                          )}
-
-                          {/* Payment Amount */}
-                          <div className="flex justify-between text-[15px] pt-2 border-t">
-                            <span className="text-[#666666] font-bold">
-                              Total Amount:
-                            </span>
-                            <span
-                              className={`${userType}-text font-bold text-lg`}
-                            >
-                              ${Number(data.meta_data?.amount || 0).toFixed(2)}{" "}
-                              {data.meta_data?.currency || "USD"}
-                            </span>
-                          </div>
-
-                          {/* Payment Method */}
-                          <div className="flex justify-between text-[15px]">
-                            <span className="text-[#666666]">Method:</span>
-                            <span className="text-[#666666]">
-                              {data.meta_data?.payment_method || "N/A"}
-                            </span>
-                          </div>
-
-                          {/* Payment Status */}
-                          <div className="flex justify-between text-[15px]">
-                            <span className="text-[#666666]">Status:</span>
-                            <span
-                              className={`font-medium ${data.diff_data.payment_details.after.status ===
-                                "Payment Transferred" ||
-                                data.diff_data.payment_details.after.status ===
-                                "Payment Received"
-                                ? "text-green-600"
-                                : "text-yellow-600"
-                                }`}
-                            >
-                              {data.diff_data.payment_details.after.status}
-                            </span>
-                          </div>
-
-                          {/* Transfer/Receipt Info */}
-                          {/* {data.source === "VendorPayment" &&
-                            data.meta_data?.transfer_id && (
-                              <div className="flex justify-between text-[15px]">
-                                <span className="text-[#666666]">
-                                  Transfer ID:
-                                </span>
-                                <span className="text-[#666666] font-mono text-xs">
-                                  {data.meta_data.transfer_id}
-                                </span>
-                              </div>
-                            )}
-
-                          {data.source === "AgentPayment" &&
-                            data.diff_data.payment_details.after
-                              .receipt_url && (
-                              <div className="flex justify-between text-[15px]">
-                                <span className="text-[#666666]">Receipt:</span>
-                                <a
-                                  href={
-                                    data.diff_data.payment_details.after
-                                      .receipt_url
-                                  }
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-[#4290E9] hover:underline text-sm"
-                                >
-                                  View Stripe Receipt
-                                </a>
-                              </div>
-                            )} */}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Services Section */}
-                    {data.meta_data?.services &&
-                      data.meta_data.services.length > 0 && (
-                        <div className="bg-white p-3 border rounded-md">
-                          <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-3">
-                            Services ({data.meta_data.services.length})
-                          </div>
-                          <div className="space-y-2">
-                            {data.meta_data.services.map((service) => (
-                              <div
-                                key={service.uuid}
-                                className="flex justify-between items-start text-[15px] pb-2 border-b last:border-b-0"
-                              >
-                                <div className="flex-1">
-                                  <p className={`${userType}-text font-medium`}>
-                                    {service.service_name} {"  "}
-                                    <span className="text-[12px] text-[#999999]">
-                                      (ID: {service.service_id})
-                                    </span>
-                                  </p>
-                                </div>
-                                <span className="text-[#666666] font-medium ml-2">
-                                  ${Number(service.amount).toFixed(2)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                    {/* Order Info Section */}
-                    {/* {(data.meta_data?.order_id ||
-                      data.meta_data?.order_uuid) && (
-                      <div className="bg-white p-3 border rounded-md">
-                        <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-2">
-                          Order Information
-                        </div>
-                        <div className="space-y-2">
-                          <div className="flex justify-between text-[15px]">
-                            <span className="text-[#666666]">Order ID:</span>
-                            <span className={`${userType}-text font-medium`}>
-                              #{data.meta_data.order_id}
-                            </span>
-                          </div>
-                          {data.meta_data?.order_uuid && (
-                            <div className="flex justify-between text-[15px]">
-                              <span className="text-[#666666]">
-                                Order UUID:
-                              </span>
-                              <span className="text-[#666666] font-mono text-xs">
-                                {data.meta_data.order_uuid}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )} */}
-
-                    {/* Description */}
-                    {(data.description || data.Subject) && (
-                      <div className="bg-white p-3 border rounded-md">
-                        <div className="text-[10px] text-[#8E8E8E] uppercase font-[700] mb-2">
-                          Note
-                        </div>
-                        <p className="text-[15px] text-[#666666]">
-                          {data.description || data.Subject}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                  <PaymentNotificationDetails
+                    data={data as NotificationData}
+                    userType={userType}
+                  />
                 ) : (data as NotificationData).source?.toLowerCase() === "order" ||
+                  (data as NotificationData).source === "PrintRequest" ||
+                  (data as NotificationData).type?.toLowerCase().includes("print_request") ||
                   Boolean((data as NotificationData).order) ||
                   Boolean(effectiveOrder) ||
                   (data as NotificationData).source === "OrderSlot" ||
                   (data as NotificationData).source === "OrderService" ||
                   Boolean((data as NotificationData).meta_data?.order_id || (data as NotificationData).meta_data?.order_uuid) ? (
-                  <div className="grid grid-cols-1 gap-y-[12px]">
-                    <div className="flex flex-col gap-[4px] mb-2">
-                      <span className="text-[15px] font-[400] text-[#666666]">
-                        <span className="font-bold">
-                          {(data as NotificationData).type?.toLowerCase().includes("created")
-                            ? "Created by:"
-                            : "Updated by:"}
-                        </span>{" "}
-                        {["agent", "co_agent", "agent_admin", "assistant"].includes((userType || "").toLowerCase())
-                          ? orgCreatedByName
-                          : ((data as NotificationData).created_by_name?.trim() ||
-                             (data as NotificationData).meta_data?.updated_by ||
-                             orgCreatedByName)}
-                      </span>
-                      <span className="text-[15px] font-[400] text-[#666666]">
-                        <span className="font-bold">Date:</span>{" "}
-                        {data.updated_at
-                          ? format(
-                            new Date(data.updated_at),
-                            "MMM dd, yyyy h:mm a",
-                          )
-                          : data.created_at
-                            ? format(
-                              new Date(data.created_at),
-                              "MMM dd, yyyy h:mm a",
-                            )
-                            : "N/A"}
-                      </span>
-                    </div>
+                  (() => {
+                    const notif = data as NotificationData;
+                    const rawType = (notif.type || "").toLowerCase();
+                    const isPrintReq =
+                      notif.source === "PrintRequest" ||
+                      rawType.includes("print_request");
+                    const isUpdateOrPrice =
+                      rawType.includes("updated") ||
+                      rawType.includes("price_change") ||
+                      Boolean(notif.meta_data?.change_items?.length) ||
+                      Boolean(notif.diff_data?.amount);
 
-                    {(() => {
-                      const notif = data as NotificationData;
-                      const isSlotBooking =
-                        notif.source === "OrderSlot" ||
-                        Boolean(notif.type?.toLowerCase().includes("slot")) ||
-                        Boolean(notif.type?.toLowerCase().includes("appointment")) ||
-                        Boolean(notif.meta_data?.slot_uuid);
-                      const bookedOrOrderedLabel = isSlotBooking ? "Booked by" : "Ordered by";
-                      const agentFullName = effectiveOrder?.agent
-                        ? `${effectiveOrder.agent.first_name || ""} ${effectiveOrder.agent.last_name || ""}`.trim()
-                        : (data.meta_data as any)?.agent_name || null;
-                      const creatorName = data.created_by_name || null;
+                    const actorName = ["agent", "co_agent", "agent_admin", "assistant"].includes(
+                      (userType || "").toLowerCase()
+                    )
+                      ? orgCreatedByName
+                      : notif.created_by_name?.trim() ||
+                        notif.meta_data?.updated_by ||
+                        orgCreatedByName;
 
-                      return (
-                        <div className="bg-white p-3 border rounded-md mb-2">
-                          <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-2">
-                            Agent Details
-                          </div>
-                          <div className="grid grid-cols-1 gap-y-1">
-                            {(effectiveOrder?.agent?.company_name || (data.meta_data as any)?.agent_company) && (
-                              <div className="text-[15px] font-[400] text-[#666666]">
-                                <span className="font-bold">Company:</span>{" "}
-                                {effectiveOrder?.agent?.company_name || (data.meta_data as any)?.agent_company}
-                              </div>
-                            )}
-                            {agentFullName && creatorName && agentFullName.toLowerCase() !== creatorName.toLowerCase() ? (
-                              <>
-                                <div className="text-[15px] font-[400] text-[#666666]">
-                                  <span className="font-bold">Agent:</span> {agentFullName}
-                                </div>
-                                <div className="text-[15px] font-[400] text-[#666666]">
-                                  <span className="font-bold">{bookedOrOrderedLabel}:</span> {creatorName}
-                                </div>
-                              </>
-                            ) : (
-                              (agentFullName || creatorName) && (
-                                <div className="text-[15px] font-[400] text-[#666666]">
-                                  <span className="font-bold">{bookedOrOrderedLabel}:</span>{" "}
-                                  {agentFullName || creatorName}
-                                </div>
-                              )
-                            )}
-                            {(effectiveOrder?.agent?.email || (data.meta_data as any)?.agent_email) && (
-                              <div className="flex items-center space-x-[12px]">
-                                <Mail className="w-[18px] text-[#666666]" strokeWidth={1} />
-                                <a
-                                  href={`mailto:${effectiveOrder?.agent?.email || (data.meta_data as any)?.agent_email}`}
-                                  className={`text-[15px] font-[400] ${userType}-text hover:underline`}
-                                >
-                                  {effectiveOrder?.agent?.email || (data.meta_data as any)?.agent_email}
-                                </a>
-                              </div>
-                            )}
-                            {(effectiveOrder?.agent?.primary_phone || (data.meta_data as any)?.agent_phone) && (
-                              <div className="flex items-center space-x-[12px]">
-                                <Smartphone className="w-[18px] text-[#666666]" strokeWidth={1} />
-                                <a
-                                  href={`tel:${effectiveOrder?.agent?.primary_phone || (data.meta_data as any)?.agent_phone}`}
-                                  className="text-[15px] font-[400] text-[#666666] hover:underline"
-                                >
-                                  {effectiveOrder?.agent?.primary_phone || (data.meta_data as any)?.agent_phone}
-                                </a>
-                              </div>
-                            )}
-                            {effectiveOrder?.agent?.secondary_phone && (
-                              <div className="flex items-center space-x-[12px]">
-                                <Phone className="w-[18px] text-[#666666]" strokeWidth={1} />
-                                <a
-                                  href={`tel:${effectiveOrder.agent.secondary_phone}`}
-                                  className="text-[15px] font-[400] text-[#666666] hover:underline"
-                                >
-                                  {effectiveOrder.agent.secondary_phone}
-                                </a>
-                              </div>
-                            )}
-                            {!agentFullName && !creatorName && (
-                              <div className="text-[14px] text-[#8E8E8E] italic">
-                                Agent details not available
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    const rawSummary = formatNotificationSummary(notif, actorName);
+                    const heroSummary = rawSummary !== "-" ? rawSummary : null;
 
-                    {(effectiveOrder?.created_at || data.order?.created_at) && (
-                      <div className="bg-white p-3 border rounded-md mb-2">
-                        <div className="text-[15px] font-[400] text-[#666666]">
-                          <span className="font-bold">Order Created:</span>{" "}
-                          {format(new Date(effectiveOrder?.created_at || data.order!.created_at), "MMM dd, yyyy h:mm a")}
-                        </div>
-                      </div>
-                    )}
+                    const accentBorder = isPrintReq
+                      ? "border-l-purple-500"
+                      : rawType.includes("price")
+                        ? "border-l-indigo-500"
+                        : isApprovalNotification
+                          ? "border-l-amber-500"
+                          : isServiceCompletedNotification
+                            ? "border-l-emerald-500"
+                            : "border-l-[#4290E9]";
 
-                    {data.diff_data?.amount && (
-                      <div className="bg-white p-3 border rounded-md">
-                        <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-1">
-                          Amount Changed
-                        </div>
-                        <div className="flex items-center gap-2 text-[15px]">
-                          <span className="text-[#666666] line-through">
-                            ${Number(data.diff_data.amount.before).toFixed(2)}
-                          </span>
-                          <span>→</span>
-                          <span className={`${userType}-text font-medium`}>
-                            ${Number(data.diff_data.amount.after).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                    const isSlotBooking =
+                      notif.source === "OrderSlot" ||
+                      rawType.includes("slot") ||
+                      rawType.includes("appointment") ||
+                      Boolean(notif.meta_data?.slot_uuid);
+                    const bookedOrOrderedLabel = isSlotBooking ? "Booked by" : "Ordered by";
+                    const agentFullName = effectiveOrder?.agent
+                      ? `${effectiveOrder.agent.first_name || ""} ${effectiveOrder.agent.last_name || ""}`.trim()
+                      : (data.meta_data as any)?.agent_name || null;
+                    const creatorName = data.created_by_name || null;
 
-                    {(data.meta_data?.changes_summary || data.Subject) && (
-                      <div className="mb-4">
-                        <div className="text-[10px] text-[#8E8E8E] uppercase font-[700] mb-1">
-                          Description
-                        </div>
-                        <p className="text-[15px] text-[#666666]">
-                          {Array.isArray(data.meta_data?.changes_summary)
-                            ? data.meta_data.changes_summary.join(", ")
-                            : data.Subject}
-                        </p>
-                      </div>
-                    )}
-
-                    {((effectiveOrder?.services && effectiveOrder.services.length > 0) || (data.order?.services && data.order.services.length > 0) || loadedOrderServices.length > 0) ? (
-                      <div className="bg-white p-3 border rounded-md">
-                        <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-3">
-                          Services & Slots
-                        </div>
-                        <div className="space-y-4">
-                          {((effectiveOrder?.services && effectiveOrder.services.length > 0) ? effectiveOrder.services : ((data.order?.services && data.order.services.length > 0) ? data.order.services : loadedOrderServices)).map((service: any, idx: number) => {
-                            const currentserviceSlot = (effectiveOrder?.slots || data.order?.slots || [])?.find(
-                              (slot: any) => slot.service_id == service.service_id,
-                            );
-                            const targetServiceId = (service as any).service?.uuid || (service as any).uuid || service.service_id;
-                            const isThisServiceUnapproved =
-                              ((service as any).service?.uuid && unapprovedServiceSet.has((service as any).service.uuid)) ||
-                              ((service as any).uuid && unapprovedServiceSet.has((service as any).uuid)) ||
-                              unapprovedServiceSet.has(String(service.service_id)) ||
-                              unapprovedServiceSet.has(String((service as any).service?.id));
-
-                            const serviceSpecificUrl = notifOrderUuid
-                              ? `/dashboard/file-manager/${notifOrderUuid}?${new URLSearchParams({
-                                  ...(effectiveListingId ? { listingId: String(effectiveListingId) } : {}),
-                                  ...(targetServiceId ? { serviceId: String(targetServiceId) } : {}),
-                                }).toString()}`
-                              : null;
-                            return (
-                              <div key={idx} className={`border-b last:border-b-0 pb-3 last:pb-0 ${isThisServiceUnapproved ? "bg-amber-50/70 p-2 rounded border border-amber-300" : ""}`}>
-                                <div className="text-[15px] font-[500] text-[#666666] flex justify-between items-start flex-wrap gap-1">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span>{(service as any).service?.name || "Service"}</span>
-                                    {isThisServiceUnapproved && (
-                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-200 text-amber-900 border border-amber-400">
-                                        <Clock className="w-2.5 h-2.5 text-amber-700 shrink-0" />
-                                        Needs Approval
-                                      </span>
-                                    )}
-                                  </div>
-                                  {service.amount != null && (
-                                    <span className="font-semibold">${Number(service.amount).toFixed(2)}</span>
-                                  )}
-                                </div>
-                                {service.option?.title && (
-                                  <div className="text-[13px] text-[#8E8E8E] mb-1">
-                                    Option: {service.option.title}
-                                  </div>
-                                )}
-                                {serviceSpecificUrl && (
-                                  <div className="mt-1 mb-1.5">
-                                    <Link
-                                      href={serviceSpecificUrl}
-                                      className={`inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer ${isThisServiceUnapproved ? "text-amber-800" : "text-[#4290E9]"}`}
-                                      title={`Open ${(service as any).service?.name || "Service"} in File Manager`}
-                                    >
-                                      <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Open in File Manager</span>
-                                      <ExternalLink className="w-3 h-3 shrink-0" />
-                                    </Link>
-                                  </div>
-                                )}
-                                {currentserviceSlot ? (
-                                  <div className="text-[14px] text-[#666666] mt-2 pl-2 border-l-2 border-[#E4E4E4]">
-                                    {currentserviceSlot.vendor && (
-                                      <div>
-                                        <span className="font-medium">Vendor:</span> {currentserviceSlot.vendor.first_name} {currentserviceSlot.vendor.last_name}
-                                      </div>
-                                    )}
-                                    {currentserviceSlot.date && (
-                                      <div>
-                                        <span className="font-medium">Date:</span> {currentserviceSlot.date}
-                                      </div>
-                                    )}
-                                    {(currentserviceSlot.start_time || currentserviceSlot.end_time) && (
-                                      <div>
-                                        <span className="font-medium">Time:</span>{" "}
-                                        {formatTimeRange(
-                                          currentserviceSlot.start_time ?? "",
-                                          currentserviceSlot.end_time ?? "",
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div className="text-[13px] text-[#8E8E8E] italic mt-1 pl-2">
-                                    No slot scheduled yet.
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : (data.meta_data?.service_name || data.meta_data?.date) ? (
-                      <div className="bg-white p-3 border rounded-md">
-                        <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-2">
-                          Scheduled Service
-                        </div>
-                        <div className="space-y-2">
-                          {data.meta_data?.service_name && (
-                            <div className="text-[15px] font-[500] text-[#666666]">
-                              {data.meta_data.service_name}
+                    return (
+                      <div className="grid grid-cols-1 gap-y-3">
+                        {/* 1. Hero "What Happened" Callout */}
+                        {heroSummary && (
+                          <div
+                            className={`bg-white p-3 border rounded-md border-l-4 ${accentBorder} space-y-1`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-[#8E8E8E] uppercase font-[700]">
+                                What Happened
+                              </span>
+                              <span className="text-[11px] text-[#8E8E8E]">
+                                {data.updated_at
+                                  ? format(new Date(data.updated_at), "MMM dd, h:mm a")
+                                  : data.created_at
+                                    ? format(new Date(data.created_at), "MMM dd, h:mm a")
+                                    : ""}
+                              </span>
                             </div>
-                          )}
-                          {data.meta_data?.date && (
-                            <div className="text-[14px] text-[#666666]">
-                              <span className="font-medium">Date:</span> {data.meta_data.date}
+                            <p className="text-[14px] text-[#333333] leading-snug">
+                              {heroSummary}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* 2. Primary Event Card (only what matters for this event) */}
+                        {isPrintReq ? (
+                          <PrintRequestNotificationDetails
+                            data={notif}
+                            userType={userType}
+                          />
+                        ) : isUpdateOrPrice ? (
+                          <OrderUpdatedNotificationDetails
+                            data={notif}
+                            userType={userType}
+                          />
+                        ) : (
+                          <OrderServicesSlotsList
+                            data={notif}
+                            effectiveOrder={effectiveOrder}
+                            loadedOrderServices={loadedOrderServices}
+                            notifOrderUuid={notifOrderUuid}
+                            effectiveListingId={effectiveListingId}
+                            unapprovedServiceSet={unapprovedServiceSet}
+                            formatTimeRange={formatTimeRange}
+                          />
+                        )}
+
+                        {/* 3. Collapsible Secondary Details (Agent + Full Order) */}
+                        <div className="border border-[#E2E8F0] rounded-md overflow-hidden bg-white">
+                          <button
+                            type="button"
+                            onClick={() => setShowSecondaryNotifDetails((prev) => !prev)}
+                            aria-expanded={showSecondaryNotifDetails}
+                            className="w-full flex items-center justify-between bg-[#F4F6F9] hover:bg-[#EAEFF5] transition-colors px-3 py-2.5 text-left cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-[12px] font-bold uppercase tracking-wide text-[#555555]">
+                                Agent &amp; Full Order Details
+                              </span>
+                              <span className="text-[11px] text-[#8E8E8E] font-normal">
+                                {showSecondaryNotifDetails ? "Hide" : "Click to expand"}
+                              </span>
                             </div>
-                          )}
-                          {(data.meta_data?.start_time || data.meta_data?.end_time) && (
-                            <div className="text-[14px] text-[#666666]">
-                              <span className="font-medium">Time:</span>{" "}
-                              {formatTimeRange(
-                                data.meta_data.start_time ?? "",
-                                data.meta_data.end_time ?? "",
+                            <span className="w-6 h-6 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center shrink-0">
+                              {showSecondaryNotifDetails ? (
+                                <ChevronUp className="w-3.5 h-3.5 text-[#555555]" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5 text-[#555555]" />
                               )}
+                            </span>
+                          </button>
+
+                          {showSecondaryNotifDetails && (
+                            <div className="p-3 space-y-3 border-t border-[#E2E8F0] bg-[#FAFAFA]">
+                            <div className="bg-white p-3 border rounded-md">
+                              <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-2">
+                                Agent Details
+                              </div>
+                              <div className="grid grid-cols-1 gap-y-1">
+                                {(effectiveOrder?.agent?.company_name ||
+                                  (data.meta_data as any)?.agent_company) && (
+                                  <div className="text-[14px] text-[#666666]">
+                                    <span className="font-bold">Company:</span>{" "}
+                                    {effectiveOrder?.agent?.company_name ||
+                                      (data.meta_data as any)?.agent_company}
+                                  </div>
+                                )}
+                                {agentFullName &&
+                                creatorName &&
+                                agentFullName.toLowerCase() !== creatorName.toLowerCase() ? (
+                                  <>
+                                    <div className="text-[14px] text-[#666666]">
+                                      <span className="font-bold">Agent:</span> {agentFullName}
+                                    </div>
+                                    <div className="text-[14px] text-[#666666]">
+                                      <span className="font-bold">{bookedOrOrderedLabel}:</span>{" "}
+                                      {creatorName}
+                                    </div>
+                                  </>
+                                ) : (
+                                  (agentFullName || creatorName) && (
+                                    <div className="text-[14px] text-[#666666]">
+                                      <span className="font-bold">{bookedOrOrderedLabel}:</span>{" "}
+                                      {agentFullName || creatorName}
+                                    </div>
+                                  )
+                                )}
+                                {(effectiveOrder?.agent?.email ||
+                                  (data.meta_data as any)?.agent_email) && (
+                                  <div className="flex items-center space-x-2.5">
+                                    <Mail className="w-4 h-4 text-[#666666]" strokeWidth={1.5} />
+                                    <a
+                                      href={`mailto:${
+                                        effectiveOrder?.agent?.email ||
+                                        (data.meta_data as any)?.agent_email
+                                      }`}
+                                      className={`text-[14px] ${userType}-text hover:underline`}
+                                    >
+                                      {effectiveOrder?.agent?.email ||
+                                        (data.meta_data as any)?.agent_email}
+                                    </a>
+                                  </div>
+                                )}
+                                {(effectiveOrder?.agent?.primary_phone ||
+                                  (data.meta_data as any)?.agent_phone) && (
+                                  <div className="flex items-center space-x-2.5">
+                                    <Smartphone
+                                      className="w-4 h-4 text-[#666666]"
+                                      strokeWidth={1.5}
+                                    />
+                                    <a
+                                      href={`tel:${
+                                        effectiveOrder?.agent?.primary_phone ||
+                                        (data.meta_data as any)?.agent_phone
+                                      }`}
+                                      className="text-[14px] text-[#666666] hover:underline"
+                                    >
+                                      {effectiveOrder?.agent?.primary_phone ||
+                                        (data.meta_data as any)?.agent_phone}
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {(isPrintReq || isUpdateOrPrice) && (
+                              <OrderServicesSlotsList
+                                data={notif}
+                                effectiveOrder={effectiveOrder}
+                                loadedOrderServices={loadedOrderServices}
+                                notifOrderUuid={notifOrderUuid}
+                                effectiveListingId={effectiveListingId}
+                                unapprovedServiceSet={unapprovedServiceSet}
+                                formatTimeRange={formatTimeRange}
+                              />
+                            )}
+
+                            {(effectiveOrder?.amount != null ||
+                              (data.meta_data as any)?.amount != null ||
+                              (effectiveOrder?.services &&
+                                effectiveOrder.services.length > 0)) && (
+                              <div className="bg-white p-3 border rounded-md flex items-center justify-between text-[14px]">
+                                <span className="text-[#666666] font-bold">Order Total</span>
+                                <span className={`${userType}-text font-semibold`}>
+                                  $
+                                  {Number(
+                                    effectiveOrder?.amount ??
+                                      (data.meta_data as any)?.amount ??
+                                      (effectiveOrder?.services || []).reduce(
+                                        (t: number, s: any) => t + Number(s.amount || 0),
+                                        0
+                                      )
+                                  ).toFixed(2)}
+                                </span>
+                              </div>
+                            )}
+
+                            {(effectiveOrder?.created_at || data.order?.created_at) && (
+                              <div className="bg-white p-3 border rounded-md text-[13px] text-[#666666]">
+                                <span className="font-bold">Order Created:</span>{" "}
+                                {format(
+                                  new Date(
+                                    effectiveOrder?.created_at || data.order!.created_at
+                                  ),
+                                  "MMM dd, yyyy h:mm a"
+                                )}
+                              </div>
+                            )}
                             </div>
                           )}
                         </div>
                       </div>
-                    ) : null}
-
-                    {(effectiveOrder?.amount != null || (data.meta_data as any)?.amount != null || (effectiveOrder?.services && effectiveOrder.services.length > 0)) && (
-                      <div className="bg-white p-3 border rounded-md">
-                        <div className="text-[12px] text-[#8E8E8E] uppercase font-[700] mb-1">
-                          Total Price
-                        </div>
-                        <p className="text-[15px] font-[400] text-[#666666]">
-                          Price:{" "}
-                          <span className={`${userType}-text font-semibold`}>
-                            ${Number(effectiveOrder?.amount ?? (data.meta_data as any)?.amount ?? (effectiveOrder?.services || []).reduce((t: number, s: any) => t + Number(s.amount || 0), 0)).toFixed(2)}
-                          </span>
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                    );
+                  })()
                 ) : (
                   <div className="grid grid-cols-1 gap-y-[12px]">
                     {(effectiveOrder?.agent?.email || (data.meta_data as any)?.agent_email) && (
@@ -1904,6 +1679,53 @@ export default function QuickViewCard(props: QuickViewCardProps) {
                 Media
               </Link>
             )}
+          {type === "notification" && (() => {
+            const notif = data as NotificationData;
+            const rawType = (notif.type || "").toLowerCase();
+            const isPayment =
+              notif.source === "AgentPayment" ||
+              notif.source === "VendorPayment" ||
+              rawType.includes("payment");
+            const isPrintReq =
+              notif.source === "PrintRequest" ||
+              rawType.includes("print_request");
+            const isMediaOrApproval =
+              isApprovalNotification ||
+              isServiceCompletedNotification ||
+              isMediaUploadedNotification;
+
+            let actionHref: string | null = null;
+            let actionLabel = "";
+
+            if (isPrintReq) {
+              actionHref = "/dashboard/print-requests";
+              actionLabel = "Open Print Requests";
+            } else if (isPayment) {
+              actionHref = userType === "vendor" ? "/dashboard/vendor-billing" : "/dashboard/billing";
+              actionLabel = "View Billing";
+            } else if (isMediaOrApproval && notifOrderUuid) {
+              actionHref = `/dashboard/file-manager/${notifOrderUuid}${
+                effectiveListingId ? `?listingId=${effectiveListingId}` : ""
+              }`;
+              actionLabel = "Open File Manager";
+            } else if (notifOrderUuid) {
+              actionHref = `/dashboard/orders/${notifOrderUuid}`;
+              actionLabel = `Open Order${notifOrderId ? ` #${notifOrderId}` : ""}`;
+            }
+
+            if (!actionHref) return null;
+
+            return (
+              <div className="w-full flex justify-end px-1">
+                <Link
+                  href={actionHref}
+                  className="bg-[#4290E9] hover:bg-[#357dd1] text-white flex justify-center items-center rounded-md px-4 h-[34px] text-[13px] font-semibold"
+                >
+                  {actionLabel}
+                </Link>
+              </div>
+            );
+          })()}
         </CardFooter>
         </div>
       </Card>

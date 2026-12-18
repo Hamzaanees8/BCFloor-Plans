@@ -500,13 +500,14 @@ These cases represent the next-generation **Per-Service Best Discount Engine (Li
 * **Direct Links:**
   * 🔗 **Links to Case 26 & 34:** Extends dual-tax itemization across multi-discount category invoices.
 
-#### Case 46: Manual Custom Line Item Added to Individual Service Invoice
+#### Case 46: Manual Custom Line Item & Base Service Price Edit on Individual Service Invoice
 * **Status:** ✅ **Implemented & Verified**
-* **Scenario:** Admin edits an unpaid individual service invoice (e.g., HDR Photos at $200) and manually adds a custom line item (e.g., `Extra Lenz` for $40).
+* **Scenario:** Admin or Vendor edits an unpaid individual service invoice (e.g., HDR Photos at $200) — either adding a custom line item (e.g., `Extra Lenz` for $40) or directly editing the base service item's price.
 * **Expected Result:**
-  1. **Individual Service Invoice:** Preserves both the base service line ($200) and the manually added custom line item (`Extra Lenz`, $40), tagged with `meta['type'] = 'manual_custom'` so `syncOrderInvoices()` and `syncExtraItems()` never overwrite or delete it. Subtotal updates to $240 + taxes.
-  2. **Main (Consolidated) Invoice:** Does **not** duplicate the custom line item as a separate row; instead, the HDR Photos line item on the main invoice automatically updates to **$240** (base $200 + $40 from the service invoice's `manual_custom` items) and recalculates subtotal, taxes, and total.
+  1. **Individual Service Invoice:** Preserves both the base service line (updating `order_services.amount` if the unpaid base service price is edited) and any manually added custom line items (`meta['type'] = 'manual_custom'`), so `syncOrderInvoices()` and `syncExtraItems()` never overwrite or delete them.
+  2. **Main (Consolidated) Invoice:** Does **not** duplicate custom line items as separate rows; instead, the service line item on the main invoice automatically updates to reflect the new base service price + `manual_custom` items (e.g. **$240**) and recalculates subtotal, taxes, and total.
   3. **Service Summary:** Displays **$240**, matching both the individual invoice and the main invoice.
+  4. **Vendor Change Notifications:** When a Vendor modifies an invoice, in-portal `Notification` records (`type = 'invoice_updated_by_vendor'`) are sent to both Admin and the Order's Agent.
 * **Direct Links:**
   * 🔗 **Links to Cases 2, 33 & 36:** Keeps consolidated main invoice totals equal to the sum of individual service invoices for accurate payment and remaining balance calculation.
   * 🔗 **Links to Cases 26 & 34:** Recalculates taxes and maintains $0.00 alignment between service and main invoices.
