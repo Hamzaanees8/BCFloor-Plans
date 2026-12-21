@@ -300,6 +300,16 @@ export const isLateCancellationFeeInvoice = (inv?: any): boolean => {
 export const isAppointmentFeeInvoice = (inv?: any): boolean =>
   isLateCancellationFeeInvoice(inv) || /late reschedule fee/i.test(String(inv?.notes || ""));
 
+export const isLateRescheduleFeeInvoice = (inv?: any): boolean =>
+  /late reschedule fee/i.test(String(inv?.notes || ""));
+
+export const getAppointmentFeeButtonLabel = (inv: any, isPaid: boolean): string => {
+  const feeName = isLateRescheduleFeeInvoice(inv)
+    ? "Reschedule Fee"
+    : "Cancellation Fee";
+  return isPaid ? `View ${feeName}` : `Pay ${feeName}`;
+};
+
 export function resolveOrderInvoiceTotals(
   invoicesList: any[],
   billing: {
@@ -421,14 +431,13 @@ export function getCancellationFeeInvoice(
   invoicesList: any[],
   serviceUuid?: string,
   serviceId?: number | string,
-  orderId?: number | string,
 ) {
   if (!Array.isArray(invoicesList) || invoicesList.length === 0) return null;
 
   return (
     invoicesList.find((inv: any) => {
       if (isVoidOrCancelled(inv?.status)) return false;
-      if (!isLateCancellationFeeInvoice(inv)) return false;
+      if (!isAppointmentFeeInvoice(inv)) return false;
 
       const matchesItem = inv?.items?.some((i: any) => {
         const sUuid =
@@ -456,13 +465,6 @@ export function getCancellationFeeInvoice(
 
       const notes = String(inv?.notes || "").toLowerCase();
       if (serviceId != null && notes.includes(`service #${serviceId}`.toLowerCase())) {
-        return true;
-      }
-      if (
-        orderId != null &&
-        notes.includes(`order #${orderId}`.toLowerCase()) &&
-        !notes.includes("service #")
-      ) {
         return true;
       }
       return false;

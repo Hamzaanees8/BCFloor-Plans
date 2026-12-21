@@ -789,6 +789,10 @@ const FileManager = () => {
   }, [userType, isAgentRole, searchParams, router]);
 
   const [showInvoicesModal, setShowInvoicesModal] = useState(false);
+  const [serviceInvoicesChoice, setServiceInvoicesChoice] = useState<{
+    serviceName: string;
+    invoices: any[];
+  } | null>(null);
   const [selectedBillingServiceUuid, setSelectedBillingServiceUuid] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<any[]>([]);
 
@@ -1112,7 +1116,12 @@ const FileManager = () => {
     if (!orderData?.uuid || currentUserType === "vendor") return;
     try {
       const res = await GetInvoicesByOrder(orderData.uuid);
-      setInvoices(Array.isArray(res.data) ? res.data : []);
+      const list = Array.isArray(res.data) ? res.data : [];
+      setInvoices(
+        currentUserType === "agent"
+          ? list.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+          : list,
+      );
     } catch (e) {
       console.log("Failed to load invoices", e);
     }
@@ -1142,7 +1151,12 @@ const FileManager = () => {
       if (currentUserType !== "vendor") {
         try {
           const invRes = await GetInvoicesByOrder(targetUuid);
-          setInvoices(Array.isArray(invRes?.data) ? invRes.data : []);
+          const list = Array.isArray(invRes?.data) ? invRes.data : [];
+          setInvoices(
+            currentUserType === "agent"
+              ? list.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : list,
+          );
         } catch (invErr) {
           console.error("Failed to refresh invoices:", invErr);
         }
@@ -1979,7 +1993,10 @@ const FileManager = () => {
       try {
         const res = await GetInvoicesByOrder(orderData.uuid);
         if (res && res.data && Array.isArray(res.data)) {
-          allInvoices = res.data;
+          allInvoices =
+            userType === "agent"
+              ? res.data.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : res.data;
           setInvoices(allInvoices);
         }
       } catch (e) {
@@ -2104,19 +2121,31 @@ const FileManager = () => {
     const invoicesToSearch =
       scopedInvoices.length > 0 ? scopedInvoices : allInvoices;
 
-    // Find all invoices that contain a matching item (excluding Late Cancellation Fee invoices, which have their own button)
-    const isNotLateFee = (inv: any) =>
-      !String(inv?.notes || "").toLowerCase().includes("late cancellation fee");
+    // Find all invoices that contain a matching item (including late cancellation / reschedule fee invoices)
+    const isAppointmentFee = (inv: any) =>
+      /late (?:cancellation|reschedule) fee/i.test(String(inv?.notes || ""));
+    const isUnlinkedAppointmentFee = (inv: any) =>
+      isAppointmentFee(inv) &&
+      !inv.items?.some(
+        (i: any) =>
+          i.order_service_id ||
+          i.order_service?.id ||
+          i.order_service?.uuid ||
+          i.orderService?.id ||
+          i.orderService?.uuid ||
+          i.order_service_uuid ||
+          i.service_id,
+      );
 
     let matchingInvoices = invoicesToSearch.filter(
       (inv: any) =>
-        isNotLateFee(inv) &&
         !isVoidOrCancelled(inv.status) &&
-        inv.items?.some(isItemMatch),
+        (isUnlinkedAppointmentFee(inv) || inv.items?.some(isItemMatch)),
     );
-    if (matchingInvoices.length === 0) {
+    if (matchingInvoices.length === 0 && userType !== "agent") {
       matchingInvoices = invoicesToSearch.filter(
-        (inv: any) => isNotLateFee(inv) && inv.items?.some(isItemMatch),
+        (inv: any) =>
+          isUnlinkedAppointmentFee(inv) || inv.items?.some(isItemMatch),
       );
     }
 
@@ -2130,16 +2159,29 @@ const FileManager = () => {
       }
     }
 
-    // Prefer single-service invoices over consolidated if both exist
+    // Prefer single-service invoices over consolidated if both exist (always keep appointment fee invoices)
     const singleMatching = matchingInvoices.filter(
       (inv: any) =>
+        isAppointmentFee(inv) ||
         !inv.notes?.toLowerCase().includes("consolidated") ||
         inv.items?.length === 1,
     );
     const candidateInvoices =
       singleMatching.length > 0 ? singleMatching : matchingInvoices;
 
-    // For Admin: If there are multiple split invoices for this service across agents
+    // Show a simple picker popup when a service has both its service invoice and a late fee invoice
+    const hasAppointmentFeeInvoice = candidateInvoices.some(isAppointmentFee);
+    if (candidateInvoices.length > 1 && hasAppointmentFeeInvoice) {
+      setServiceInvoicesChoice({
+        serviceName: serviceName || "Service",
+        invoices: [...candidateInvoices].sort((a, b) => {
+          const aFee = isAppointmentFee(a) ? 1 : 0;
+          const bFee = isAppointmentFee(b) ? 1 : 0;
+          return aFee - bFee;
+        }),
+      });
+      return;
+    }
     if (userType !== "agent" && candidateInvoices.length > 1) {
       setShowInvoicesModal(true);
       return;
@@ -2490,7 +2532,11 @@ const FileManager = () => {
             currentService={activeService}
             orderData={orderData}
             currentBookedService={currentBookedService}
-            invoices={invoices}
+            invoices={
+            userType === "agent"
+              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : invoices
+          }
             isListing={false}
             reviewFilesEnabled={reviewFilesEnabled}
             onShowHiddenMedia={() => {
@@ -2534,7 +2580,11 @@ const FileManager = () => {
             currentService={activeService}
             orderData={orderData}
             currentBookedService={currentBookedService}
-            invoices={invoices}
+            invoices={
+            userType === "agent"
+              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : invoices
+          }
             isListing={false}
             reviewFilesEnabled={reviewFilesEnabled}
             onShowHiddenMedia={() => {
@@ -2588,7 +2638,11 @@ const FileManager = () => {
             currentService={activeService}
             orderData={orderData}
             currentBookedService={currentBookedService}
-            invoices={invoices}
+            invoices={
+            userType === "agent"
+              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : invoices
+          }
             isListing={false}
             reviewFilesEnabled={reviewFilesEnabled}
             onShowHiddenMedia={() => {
@@ -2611,7 +2665,11 @@ const FileManager = () => {
             currentService={activeService}
             orderData={orderData}
             currentBookedService={currentBookedService}
-            invoices={invoices}
+            invoices={
+            userType === "agent"
+              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : invoices
+          }
             isListing={false}
             reviewFilesEnabled={reviewFilesEnabled}
             onShowHiddenMedia={() => {
@@ -3487,13 +3545,119 @@ const FileManager = () => {
           orderId={orderId || orderData?.id}
           orderUuid={orderData?.uuid}
           orderData={orderData}
-          invoices={invoices}
+          invoices={
+            userType === "agent"
+              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+              : invoices
+          }
           onRefreshInvoices={async () => {
             await refreshInvoices();
             await fetchOrder();
           }}
           filesData={filesData}
         />
+
+        {/* Service Invoices Picker Popup (Service Invoice + Late Fee Invoice) */}
+        <Dialog
+          open={!!serviceInvoicesChoice}
+          onOpenChange={(open) => {
+            if (!open) setServiceInvoicesChoice(null);
+          }}
+        >
+          <DialogContent className="max-w-lg w-[95vw] rounded-[8px] p-0 font-alexandria overflow-hidden [&>button]:hidden">
+            {serviceInvoicesChoice && (
+              <>
+                <DialogHeader className="p-4 border-b border-[#E4E4E4] bg-white">
+                  <DialogTitle className="flex items-center justify-between w-full font-alexandria">
+                    <span
+                      className="text-[16px] font-[700] uppercase tracking-wide"
+                      style={{ color: `var(--${userType}-page-tab-color)` }}
+                    >
+                      {serviceInvoicesChoice.serviceName} Invoices
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setServiceInvoicesChoice(null)}
+                      className="p-1 rounded-full hover:bg-gray-100 text-gray-500 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </DialogTitle>
+                </DialogHeader>
+                <div className="p-4 space-y-2.5 bg-[#F9F9F9] max-h-[60vh] overflow-y-auto">
+                  {serviceInvoicesChoice.invoices.map((inv: any) => {
+                    const invNotes = String(inv?.notes || "");
+                    const isRescheduleFee = /late reschedule fee/i.test(invNotes);
+                    const isCancelFee = /late cancellation fee/i.test(invNotes);
+                    const statusUpper = String(inv?.status || "unpaid").toUpperCase();
+                    const statusBg =
+                      statusUpper === "PAID"
+                        ? "#6BAE41"
+                        : statusUpper === "ISSUED"
+                          ? "#4A90E2"
+                          : statusUpper === "VOID"
+                            ? "#A0A0A0"
+                            : statusUpper.includes("PARTIAL")
+                              ? "#DC9600"
+                              : "#E06D5E";
+
+                    return (
+                      <button
+                        key={inv.uuid || inv.id}
+                        type="button"
+                        onClick={async () => {
+                          setServiceInvoicesChoice(null);
+                          try {
+                            const synced = await syncExtraItemsToInvoice(inv);
+                            setViewingInvoice(synced);
+                          } catch {
+                            setViewingInvoice(inv);
+                          }
+                        }}
+                        className="w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-[6px] border border-[#DDDDDD] bg-white hover:border-[#4290E9] hover:bg-blue-50/30 transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-[14px] text-gray-800">
+                              Invoice #{inv.invoice_number || inv.id}
+                            </span>
+                            <span
+                              className="text-white px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase"
+                              style={{ backgroundColor: statusBg }}
+                            >
+                              {statusUpper.replace(/_/g, " ")}
+                            </span>
+                            {isRescheduleFee ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase bg-amber-100 text-amber-800 border border-amber-300">
+                                Late Reschedule Fee
+                              </span>
+                            ) : isCancelFee ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase bg-red-100 text-red-800 border border-red-300">
+                                Late Cancellation Fee
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                Service Invoice
+                              </span>
+                            )}
+                          </div>
+                          {inv.notes && (
+                            <p className="text-[12px] text-gray-500 truncate">
+                              {inv.notes}
+                            </p>
+                          )}
+                        </div>
+                        <span className="font-bold text-[15px] text-gray-800 whitespace-nowrap shrink-0">
+                          ${parseFloat(inv.total || "0").toFixed(2)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {/* Invoice Document View Modal */}
         <Dialog

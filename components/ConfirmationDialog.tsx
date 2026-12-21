@@ -33,7 +33,7 @@ type Props = {
     | "deselect"
     | "address_change";
   title?: string;
-  description?: string;
+  description?: React.ReactNode;
   hideShowAgain?: boolean;
   confirmText?: string;
   cancelText?: string;
@@ -118,12 +118,14 @@ const ConfirmationDialog: React.FC<Props> = ({
           <div className="w-fit">
             <WarningIcon width={48} />
           </div>
-          <DialogDescription className="text-[14px] font-[400] text-[#666666]">
-            {description
-              ? description
-              : dialogType === "payment"
-                ? "Are you sure you want to proceed with this payment? This action cannot be undone."
-                : "Are you sure you want to take this action? This cannot be undone and you will have to re-enter the information."}
+          <DialogDescription asChild>
+            <div className="text-[14px] font-[400] text-[#666666]">
+              {description
+                ? description
+                : dialogType === "payment"
+                  ? "Are you sure you want to proceed with this payment? This action cannot be undone."
+                  : "Are you sure you want to take this action? This cannot be undone and you will have to re-enter the information."}
+            </div>
           </DialogDescription>
         </div>
 

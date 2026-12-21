@@ -17,10 +17,12 @@ import {
 import {
   Check,
   AlertTriangle,
+  Ban,
   Printer,
   ShoppingCart,
   Trash2,
 } from "lucide-react";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { CleanedProductOption } from "../../services/services";
 import { SelectedService } from "./Services";
@@ -45,6 +47,7 @@ interface PricingCardProps {
   showAll?: boolean;
   isUnavailableForProperty?: boolean;
   unavailableReason?: string;
+  onCancelBookedService?: (orderServiceUuid: string, serviceName: string) => void;
 }
 
 export default function PricingCard({
@@ -57,6 +60,7 @@ export default function PricingCard({
   showAll,
   isUnavailableForProperty = false,
   unavailableReason,
+  onCancelBookedService,
 }: PricingCardProps) {
   const {
     selectedOptions,
@@ -73,6 +77,7 @@ export default function PricingCard({
     isBookNowMode,
   } = useOrderContext();
   const [switchEnabled, setSwitchEnabled] = useState(false);
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
   const { userType } = useAppContext();
   const { appliedSettings } = useWhiteLabel();
   const role =
@@ -97,8 +102,14 @@ export default function PricingCard({
   const isEdit = searchParams.get("isEdit") === "true";
 
   const isSelected = !!selectedServiceItem;
+  const isCancelledService =
+    selectedServiceItem?.status?.toLowerCase() === "cancelled";
   const isPaid = selectedServiceItem?.payment_status?.toUpperCase() === "PAID";
   const isOriginallyBooked = !!selectedServiceItem?.service_uuid && !isEdit;
+  const mustCancelToRemove =
+    isEdit && !isAdmin && !!selectedServiceItem?.service_uuid && !isCancelledService;
+  const needsRemoveConfirm =
+    isEdit && isAdmin && !!selectedServiceItem?.service_uuid && !isCancelledService;
   const isCompleted = !!selectedServiceItem?.is_completed;
   const isBooked = isOriginallyBooked && !switchEnabled;
   const isBlockedForAgent =
@@ -800,8 +811,8 @@ export default function PricingCard({
     }
   };
 
-  const handleToggleService = () => {
-    if (isPaid || isBooked || hasPastSlots || isBlockedForAgent) return;
+  const executeToggleService = () => {
+    if (isPaid || isBooked || isCancelledService || hasPastSlots || isBlockedForAgent) return;
     if (!selectedOption) return;
 
     if (setSelectedServices) {
@@ -915,6 +926,19 @@ export default function PricingCard({
         }
       });
     }
+  };
+
+  const handleToggleService = () => {
+    if (isPaid || isBooked || isCancelledService || hasPastSlots || isBlockedForAgent) return;
+    if (mustCancelToRemove && selectedServiceItem?.service_uuid) {
+      onCancelBookedService?.(selectedServiceItem.service_uuid, title);
+      return;
+    }
+    if (needsRemoveConfirm && isEffectivelySelected) {
+      setShowRemoveConfirm(true);
+      return;
+    }
+    executeToggleService();
   };
 
   const noTierMatch =
@@ -1445,49 +1469,108 @@ export default function PricingCard({
             </div>
           )}
           <div className="flex justify-center mt-3 pt-2">
-            <button
-              type="button"
-              onClick={handleToggleService}
-              disabled={isPaid || isBooked || hasPastSlots || !selectedOption || isBlockedForAgent}
-              title={
-                isPaid
-                  ? "Cannot modify - service has been paid"
-                  : hasPastSlots
-                    ? "Cannot modify - service schedule is in the past"
-                    : isBooked
-                      ? "Service is already booked"
-                      : isBlockedForAgent
-                        ? unavailableReason ||
-                          "No vendor available for this service in this property's area."
-                        : !selectedOption
-                          ? "Please select an option first"
-                          : ""
-              }
-              className={`
-                w-full sm:w-[80%] h-9 flex items-center justify-center gap-2 rounded-md font-medium text-[13px] transition-all
-                ${isPaid || isBooked || hasPastSlots || !selectedOption || isBlockedForAgent ? "cursor-not-allowed opacity-50" : "cursor-pointer active:scale-[0.98]"}
-                ${
-                  isEffectivelySelected
-                    ? "bg-white border-2 border-red-500 text-red-600 hover:bg-red-50 hover:border-red-600 font-semibold shadow-xs"
-                    : "bg-[#6BAE41] border border-[#6BAE41] text-white hover:bg-[#5ca134] hover:border-[#5ca134] font-semibold shadow-sm hover:shadow"
+            {isCancelledService ? (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="w-full sm:w-[80%] inline-flex">
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full h-9 flex items-center justify-center gap-2 rounded-md font-semibold text-[13px] bg-red-50 border border-red-300 text-red-500 cursor-not-allowed"
+                      >
+                        <Ban className="w-4 h-4 text-red-500 stroke-[2]" />
+                        <span>Cancelled</span>
+                      </button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs text-xs space-y-1">
+                    <p className="font-semibold">
+                      Cancelled
+                      {selectedServiceItem?.cancelled_by_label
+                        ? ` by ${selectedServiceItem.cancelled_by_label}`
+                        : ""}
+                    </p>
+                    {selectedServiceItem?.cancellation_fee !== undefined &&
+                      selectedServiceItem.cancellation_fee > 0 && (
+                        <p>
+                          Cancellation fee: $
+                          {Number(selectedServiceItem.cancellation_fee).toFixed(2)}
+                        </p>
+                      )}
+                    {selectedServiceItem?.cancellation_reason && (
+                      <p className="opacity-90">
+                        Reason: {selectedServiceItem.cancellation_reason}
+                      </p>
+                    )}
+                    {!selectedServiceItem?.cancelled_by_label &&
+                      !selectedServiceItem?.cancellation_fee &&
+                      !selectedServiceItem?.cancellation_reason && (
+                        <p className="opacity-90">
+                          This service has been cancelled and cannot be removed.
+                        </p>
+                      )}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            ) : (
+              <button
+                type="button"
+                onClick={handleToggleService}
+                disabled={isPaid || isBooked || hasPastSlots || !selectedOption || isBlockedForAgent}
+                title={
+                  isPaid
+                    ? "Cannot modify - service has been paid"
+                    : hasPastSlots
+                      ? "Cannot modify - service schedule is in the past"
+                      : isBooked
+                        ? "Service is already booked"
+                        : isBlockedForAgent
+                          ? unavailableReason ||
+                            "No vendor available for this service in this property's area."
+                          : !selectedOption
+                            ? "Please select an option first"
+                            : ""
                 }
-              `}
-            >
-              {isEffectivelySelected ? (
-                <>
-                  <Trash2 className="w-4 h-4 text-red-600 stroke-[2]" />
-                  <span className="font-semibold text-red-600">
-                    Remove from Cart
-                  </span>
-                </>
-              ) : (
-                <>
-                  <ShoppingCart className="w-4 h-4 text-white stroke-[2.5]" />
-                  <span className="font-semibold text-white">Add to Cart</span>
-                </>
-              )}
-            </button>
+                className={`
+                  w-full sm:w-[80%] h-9 flex items-center justify-center gap-2 rounded-md font-medium text-[13px] transition-all
+                  ${isPaid || isBooked || hasPastSlots || !selectedOption || isBlockedForAgent ? "cursor-not-allowed opacity-50" : "cursor-pointer active:scale-[0.98]"}
+                  ${
+                    isEffectivelySelected
+                      ? "bg-white border-2 border-red-500 text-red-600 hover:bg-red-50 hover:border-red-600 font-semibold shadow-xs"
+                      : "bg-[#6BAE41] border border-[#6BAE41] text-white hover:bg-[#5ca134] hover:border-[#5ca134] font-semibold shadow-sm hover:shadow"
+                  }
+                `}
+              >
+                {isEffectivelySelected ? (
+                  <>
+                    <Trash2 className="w-4 h-4 text-red-600 stroke-[2]" />
+                    <span className="font-semibold text-red-600">
+                      {mustCancelToRemove ? "Cancel Service" : "Remove from Cart"}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingCart className="w-4 h-4 text-white stroke-[2.5]" />
+                    <span className="font-semibold text-white">Add to Cart</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
+          <ConfirmationDialog
+            open={showRemoveConfirm}
+            setOpen={setShowRemoveConfirm}
+            onConfirm={() => {
+              setShowRemoveConfirm(false);
+              executeToggleService();
+            }}
+            title="REMOVE BOOKED SERVICE"
+            description={`Are you sure you want to remove "${title}" from this order? When you save the order, this service, its appointment slot, and its service invoice will be permanently deleted.`}
+            confirmText="Remove Service"
+            cancelText="Cancel"
+            hideShowAgain={true}
+          />
         </CardContent>
       </Card>
     </div>

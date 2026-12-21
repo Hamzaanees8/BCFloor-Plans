@@ -38,7 +38,10 @@ import {
   GetVendors,
   OrderPayload,
   EditListings,
+  RescheduleFeeConfirmationError,
+  RescheduledServiceDetail,
 } from "../orders";
+import ConfirmationDialog from "@/components/ConfirmationDialog";
 import { isServiceRequiringTravel } from "../utils/serviceTimeUtils";
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -124,6 +127,34 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
   const roleSettings =
     appliedSettings[role as Role] || appliedSettings["admin"];
   const lastErrorRef = React.useRef<string | null>(null);
+  const rescheduleResolveRef = React.useRef<((accepted: boolean) => void) | null>(null);
+  const [reschedulePrompt, setReschedulePrompt] = useState<{
+    feeCents: number;
+    feePercentage?: number;
+    thresholdHours?: number;
+    services: RescheduledServiceDetail[];
+  } | null>(null);
+
+  const settleReschedulePrompt = (accepted: boolean) => {
+    setReschedulePrompt(null);
+    const resolve = rescheduleResolveRef.current;
+    rescheduleResolveRef.current = null;
+    resolve?.(accepted);
+  };
+
+  const requestRescheduleFeeConfirmation = (
+    err: RescheduleFeeConfirmationError,
+  ): Promise<boolean> => {
+    return new Promise((resolve) => {
+      rescheduleResolveRef.current = resolve;
+      setReschedulePrompt({
+        feeCents: err.rescheduleFeeCents,
+        feePercentage: err.feePercentage,
+        thresholdHours: err.thresholdHours,
+        services: err.rescheduledServices,
+      });
+    });
+  };
 
   const handleDone = () => {
     if (isBookNowMode) {
@@ -146,11 +177,18 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
   const isEdit = searchParams.get("isEdit") === "true";
   const isAddFlow = !!userId && !isEdit;
 
+  const activeSelectedServices = React.useMemo(
+    () =>
+      selectedServices.filter(
+        (s) => String(s.status || "").toLowerCase() !== "cancelled",
+      ),
+    [selectedServices],
+  );
   const newServices = isAddFlow
-    ? selectedServices.filter((s) => !s.service_uuid)
-    : selectedServices;
+    ? activeSelectedServices.filter((s) => !s.service_uuid)
+    : activeSelectedServices;
   const oldServices = isAddFlow
-    ? selectedServices.filter((s) => !!s.service_uuid)
+    ? activeSelectedServices.filter((s) => !!s.service_uuid)
     : [];
 
   const currentListing =
@@ -283,11 +321,11 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
   const resolveServiceDiscount = React.useCallback(
     (sel: SelectedService) => {
       const originalPrice = getOriginalPrice(sel);
-      const totalOriginalPrice = selectedServices.reduce(
+      const totalOriginalPrice = activeSelectedServices.reduce(
         (sum, s) => sum + getOriginalPrice(s),
         0,
       );
-      const eligiblePackageTotal = selectedServices.reduce((sum, s) => {
+      const eligiblePackageTotal = activeSelectedServices.reduce((sum, s) => {
         if (!isServiceInActivePackage(s)) return sum;
         return sum + getOriginalPrice(s);
       }, 0);
@@ -305,7 +343,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
       });
     },
     [
-      selectedServices,
+      activeSelectedServices,
       getOriginalPrice,
       activePackage,
       isServiceInActivePackage,
@@ -336,7 +374,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
 
     const timer = setTimeout(async () => {
       try {
-        const items = selectedServices.map((sel) => {
+        const items = activeSelectedServices.map((sel) => {
           const origPrice = getOriginalPrice(sel);
           const discInfo = resolveServiceDiscount(sel);
           const effAmount =
@@ -385,6 +423,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
       clearTimeout(timer);
     };
   }, [
+    activeSelectedServices,
     selectedServices,
     appliedCodeDiscount,
     appliedQuantityDiscounts,
@@ -438,11 +477,11 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
       return;
     }
 
-    const rawOrigTotal = selectedServices.reduce(
+    const rawOrigTotal = activeSelectedServices.reduce(
       (sum, sel) => sum + getOriginalPrice(sel),
       0,
     );
-    const totalSavings = selectedServices.reduce(
+    const totalSavings = activeSelectedServices.reduce(
       (sum, sel) => sum + resolveServiceDiscount(sel).savings,
       0,
     );
@@ -450,6 +489,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
 
     setTotal(Number(orderTotal.toFixed(2)));
   }, [
+    activeSelectedServices,
     selectedServices,
     services,
     appliedCodeDiscount,
@@ -888,7 +928,24 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
             notify_admin: notificationOptions.notify_admin ? 1 : 0,
           }),
         };
-        response = await Edit(userId, updatedPayload, token);
+        try {
+          response = await Edit(userId, updatedPayload, token);
+        } catch (editErr) {
+          if (editErr instanceof RescheduleFeeConfirmationError) {
+            const accepted = await requestRescheduleFeeConfirmation(editErr);
+            if (!accepted) {
+              throw new Error("Reschedule cancelled.");
+            }
+            response = await Edit(
+              userId,
+              updatedPayload,
+              token,
+              editErr.rescheduleFeeCents,
+            );
+          } else {
+            throw editErr;
+          }
+        }
       } else {
         response = await Create(payload, token, orgSlug);
       }
@@ -1642,7 +1699,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                   <div className="flex flex-col gap-2">
                     {(() => {
                       // Calculate original total for all services
-                      const totalOriginalPrice = selectedServices.reduce(
+                      const totalOriginalPrice = activeSelectedServices.reduce(
                         (sum, sel) => {
                           return sum + getOriginalPrice(sel);
                         },
@@ -1654,7 +1711,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                       let totalAgentSavings = 0;
                       let totalCodeSavings = 0;
 
-                      selectedServices.forEach((sel) => {
+                      activeSelectedServices.forEach((sel) => {
                         const d = resolveServiceDiscount(sel);
                         if (d.type === "package") totalPkgSavings += d.savings;
                         else if (d.type === "agent")
@@ -1677,7 +1734,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
                       );
 
                       // Calculate paid amount (use discounted price for paid services if applicable)
-                      const paidAmount = selectedServices.reduce(
+                      const paidAmount = activeSelectedServices.reduce(
                         (acc, curr) => {
                           if (curr.payment_status?.toUpperCase() === "PAID") {
                             const orig = getOriginalPrice(curr);
@@ -1871,6 +1928,68 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
           </div>
         </div>
       </div>
+      <ConfirmationDialog
+        open={reschedulePrompt !== null}
+        setOpen={(open) => {
+          if (!open) settleReschedulePrompt(false);
+        }}
+        onConfirm={() => settleReschedulePrompt(true)}
+        onCancel={() => settleReschedulePrompt(false)}
+        title="LATE RESCHEDULE FEE"
+        description={
+          reschedulePrompt ? (
+            <div className="space-y-3 text-left">
+              <p>
+                {reschedulePrompt.services.length > 1
+                  ? `Rescheduling these ${reschedulePrompt.services.length} services inside the ${reschedulePrompt.thresholdHours ?? 24}-hour window adds a late reschedule fee`
+                  : `Rescheduling this service inside the ${reschedulePrompt.thresholdHours ?? 24}-hour window adds a late reschedule fee`}
+                {reschedulePrompt.feePercentage !== undefined
+                  ? ` (${reschedulePrompt.feePercentage}% of service subtotal)`
+                  : ""}
+                {" "}plus applicable tax:
+              </p>
+              {reschedulePrompt.services.length > 0 && (
+                <div className="rounded-md border border-[#E4E4E4] bg-gray-50 divide-y divide-[#E4E4E4] max-h-56 overflow-y-auto">
+                  {reschedulePrompt.services.map((svc) => (
+                    <div
+                      key={svc.service_uuid}
+                      className="flex items-start justify-between gap-3 px-3 py-2 text-[13px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-[#333333] truncate">
+                          {svc.service_name}
+                        </p>
+                        {(svc.old_date || svc.new_date) && (
+                          <p className="text-[12px] text-[#666666] mt-0.5">
+                            {svc.old_date ? `${svc.old_date} ${svc.old_start_time ?? ""}`.trim() : "Previous time"}
+                            {" → "}
+                            {svc.new_date ? `${svc.new_date} ${svc.new_start_time ?? ""}`.trim() : "New time"}
+                          </p>
+                        )}
+                      </div>
+                      <span className="font-medium text-[#333333] whitespace-nowrap">
+                        CAD ${(svc.fee_cents / 100).toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-center justify-between pt-1 text-[14px] font-semibold text-[#333333]">
+                <span>Total Late Reschedule Fee</span>
+                <span>
+                  CAD ${(reschedulePrompt.feeCents / 100).toFixed(2)} + tax
+                </span>
+              </div>
+              <p className="text-[12px] text-[#666666]">
+                Do you want to accept this fee and save the order?
+              </p>
+            </div>
+          ) : null
+        }
+        confirmText="Accept & Save"
+        cancelText="Cancel"
+        hideShowAgain={true}
+      />
     </div>
   );
 });

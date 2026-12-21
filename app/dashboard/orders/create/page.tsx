@@ -498,36 +498,77 @@ const OrderForm = () => {
         });
       }
       setSelectedServices(() => {
-        return (currentUser.services || []).map((s: OrderService) => ({
-          title: s.service.name,
-          uuid: s.service.uuid, // Service template UUID
-          id: String(s.service.id),
-          service_uuid: s.uuid, // Order service UUID for updates
-          price: Number(s.amount),
-          quantity: s.option?.quantity ?? 1,
-          option_id:
-            s.option?.uuid ||
-            (s.option_id
-              ? String(s.option_id)
-              : s.option?.id
-                ? String(s.option.id)
-                : undefined),
-          service_duration: s.option?.service_duration,
-          custom: s.custom,
-          optionName: s.option?.title ?? s.custom ?? "",
-          payment_status: s.payment_status,
-          is_completed: s.is_completed,
-          is_travel_required: (s.service as any)?.is_travel_required,
-          allow_travel: (s.service as any)?.allow_travel,
-          allowed_travel: (s.service as any)?.allowed_travel,
-          type: (s.service as any)?.type,
-          vendor_id:
-            (s as any).vendor_id ||
-            (s as any).vendor?.uuid ||
-            (currentUser.slots || []).find(
-              (sl) => sl.service_id === s.service.id,
-            )?.vendor?.uuid,
-        }));
+        const orderCancelledByRaw = String(
+          (currentUser as any).cancelled_by_type || "",
+        ).toLowerCase();
+        const orderCancelledByLabel = orderCancelledByRaw.includes("subaccount")
+          ? "Sub-Account"
+          : orderCancelledByRaw.includes("agent")
+            ? "Agent"
+            : orderCancelledByRaw.includes("user")
+              ? "Admin"
+              : undefined;
+        const orderCancellationFee = Number(
+          (currentUser as any).cancellation_fee || 0,
+        );
+        const orderCancellationReason = (currentUser as any).cancellation_reason
+          ? String((currentUser as any).cancellation_reason)
+          : undefined;
+
+        return (currentUser.services || []).map((s: OrderService) => {
+          const isSvcCancelled =
+            String((s as any).status || "").toLowerCase() === "cancelled";
+          const svcCancelledByRaw = String(
+            (s as any).cancelled_by_type || "",
+          ).toLowerCase();
+          const svcCancelledByLabel = svcCancelledByRaw.includes("subaccount")
+            ? "Sub-Account"
+            : svcCancelledByRaw.includes("agent")
+              ? "Agent"
+              : svcCancelledByRaw.includes("user")
+                ? "Admin"
+                : orderCancelledByLabel;
+          const svcFee = Number(
+            (s as any).cancellation_fee ??
+              (isSvcCancelled ? orderCancellationFee : 0),
+          );
+          return {
+            title: s.service.name,
+            uuid: s.service.uuid, // Service template UUID
+            id: String(s.service.id),
+            service_uuid: s.uuid, // Order service UUID for updates
+            price: Number(s.amount),
+            quantity: s.option?.quantity ?? 1,
+            option_id:
+              s.option?.uuid ||
+              (s.option_id
+                ? String(s.option_id)
+                : s.option?.id
+                  ? String(s.option.id)
+                  : undefined),
+            service_duration: s.option?.service_duration,
+            custom: s.custom,
+            optionName: s.option?.title ?? s.custom ?? "",
+            payment_status: s.payment_status,
+            is_completed: s.is_completed,
+            status: (s as any).status,
+            cancelled_by_label: isSvcCancelled ? svcCancelledByLabel : undefined,
+            cancellation_fee: isSvcCancelled && svcFee > 0 ? svcFee : undefined,
+            cancellation_reason: isSvcCancelled
+              ? (s as any).cancellation_reason || orderCancellationReason
+              : undefined,
+            is_travel_required: (s.service as any)?.is_travel_required,
+            allow_travel: (s.service as any)?.allow_travel,
+            allowed_travel: (s.service as any)?.allowed_travel,
+            type: (s.service as any)?.type,
+            vendor_id:
+              (s as any).vendor_id ||
+              (s as any).vendor?.uuid ||
+              (currentUser.slots || []).find(
+                (sl) => sl.service_id === s.service.id,
+              )?.vendor?.uuid,
+          };
+        });
       });
       setCustomServiceNames(() => {
         const names: Record<string, string> = {};
@@ -563,7 +604,12 @@ const OrderForm = () => {
         return options;
       });
       setSelectedSlots(
-        (currentUser.slots || []).flatMap((slot: OrderSlot) => {
+        (currentUser.slots || [])
+          .filter(
+            (slot: OrderSlot) =>
+              String((slot as any).status || "").toLowerCase() !== "cancelled",
+          )
+          .flatMap((slot: OrderSlot) => {
           const matchedService = (currentUser.services || []).find(
             (s: OrderService) => s.service?.id === slot.service_id,
           );
@@ -697,8 +743,14 @@ const OrderForm = () => {
       let firstErrorToastShown = false;
 
       const servicesToSchedule = isEdit
-        ? selectedServices
-        : selectedServices.filter((s) => !(s as any).service_uuid);
+        ? selectedServices.filter(
+            (s) => String((s as any).status || "").toLowerCase() !== "cancelled",
+          )
+        : selectedServices.filter(
+            (s) =>
+              !(s as any).service_uuid &&
+              String((s as any).status || "").toLowerCase() !== "cancelled",
+          );
       const squareFootage =
         tempPropertyData?.square_footage ||
         selectedCurrentListing?.square_footage;
@@ -808,8 +860,14 @@ const OrderForm = () => {
 
   const validateScheduleServices = () => {
     const servicesToSchedule = isEdit
-      ? selectedServices
-      : selectedServices.filter((s) => !(s as any).service_uuid);
+      ? selectedServices.filter(
+          (s) => String((s as any).status || "").toLowerCase() !== "cancelled",
+        )
+      : selectedServices.filter(
+          (s) =>
+            !(s as any).service_uuid &&
+            String((s as any).status || "").toLowerCase() !== "cancelled",
+        );
     const squareFootage =
       tempPropertyData?.square_footage ||
       selectedCurrentListing?.square_footage;
@@ -933,8 +991,14 @@ const OrderForm = () => {
       return true;
     } else if (active === "schedule") {
       const servicesToSchedule = isEdit
-        ? selectedServices
-        : selectedServices.filter((s) => !(s as any).service_uuid);
+        ? selectedServices.filter(
+            (s) => String((s as any).status || "").toLowerCase() !== "cancelled",
+          )
+        : selectedServices.filter(
+            (s) =>
+              !(s as any).service_uuid &&
+              String((s as any).status || "").toLowerCase() !== "cancelled",
+          );
       if (servicesToSchedule.length === 0) return false;
 
       const invalidScheduleServices = validateScheduleServices();

@@ -244,6 +244,44 @@ export async function Create(payload: OrderPayload, token: string, orgSlug?: str
   return data;
 }
 
+export interface RescheduledServiceDetail {
+  service_uuid: string;
+  service_name: string;
+  service_amount: number;
+  fee_cents: number;
+  old_date?: string | null;
+  old_start_time?: string | null;
+  new_date?: string | null;
+  new_start_time?: string | null;
+}
+
+export class RescheduleFeeConfirmationError extends Error {
+  rescheduleFeeCents: number;
+  feePercentage?: number;
+  thresholdHours?: number;
+  rescheduledServices: RescheduledServiceDetail[];
+
+  constructor(
+    feeCents: number,
+    message?: string,
+    options?: {
+      feePercentage?: number;
+      thresholdHours?: number;
+      rescheduledServices?: RescheduledServiceDetail[];
+    },
+  ) {
+    super(
+      message ||
+        "Confirm the late rescheduling fee before changing the appointment.",
+    );
+    this.name = "RescheduleFeeConfirmationError";
+    this.rescheduleFeeCents = feeCents;
+    this.feePercentage = options?.feePercentage;
+    this.thresholdHours = options?.thresholdHours;
+    this.rescheduledServices = options?.rescheduledServices ?? [];
+  }
+}
+
 export async function Edit(
   orderId: string,
   payload: OrderPayload,
@@ -278,11 +316,23 @@ export async function Edit(
 
   if (!response.ok) {
     if (response.status === 409 && Number.isInteger(data.reschedule_fee_cents)) {
-      const fee = (data.reschedule_fee_cents / 100).toFixed(2);
-      if (window.confirm(`Rescheduling this appointment adds a CAD $${fee} fee plus applicable tax. Continue?`)) {
-        return Edit(orderId, payload, token, data.reschedule_fee_cents);
-      }
-      throw new Error("Reschedule cancelled.");
+      throw new RescheduleFeeConfirmationError(
+        data.reschedule_fee_cents,
+        data.message,
+        {
+          feePercentage:
+            typeof data.reschedule_fee_percentage === "number"
+              ? data.reschedule_fee_percentage
+              : undefined,
+          thresholdHours:
+            typeof data.reschedule_threshold_hours === "number"
+              ? data.reschedule_threshold_hours
+              : undefined,
+          rescheduledServices: Array.isArray(data.rescheduled_services)
+            ? data.rescheduled_services
+            : [],
+        },
+      );
     }
     const error = new Error(data.message || "Request failed");
     (error as FetchErrors).errors = data.errors;

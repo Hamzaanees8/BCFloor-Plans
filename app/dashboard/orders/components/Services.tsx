@@ -16,7 +16,10 @@ import { useSearchParams, useParams } from 'next/navigation'
 import { isSqFtInRange } from '@/lib/pricingUtils'
 import { resolveServiceDiscountForItem, ResolvedServiceDiscount } from '../utils/discountUtils'
 import { isServiceRequiringTravel } from '../utils/serviceTimeUtils'
-import { geocodeCache } from '../orders'
+import { geocodeCache, GetOneOrder, PreviewCancelService, CancelService } from '../orders'
+import CancelOrderDialog, { CancelPreviewData } from './CancelOrderDialog'
+import { Order } from '../page'
+import { toast } from 'sonner'
 
 
 
@@ -37,6 +40,10 @@ export interface SelectedService {
     allowed_travel?: boolean | number;
     type?: string;
     vendor_id?: string;
+    status?: string;
+    cancelled_by_label?: string;
+    cancellation_fee?: number;
+    cancellation_reason?: string;
     addOns?: { uuid?: string; title: string; amount: number }[];
 }
 
@@ -118,8 +125,90 @@ const Services = ({ showAll }: { showAll: boolean }) => {
         appliedCodeDiscount,
         appliedQuantityDiscounts,
         selectedAgentId,
-        agentsData
+        agentsData,
+        ordersData,
+        setSelectedSlots
     } = useOrderContext();
+
+    const [cancelTargetService, setCancelTargetService] = useState<{ uuid: string; name: string } | null>(null);
+    const [cancelPreviewData, setCancelPreviewData] = useState<CancelPreviewData | null>(null);
+    const [cancelOrderObj, setCancelOrderObj] = useState<Order | null>(null);
+    const [showCancelServiceDialog, setShowCancelServiceDialog] = useState(false);
+    const [isCancelServiceLoading, setIsCancelServiceLoading] = useState(false);
+
+    const handleCancelBookedService = async (orderServiceUuid: string, serviceName: string) => {
+        const token = localStorage.getItem('token') || localStorage.getItem('agentToken');
+        if (!token || !userId) {
+            toast.error('Unable to cancel service right now.');
+            return;
+        }
+        setIsCancelServiceLoading(true);
+        setCancelTargetService({ uuid: orderServiceUuid, name: serviceName });
+        try {
+            let orderObj = ordersData?.find((o) => o.uuid === userId) || null;
+            if (!orderObj) {
+                const orderRes = await GetOneOrder(token, userId);
+                orderObj = orderRes?.data || null;
+            }
+            if (!orderObj) {
+                toast.error('Order details could not be loaded.');
+                return;
+            }
+            setCancelOrderObj(orderObj);
+            const data = await PreviewCancelService(userId, orderServiceUuid, token);
+            setCancelPreviewData(data.data);
+            setShowCancelServiceDialog(true);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Failed to preview service cancellation');
+        } finally {
+            setIsCancelServiceLoading(false);
+        }
+    };
+
+    const handleConfirmCancelService = async (reason?: string, waiveFee?: boolean) => {
+        const token = localStorage.getItem('token') || localStorage.getItem('agentToken');
+        if (!token || !userId || !cancelTargetService) return;
+        setIsCancelServiceLoading(true);
+        try {
+            await CancelService(userId, cancelTargetService.uuid, token, reason, isAdmin, waiveFee);
+            const cancelledItem = selectedServices.find((s) => s.service_uuid === cancelTargetService.uuid);
+            const appliedFee =
+                waiveFee
+                    ? undefined
+                    : cancelPreviewData?.cancellation_fee && cancelPreviewData.cancellation_fee > 0
+                        ? cancelPreviewData.cancellation_fee
+                        : undefined;
+            setSelectedServices((prev) =>
+                prev.map((s) =>
+                    s.service_uuid === cancelTargetService.uuid
+                        ? {
+                              ...s,
+                              status: 'cancelled',
+                              cancelled_by_label: isAdmin ? 'Admin' : 'Agent',
+                              cancellation_fee: appliedFee,
+                              cancellation_reason: reason || undefined,
+                          }
+                        : s
+                )
+            );
+            if (cancelledItem) {
+                setSelectedSlots((prev) =>
+                    prev.filter(
+                        (slot) =>
+                            String(slot.service_id) !== String(cancelledItem.uuid) &&
+                            (!cancelledItem.id || String(slot.service_id) !== String(cancelledItem.id))
+                    )
+                );
+            }
+            toast.success('Service cancelled successfully');
+            setShowCancelServiceDialog(false);
+            return true;
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Failed to cancel service');
+        } finally {
+            setIsCancelServiceLoading(false);
+        }
+    };
 
     const { userType } = useAppContext()
     const { orgSlug } = useBookNowOrg();
@@ -545,11 +634,13 @@ const Services = ({ showAll }: { showAll: boolean }) => {
     const displayedServices = isAddFlow ? selectedServices.filter(s => !s.service_uuid) : selectedServices;
 
     const rawTotalPrice = displayedServices?.reduce((total, service) => {
+        if (service.status?.toLowerCase() === 'cancelled') return total;
         if (service.payment_status?.toUpperCase() === 'PAID') return total;
         return total + (Number(service.price) || 0);
     }, 0);
 
     const eligiblePackagePrice = displayedServices?.reduce((total, service) => {
+        if (service.status?.toLowerCase() === 'cancelled') return total;
         if (service.payment_status?.toUpperCase() === 'PAID') return total;
         const sUuid = service.uuid || service.service_uuid;
         const sId = service.id;
@@ -622,7 +713,8 @@ const Services = ({ showAll }: { showAll: boolean }) => {
     let appliedCodeOrQtyDiscount = 0;
     const codeOrQtyBreakdownMap = new Map<string, { name: string; rateText: string; discountType?: 'code' | 'quantity'; amount: number }>();
 
-    serviceDiscountResults.forEach((res) => {
+    serviceDiscountResults.forEach((res, idx) => {
+        if (displayedServices[idx]?.status?.toLowerCase() === 'cancelled') return;
         if (res.type === 'package') {
             appliedPackageDiscount += res.savings;
         } else if (res.type === 'agent') {
@@ -919,6 +1011,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                                         showAll={showAll}
                                                         isUnavailableForProperty={svcAvail ? !svcAvail.available : false}
                                                         unavailableReason={svcAvail?.reason}
+                                                        onCancelBookedService={handleCancelBookedService}
                                                     />
                                                 );
                                             })}
@@ -953,6 +1046,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                                         showAll={showAll}
                                                         isUnavailableForProperty={svcAvail ? !svcAvail.available : false}
                                                         unavailableReason={svcAvail?.reason}
+                                                        onCancelBookedService={handleCancelBookedService}
                                                     />
                                                 );
                                             })}
@@ -1065,14 +1159,15 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                 <span className="text-[#888] text-[11px] font-[700] uppercase tracking-wider">Services</span>
                             </div>
                             {displayedServices.map((service, idx) => {
+                                const isCancelled = service.status?.toLowerCase() === 'cancelled';
                                 const discInfo: ResolvedServiceDiscount | undefined = serviceDiscountResults[idx];
-                                const hasDiscount = discInfo && discInfo.savings > 0;
+                                const hasDiscount = !isCancelled && discInfo && discInfo.savings > 0;
                                 return (
-                                <div key={idx} className="flex flex-col gap-y-1">
+                                <div key={idx} className={`flex flex-col gap-y-1 ${isCancelled ? 'opacity-65' : ''}`}>
                                     <div className="flex justify-between items-start gap-2">
                                         <div className="flex items-center gap-x-2 flex-wrap">
                                             <div className="flex flex-col">
-                                                <span title={service.title + ' - ' + service.optionName} className='max-w-[190px] truncate cursor-pointer font-medium text-gray-800'>
+                                                <span title={service.title + ' - ' + service.optionName} className={`max-w-[190px] truncate cursor-pointer font-medium ${isCancelled ? 'line-through text-gray-500' : 'text-gray-800'}`}>
                                                     {service.title} - <span className='text-xs text-gray-600'>{service.optionName}</span>
                                                 </span>
                                                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1096,13 +1191,19 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                                                     )}
                                                 </div>
                                             </div>
-                                            {(isEdit || isAddFlow) && service.payment_status && service.service_uuid && (
+                                            {isCancelled ? (
+                                                <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-sm shrink-0 bg-red-50 text-red-500 border border-red-200">
+                                                    CANCELLED
+                                                </span>
+                                            ) : (isEdit || isAddFlow) && service.payment_status && service.service_uuid && (
                                                 <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-sm shrink-0 ${service.payment_status.toUpperCase() === 'PAID' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
                                                     {service.payment_status}
                                                 </span>
                                             )}
                                         </div>
-                                        {hasDiscount ? (
+                                        {isCancelled ? (
+                                            <span className="whitespace-nowrap shrink-0 font-medium text-gray-400 line-through">$ {Number(service.price).toFixed(2)}</span>
+                                        ) : hasDiscount ? (
                                             <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
                                                 <span className="text-[11px] text-gray-400 line-through">${Number(service.price).toFixed(2)}</span>
                                                 <span className="font-semibold text-emerald-600">${discInfo.netPrice.toFixed(2)}</span>
@@ -1199,6 +1300,18 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                     </div>
                 </div>
             </div>
+            {cancelOrderObj && (
+                <CancelOrderDialog
+                    open={showCancelServiceDialog}
+                    onOpenChange={setShowCancelServiceDialog}
+                    orderData={cancelOrderObj}
+                    isLoading={isCancelServiceLoading}
+                    previewData={cancelPreviewData}
+                    mode="service"
+                    targetName={cancelTargetService?.name}
+                    onConfirm={handleConfirmCancelService}
+                />
+            )}
         </div >
     )
 }

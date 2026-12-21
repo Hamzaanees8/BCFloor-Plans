@@ -50,6 +50,10 @@ import {
   getBillings,
   getBestTargetInvoice,
   getCancellationFeeInvoice,
+  getAppointmentFeeButtonLabel,
+  isAppointmentFeeInvoice,
+  isLateRescheduleFeeInvoice,
+  isLateCancellationFeeInvoice,
   resolveOrderInvoiceTotals,
   prepareOrderInvoicePreview,
   prepareServiceInvoicePreview,
@@ -268,18 +272,31 @@ export default function OrderBillingModal({
         };
       }
 
-      setBilling(matchedBilling);
+      setBilling(
+        matchedBilling && userType === "agent" && Array.isArray(matchedBilling.invoices)
+          ? {
+              ...matchedBilling,
+              invoices: matchedBilling.invoices.filter(
+                (txn: any) => !isVoidOrCancelled(txn?.status),
+              ),
+            }
+          : matchedBilling,
+      );
       const filtered = filterVisibleInvoices(
         fetchedInvoices,
         matchedBilling?.services || orderData?.services,
       );
-      setInvoices(filtered);
+      setInvoices(
+        userType === "agent"
+          ? filtered.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+          : filtered,
+      );
     } catch (err) {
       console.error("Error loading order billing modal:", err);
     } finally {
       setLoading(false);
     }
-  }, [orderId, effectiveOrderUuid, orderData]);
+  }, [orderId, effectiveOrderUuid, orderData, userType]);
 
   useEffect(() => {
     if (open) {
@@ -595,6 +612,20 @@ export default function OrderBillingModal({
           : [];
     })();
 
+    const orderFeeInvoices = rawInvoices.filter(
+      (inv: any) =>
+        !isVoidOrCancelled(inv?.status) && isAppointmentFeeInvoice(inv),
+    );
+    const seenDialogUuids = new Set<string>();
+    const orderDialogInvoices = [...adminMainInvoices, ...orderFeeInvoices].filter(
+      (inv: any) => {
+        const key = String(inv?.uuid || inv?.id || "");
+        if (!key || seenDialogUuids.has(key)) return false;
+        seenDialogUuids.add(key);
+        return true;
+      },
+    );
+
     const isPartiallyRefundedOrder =
       isPartiallyRefunded(billing.status) ||
       isPartiallyRefunded(primaryInvoice?.status);
@@ -638,6 +669,8 @@ export default function OrderBillingModal({
       orderInvoiceUrl,
       orderHasSplits,
       adminMainInvoices,
+      orderFeeInvoices,
+      orderDialogInvoices,
     };
   }, [billing, invoices, currentUser, userType, filesData, orderData]);
 
@@ -665,6 +698,7 @@ export default function OrderBillingModal({
     if (!billing) return;
     if (
       userType === "agent" &&
+      !isAppointmentFeeInvoice(invoice) &&
       orderCalculations?.servicesWithoutSelectedMedia?.length
     ) {
       const blocked = targetService
@@ -1057,9 +1091,9 @@ export default function OrderBillingModal({
                                   return;
                                 }
                                 if (
-                                  role !== "agent" &&
-                                  orderCalculations.orderHasSplits &&
-                                  orderCalculations.adminMainInvoices.length > 1
+                                  orderCalculations.orderDialogInvoices.length > 1 &&
+                                  (role !== "agent" ||
+                                    orderCalculations.orderFeeInvoices.length > 0)
                                 ) {
                                   setOrderInvoicesDialogOpen(true);
                                 } else {
@@ -1203,7 +1237,12 @@ export default function OrderBillingModal({
                           ) : (
                             <Button
                               onClick={() => {
-                                if (orderCalculations.targetOrderInvoice) {
+                                if (
+                                  orderCalculations.orderDialogInvoices.length > 1 &&
+                                  orderCalculations.orderFeeInvoices.length > 0
+                                ) {
+                                  setOrderInvoicesDialogOpen(true);
+                                } else if (orderCalculations.targetOrderInvoice) {
                                   handlePayInvoice(
                                     orderCalculations.targetOrderInvoice,
                                   );
@@ -1691,7 +1730,6 @@ export default function OrderBillingModal({
                         sectionInvoices,
                         serviceUuid,
                         service.service_id,
-                        orderData?.id,
                       );
                       const isCancelFeePaid = cancelFeeInvoice
                         ? isPaidOrSucceeded(cancelFeeInvoice.status) ||
@@ -1715,7 +1753,23 @@ export default function OrderBillingModal({
                               parseFloat(serviceTargetInvoice.total || 0) -
                                 0.01)
                         : false;
+                      const isServiceCancelled =
+                        isVoidOrCancelled(service.status) ||
+                        Boolean(
+                          (orderData?.services || []).some(
+                            (os: any) =>
+                              String(os.status || "").toLowerCase() ===
+                                "cancelled" &&
+                              ((service.order_service_uuid &&
+                                os.uuid === service.order_service_uuid) ||
+                                (service.uuid && os.uuid === service.uuid) ||
+                                (service.service_id != null &&
+                                  String(os.service_id) ===
+                                    String(service.service_id))),
+                          ),
+                        );
                       const isServicePaid =
+                        !isServiceCancelled &&
                         (orderHasSplits && serviceTargetInvoice
                           ? isTargetInvoicePaid
                           : isPaidOrSucceeded(service.status) ||
@@ -1725,6 +1779,7 @@ export default function OrderBillingModal({
                         !isServicePartiallyRefunded;
                       const isServiceInProgress =
                         userType === "agent" &&
+                        !isServiceCancelled &&
                         !isServicePaid &&
                         !isServiceRefunded &&
                         !isServicePartiallyRefunded &&
@@ -1764,32 +1819,43 @@ export default function OrderBillingModal({
                                   </p>
                                   <span
                                     className={`px-2 py-0.5 text-[10px] rounded-full text-white font-medium uppercase ml-2 ${
-                                      isServicePartiallyRefunded
-                                        ? "bg-[#D97706]"
-                                        : isServicePaid
-                                          ? "bg-[#6BAE41]"
-                                          : isServiceRefunded
-                                            ? "bg-[#DC9600]"
-                                            : service.status === "pending"
+                                      isServiceCancelled
+                                        ? "bg-[#E06D5E]"
+                                        : isServicePartiallyRefunded
+                                          ? "bg-[#D97706]"
+                                          : isServicePaid
+                                            ? "bg-[#6BAE41]"
+                                            : isServiceRefunded
                                               ? "bg-[#DC9600]"
-                                              : service.status === "cancelled"
-                                                ? "bg-[#E06D5E]"
+                                              : service.status === "pending"
+                                                ? "bg-[#DC9600]"
                                                 : "bg-[#7D7D7D]"
                                     }`}
                                   >
-                                    {isServicePartiallyRefunded
-                                      ? "partially refunded"
-                                      : isServicePaid
-                                        ? "paid"
-                                        : isServiceRefunded
-                                          ? "refunded"
-                                          : service.status || "unpaid"}
+                                    {isServiceCancelled
+                                      ? "cancelled"
+                                      : isServicePartiallyRefunded
+                                        ? "partially refunded"
+                                        : isServicePaid
+                                          ? "paid"
+                                          : isServiceRefunded
+                                            ? "refunded"
+                                            : service.status || "unpaid"}
                                   </span>
                                 </div>
 
                                 {/* Service Action Buttons */}
                                 <div className="flex gap-2">
-                                  {!isServiceCompleted && role === "agent" ? (
+                                  {isServiceCancelled && role === "agent" ? (
+                                    cancelFeeInvoice ? null : (
+                                      <Button
+                                        disabled
+                                        className="h-[30px] px-3 bg-red-50 border border-red-300 text-red-500 rounded-[6px] text-xs font-medium flex items-center justify-center min-w-[90px] cursor-not-allowed shadow-none"
+                                      >
+                                        Cancelled
+                                      </Button>
+                                    )
+                                  ) : !isServiceCompleted && role === "agent" ? (
                                     <>
                                       <Button
                                         disabled
@@ -1856,13 +1922,15 @@ export default function OrderBillingModal({
                                           : "h-[30px] px-3 bg-[#DC9600] hover:bg-[#b87d00] text-white rounded-[6px] text-xs font-normal transition-all flex items-center justify-center min-w-[90px] cursor-pointer active:scale-[0.98]"
                                       }
                                     >
-                                      {isCancelFeePaid
-                                        ? "View Cancellation Fee"
-                                        : "Pay Cancellation Fee"}
+                                      {getAppointmentFeeButtonLabel(
+                                        cancelFeeInvoice,
+                                        isCancelFeePaid,
+                                      )}
                                     </Button>
                                   )}
 
-                                  {!isServicePaid &&
+                                  {!isServiceCancelled &&
+                                    !isServicePaid &&
                                     !isServiceRefunded &&
                                     !isServicePartiallyRefunded &&
                                     (isServiceCompleted ||
@@ -2756,7 +2824,11 @@ export default function OrderBillingModal({
               className="flex items-center justify-between text-base sm:text-lg font-bold tracking-tight uppercase"
               style={{ color: roleSettings.pageTabColor }}
             >
-              <span>Order Split Invoices</span>
+              <span>
+                {orderCalculations?.orderHasSplits
+                  ? "Order Split Invoices"
+                  : "Order Invoices"}
+              </span>
               <Button
                 variant="ghost"
                 size="icon"
@@ -2770,7 +2842,7 @@ export default function OrderBillingModal({
 
           <div className="max-h-[65vh] overflow-y-auto p-4 sm:p-6 space-y-4 bg-[#F9F9F9]">
             <div className="flex flex-col gap-4">
-              {(orderCalculations?.adminMainInvoices || []).map(
+              {(orderCalculations?.orderDialogInvoices || []).map(
                 (invoice: any) => {
                   const status = (invoice.status || "unpaid").toUpperCase();
                   let badgeBg = "#E06D5E";
@@ -2825,9 +2897,19 @@ export default function OrderBillingModal({
                           >
                             {badgeText}
                           </span>
-                          <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase border border-emerald-300 whitespace-nowrap">
-                            Main Invoice
-                          </span>
+                          {isLateRescheduleFeeInvoice(invoice) ? (
+                            <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-amber-100 text-amber-800 uppercase border border-amber-300 whitespace-nowrap">
+                              Late Reschedule Fee
+                            </span>
+                          ) : isLateCancellationFeeInvoice(invoice) ? (
+                            <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-red-100 text-red-800 uppercase border border-red-300 whitespace-nowrap">
+                              Late Cancellation Fee
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase border border-emerald-300 whitespace-nowrap">
+                              Main Invoice
+                            </span>
+                          )}
                           {invoice.agent_type && (
                             <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-semibold bg-gray-100 text-gray-600 uppercase border border-[#BBBBBB] whitespace-nowrap">
                               {invoice.agent_type}{" "}
@@ -2906,6 +2988,29 @@ export default function OrderBillingModal({
                           )}
                           Download
                         </Button>
+                        {!isPaidOrSucceeded(invoice.status) &&
+                          !isVoidOrCancelled(invoice.status) &&
+                          !isRefunded(invoice.status) && (
+                            <Button
+                              disabled={actionLoading !== null}
+                              onClick={() => {
+                                setOrderInvoicesDialogOpen(false);
+                                handlePayInvoice(invoice);
+                              }}
+                              className="h-[30px] text-xs px-3 font-medium text-white rounded-[6px] transition-colors shadow-sm cursor-pointer"
+                              style={{
+                                backgroundColor: isAppointmentFeeInvoice(invoice)
+                                  ? "#DC9600"
+                                  : roleSettings.pageTabColor,
+                              }}
+                            >
+                              {isLateRescheduleFeeInvoice(invoice)
+                                ? "Pay Reschedule Fee"
+                                : isLateCancellationFeeInvoice(invoice)
+                                  ? "Pay Cancellation Fee"
+                                  : "Pay Now"}
+                            </Button>
+                          )}
                       </div>
                     </div>
                   );

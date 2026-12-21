@@ -41,6 +41,7 @@ import {
   isPartiallyRefunded,
   getBestTargetInvoice,
   getCancellationFeeInvoice,
+  getAppointmentFeeButtonLabel,
   isAppointmentFeeInvoice,
   resolveOrderInvoiceTotals,
   prepareOrderInvoicePreview,
@@ -630,15 +631,21 @@ const Page = () => {
         }
       }
 
+      const isUnlinkedAppointmentFee = (inv: any) =>
+        isAppointmentFeeInvoice(inv) &&
+        !inv.items?.some(
+          (i: any) =>
+            i.order_service_id ||
+            i.order_service?.id ||
+            i.order_service?.uuid ||
+            i.orderService?.id ||
+            i.orderService?.uuid ||
+            i.order_service_uuid ||
+            i.service_id,
+        );
+
       let list = selectedServiceId
         ? invoices.filter((inv) => {
-            const isLateFee =
-              isAppointmentFeeInvoice(inv) ||
-              inv.notes?.toLowerCase().includes("late fee") ||
-              inv.notes?.toLowerCase().includes("late_fee") ||
-              inv.type === "late_fee" ||
-              inv.is_late_fee;
-            if (isLateFee) return false;
             const hasServiceItem = inv.items?.some((i: any) => {
               const sUuid =
                 i.order_service?.uuid ||
@@ -659,6 +666,7 @@ const Page = () => {
               );
             });
             if (hasServiceItem) return true;
+            if (isUnlinkedAppointmentFee(inv)) return true;
             if (isMatterportService && isRenewalInvoice(inv)) return true;
             return false;
           })
@@ -668,6 +676,7 @@ const Page = () => {
               inv.agent_type === "co-agent" ||
               inv.agent_type === "primary" ||
               inv.notes?.toLowerCase().includes("consolidated") ||
+              isAppointmentFeeInvoice(inv) ||
               inv.notes?.toLowerCase().includes("late fee") ||
               inv.notes?.toLowerCase().includes("late_fee") ||
               inv.type === "late_fee" ||
@@ -681,17 +690,23 @@ const Page = () => {
         selectedServiceId &&
         list.some(
           (inv) =>
-            !inv.notes?.toLowerCase().includes("consolidated") ||
-            inv.items?.length === 1,
+            !isAppointmentFeeInvoice(inv) &&
+            (!inv.notes?.toLowerCase().includes("consolidated") ||
+              inv.items?.length === 1),
         )
       ) {
         list = list.filter(
           (inv) =>
+            isAppointmentFeeInvoice(inv) ||
             !inv.notes?.toLowerCase().includes("consolidated") ||
             inv.items?.length === 1,
         );
       }
       list = filterVisibleInvoices(list, selectedBilling?.services);
+
+      if (userType === "agent") {
+        list = list.filter((inv) => !isVoidOrCancelled(inv.status));
+      }
 
       if (isCoAgentUser) {
         list = list.filter((inv) => {
@@ -705,7 +720,12 @@ const Page = () => {
       }
 
       const activeList = list.filter((inv) => !isVoidOrCancelled(inv.status));
-      const candidates = activeList.length > 0 ? activeList : list;
+      const candidates =
+        userType === "agent"
+          ? activeList
+          : activeList.length > 0
+            ? activeList
+            : list;
 
       if (candidates.length === 1) {
         setShowInvoicesModal(false);
@@ -785,9 +805,13 @@ const Page = () => {
         rawInvoicesList,
         billing.services,
       );
+      const roleFilteredInvoices =
+        userType === "agent"
+          ? visibleInvoices.filter((inv: any) => !isVoidOrCancelled(inv.status))
+          : visibleInvoices;
       const invoicesList = targetAgentRole
-        ? filterInvoicesByAgentRole(visibleInvoices, targetAgentRole)
-        : visibleInvoices;
+        ? filterInvoicesByAgentRole(roleFilteredInvoices, targetAgentRole)
+        : roleFilteredInvoices;
 
       const isCoAgent =
         targetAgentRole === "co-agent" ||
@@ -802,37 +826,52 @@ const Page = () => {
         targetAgentRole,
       );
 
-      // Find all invoices matching this specific service
+      // Find all invoices matching this specific service (including unlinked order-level appointment fee invoices)
+      const isUnlinkedFeeInvoice = (inv: any) =>
+        isAppointmentFeeInvoice(inv) &&
+        !inv.items?.some(
+          (i: any) =>
+            i.order_service_id ||
+            i.order_service?.id ||
+            i.order_service?.uuid ||
+            i.orderService?.id ||
+            i.orderService?.uuid ||
+            i.order_service_uuid ||
+            i.service_id,
+        );
+
       const matchingServiceInvoices =
         serviceId || serviceNumericId != null
-          ? invoicesList.filter((inv: any) =>
-              inv.items?.some((i: any) => {
-                const sUuid =
-                  i.order_service?.uuid ||
-                  i.orderService?.uuid ||
-                  i.order_service_uuid;
-                const sId =
-                  i.order_service_id ||
-                  i.order_service?.id ||
-                  i.orderService?.id;
-                const svcId =
-                  i.order_service?.service_id ||
-                  i.order_service?.service?.id ||
-                  i.orderService?.service_id ||
-                  i.orderService?.service?.id ||
-                  i.service_id;
-                return (
-                  (serviceId &&
-                    (sUuid === serviceId ||
-                      sId?.toString() === serviceId ||
-                      (svcId != null && svcId.toString() === serviceId))) ||
-                  (serviceNumericId != null &&
-                    (svcId === serviceNumericId ||
-                      svcId?.toString() === serviceNumericId.toString() ||
-                      sId === serviceNumericId ||
-                      sId?.toString() === serviceNumericId.toString()))
-                );
-              }),
+          ? invoicesList.filter(
+              (inv: any) =>
+                isUnlinkedFeeInvoice(inv) ||
+                inv.items?.some((i: any) => {
+                  const sUuid =
+                    i.order_service?.uuid ||
+                    i.orderService?.uuid ||
+                    i.order_service_uuid;
+                  const sId =
+                    i.order_service_id ||
+                    i.order_service?.id ||
+                    i.orderService?.id;
+                  const svcId =
+                    i.order_service?.service_id ||
+                    i.order_service?.service?.id ||
+                    i.orderService?.service_id ||
+                    i.orderService?.service?.id ||
+                    i.service_id;
+                  return (
+                    (serviceId &&
+                      (sUuid === serviceId ||
+                        sId?.toString() === serviceId ||
+                        (svcId != null && svcId.toString() === serviceId))) ||
+                    (serviceNumericId != null &&
+                      (svcId === serviceNumericId ||
+                        svcId?.toString() === serviceNumericId.toString() ||
+                        sId === serviceNumericId ||
+                        sId?.toString() === serviceNumericId.toString()))
+                  );
+                }),
             )
           : [];
 
@@ -848,40 +887,25 @@ const Page = () => {
       //   !isCoAgent;
 
       if (action === "view") {
-        if (userType !== "agent") {
-          // ADMIN view:
-          if (serviceId) {
-            const activeMatchingInvoices = matchingServiceInvoices.filter(
-              (inv: any) => !isVoidOrCancelled(inv.status),
-            );
-            if (activeMatchingInvoices.length > 1) {
-              setActionLoading(null);
-              setInvoices(invoicesList);
-              setSelectedBilling(billing);
-              setSelectedOrderUuid(billing.order_uuid);
-              setSelectedServiceId(serviceId);
-              setShowInvoicesModal(true);
-              setInvoicesLoading(false);
-              return;
-            }
-          }
+        const activeCandidates = serviceId
+          ? activeServiceInvoices
+          : invoicesList.filter((inv: any) => !isVoidOrCancelled(inv.status));
+        const hasAppointmentFeeInCandidates = activeCandidates.some((inv: any) =>
+          isAppointmentFeeInvoice(inv),
+        );
 
-          if (!serviceId) {
-            // For Admin clicking the main order Invoice button, only show multiple invoices modal if there are actually multiple active invoices
-            const activeOrderInvoices = invoicesList.filter(
-              (inv: any) => !isVoidOrCancelled(inv.status),
-            );
-            if (activeOrderInvoices.length > 1) {
-              setActionLoading(null);
-              setInvoices(invoicesList);
-              setSelectedBilling(billing);
-              setSelectedOrderUuid(billing.order_uuid);
-              setSelectedServiceId(null);
-              setShowInvoicesModal(true);
-              setInvoicesLoading(false);
-              return;
-            }
-          }
+        if (
+          activeCandidates.length > 1 &&
+          (userType !== "agent" || hasAppointmentFeeInCandidates)
+        ) {
+          setActionLoading(null);
+          setInvoices(invoicesList);
+          setSelectedBilling(billing);
+          setSelectedOrderUuid(billing.order_uuid);
+          setSelectedServiceId(serviceId || null);
+          setShowInvoicesModal(true);
+          setInvoicesLoading(false);
+          return;
         }
 
         const finalTargetInvoice =
@@ -940,10 +964,14 @@ const Page = () => {
             .filter(Boolean),
         );
 
+        const hasUnpaidAppointmentFee = unpaidInvoices.some((inv: any) =>
+          isAppointmentFeeInvoice(inv),
+        );
+
         if (
-          !isCoAgent &&
           unpaidInvoices.length > 1 &&
-          (hasCoAgentInvoice || uniqueAgents.size > 1)
+          (hasUnpaidAppointmentFee ||
+            (!isCoAgent && (hasCoAgentInvoice || uniqueAgents.size > 1)))
         ) {
           setActionLoading(null);
           setInvoices(invoicesList);
@@ -3386,7 +3414,6 @@ const Page = () => {
                                             sectionInvoices,
                                             serviceUuid,
                                             service.service_id,
-                                            billing.order_id,
                                           );
                                         const isCancelFeePaid = cancelFeeInvoice
                                           ? isPaidOrSucceeded(
@@ -3651,9 +3678,10 @@ const Page = () => {
                                                             : "h-[30px] px-3 bg-[#DC9600] hover:bg-[#b87d00] text-white rounded-[6px] text-xs font-normal transition-all flex items-center justify-center min-w-[90px] cursor-pointer active:scale-[0.98]"
                                                         }
                                                       >
-                                                        {isCancelFeePaid
-                                                          ? "View Cancellation Fee"
-                                                          : "Pay Cancellation Fee"}
+                                                        {getAppointmentFeeButtonLabel(
+                                                          cancelFeeInvoice,
+                                                          isCancelFeePaid,
+                                                        )}
                                                       </Button>
                                                     )}
 
@@ -4539,15 +4567,21 @@ const Page = () => {
                   }
                 }
 
+                const isUnlinkedAppointmentFee = (inv: any) =>
+                  isAppointmentFeeInvoice(inv) &&
+                  !inv.items?.some(
+                    (i: any) =>
+                      i.order_service_id ||
+                      i.order_service?.id ||
+                      i.order_service?.uuid ||
+                      i.orderService?.id ||
+                      i.orderService?.uuid ||
+                      i.order_service_uuid ||
+                      i.service_id,
+                  );
+
                 let filteredList = selectedServiceId
                   ? invoices.filter((inv) => {
-                      const isLateFee =
-                        isAppointmentFeeInvoice(inv) ||
-                        inv.notes?.toLowerCase().includes("late fee") ||
-                        inv.notes?.toLowerCase().includes("late_fee") ||
-                        inv.type === "late_fee" ||
-                        inv.is_late_fee;
-                      if (isLateFee) return false;
                       const hasServiceItem = inv.items?.some((i: any) => {
                         const sUuid =
                           i.order_service?.uuid ||
@@ -4571,6 +4605,7 @@ const Page = () => {
                         );
                       });
                       if (hasServiceItem) return true;
+                      if (isUnlinkedAppointmentFee(inv)) return true;
                       // Include renewal invoices when viewing Matterport service
                       if (isMatterportService && isRenewalInvoice(inv)) {
                         return true;
@@ -4583,6 +4618,7 @@ const Page = () => {
                         inv.agent_type === "co-agent" ||
                         inv.agent_type === "primary" ||
                         inv.notes?.toLowerCase().includes("consolidated") ||
+                        isAppointmentFeeInvoice(inv) ||
                         inv.notes?.toLowerCase().includes("late fee") ||
                         inv.notes?.toLowerCase().includes("late_fee") ||
                         inv.type === "late_fee" ||
@@ -4600,12 +4636,14 @@ const Page = () => {
                   selectedServiceId &&
                   filteredList.some(
                     (inv) =>
-                      !inv.notes?.toLowerCase().includes("consolidated") ||
-                      inv.items?.length === 1,
+                      !isAppointmentFeeInvoice(inv) &&
+                      (!inv.notes?.toLowerCase().includes("consolidated") ||
+                        inv.items?.length === 1),
                   )
                 ) {
                   filteredList = filteredList.filter(
                     (inv) =>
+                      isAppointmentFeeInvoice(inv) ||
                       !inv.notes?.toLowerCase().includes("consolidated") ||
                       inv.items?.length === 1,
                   );
@@ -4614,6 +4652,12 @@ const Page = () => {
                   filteredList,
                   selectedBilling?.services,
                 );
+
+                if (userType === "agent") {
+                  filteredList = filteredList.filter(
+                    (inv) => !isVoidOrCancelled(inv.status),
+                  );
+                }
 
                 if (isCoAgentUser) {
                   // For Co-Agent, strictly show their own invoice only (1 invoice)

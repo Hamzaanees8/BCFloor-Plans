@@ -388,7 +388,11 @@ export default function CancelOrderDialog({
                 <Button
                   onClick={async () => {
                     if (await onConfirm(reason, isAdmin && waiveFee)) {
-                      setShowNotifyPrompt(true);
+                      if (isAdmin) {
+                        setShowNotifyPrompt(true);
+                      } else {
+                        onOpenChange(false);
+                      }
                     }
                   }}
                   disabled={isLoading}

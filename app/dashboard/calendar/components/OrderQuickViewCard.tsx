@@ -321,7 +321,7 @@ export default function OrderQuickViewCard({
             />
             <div className="flex flex-col">
               <span className="text-[15px] font-[400] text-[#666666] leading-[32px]">
-                {dayjs(CurrentOrder?.created_at).format("MMMM, DD, YYYY")}
+                {dayjs(new Date(data.start)).format("MMMM, DD, YYYY")}
               </span>
               <span className="text-[#666666] ml-0">{`${dayjs(new Date(data.start)).format("hh:mm A")} - ${dayjs(new Date(data.end)).format("hh:mm A")}`}</span>
               {data.property_timezone && data.vendor_timezone && data.property_timezone !== data.vendor_timezone && (

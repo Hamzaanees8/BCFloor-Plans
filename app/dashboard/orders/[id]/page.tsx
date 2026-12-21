@@ -2311,6 +2311,9 @@ function Page() {
             ) : (() => {
               const isCoAgentUser = userType === "agent" && isUserCoAgent(currentUser, userType);
               const filteredList = invoices.filter((inv) => {
+                if (userType === "agent" && isVoidOrCancelled(inv.status)) {
+                  return false;
+                }
                 if (isCoAgentUser) {
                   return (
                     inv.agent_type === "co-agent" ||

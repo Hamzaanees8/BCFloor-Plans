@@ -325,8 +325,14 @@ const Schedule = ({
   }, [setPortalSettings]);
 
   const servicesToSchedule = isEdit
-    ? selectedServices
-    : selectedServices.filter((s: any) => !s.service_uuid);
+    ? selectedServices.filter(
+        (s: any) => String(s?.status || "").toLowerCase() !== "cancelled",
+      )
+    : selectedServices.filter(
+        (s: any) =>
+          !s.service_uuid &&
+          String(s?.status || "").toLowerCase() !== "cancelled",
+      );
   const serviceCount = servicesToSchedule?.length || 0;
 
   const travelServices = React.useMemo(
