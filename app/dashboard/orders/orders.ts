@@ -4,6 +4,7 @@ import { DateTime } from "luxon";
 export interface OrderPayload {
   agent_id: string;
   property_id: string;
+  booking_property?: ListingsPayload & { suite?: string; postal_code?: string | null };
   amount: number;
   order_status: "Processing" | "Completed" | "Cancelled" | string;
   payment_status: "UNPAID" | "PAID" | string;
@@ -246,10 +247,14 @@ export async function Create(payload: OrderPayload, token: string, orgSlug?: str
 export async function Edit(
   orderId: string,
   payload: OrderPayload,
-  token: string
-) {
+  token: string,
+  acceptedRescheduleFeeCents?: number,
+): Promise<any> {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
   const formData = payloadToFormData(payload);
+  if (acceptedRescheduleFeeCents !== undefined) {
+    formData.set("accepted_reschedule_fee_cents", String(acceptedRescheduleFeeCents));
+  }
 
   const response = await fetch(`${API_URL}/orders/${orderId}`, {
     method: "POST",
@@ -272,6 +277,13 @@ export async function Edit(
   }
 
   if (!response.ok) {
+    if (response.status === 409 && Number.isInteger(data.reschedule_fee_cents)) {
+      const fee = (data.reschedule_fee_cents / 100).toFixed(2);
+      if (window.confirm(`Rescheduling this appointment adds a CAD $${fee} fee plus applicable tax. Continue?`)) {
+        return Edit(orderId, payload, token, data.reschedule_fee_cents);
+      }
+      throw new Error("Reschedule cancelled.");
+    }
     const error = new Error(data.message || "Request failed");
     (error as FetchErrors).errors = data.errors;
     throw error;
@@ -1313,10 +1325,10 @@ export async function PreviewCancelOrder(orderUuid: string, token: string) {
   return data;
 }
 
-export async function CancelOrder(orderUuid: string, token: string, reason?: string, suppressEmail: boolean = true) {
+export async function CancelOrder(orderUuid: string, token: string, reason?: string, suppressEmail: boolean = true, waiveFee = false) {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
-  const payload = { ...(reason ? { reason } : {}), suppress_email: suppressEmail };
+  const payload = { ...(reason ? { reason } : {}), suppress_email: suppressEmail, waive_fee: waiveFee };
 
   const response = await fetch(`${API_URL}/orders/${orderUuid}/cancel`, {
     method: "POST",
@@ -1356,10 +1368,10 @@ export async function PreviewCancelService(orderUuid: string, serviceUuid: strin
   return data;
 }
 
-export async function CancelService(orderUuid: string, serviceUuid: string, token: string, reason?: string, suppressEmail: boolean = true) {
+export async function CancelService(orderUuid: string, serviceUuid: string, token: string, reason?: string, suppressEmail: boolean = true, waiveFee = false) {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
-  const payload = { ...(reason ? { reason } : {}), suppress_email: suppressEmail };
+  const payload = { ...(reason ? { reason } : {}), suppress_email: suppressEmail, waive_fee: waiveFee };
 
   const response = await fetch(`${API_URL}/orders/${orderUuid}/cancel-service/${serviceUuid}`, {
     method: "POST",

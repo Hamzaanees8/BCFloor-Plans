@@ -44,7 +44,7 @@ interface CancelOrderDialogProps {
   previewData: CancelPreviewData | null;
   mode?: "order" | "service";
   targetName?: string;
-  onConfirm: (reason?: string) => void;
+  onConfirm: (reason?: string, waiveFee?: boolean) => Promise<boolean | undefined>;
 }
 
 export default function CancelOrderDialog({
@@ -65,6 +65,10 @@ export default function CancelOrderDialog({
     appliedSettings["admin"];
 
   const [reason, setReason] = useState("");
+  const [waiveFee, setWaiveFee] = useState(false);
+  useEffect(() => {
+    if (!open) setWaiveFee(false);
+  }, [open]);
   const [showNotifyPrompt, setShowNotifyPrompt] = useState(false);
   const [targetEmailRoles, setTargetEmailRoles] = useState<RecipientRole[]>([
     "agent",
@@ -115,7 +119,9 @@ export default function CancelOrderDialog({
 
   if (!previewData) return null;
 
-  const isPast = isPastBooking(orderData, previewData.booking_datetime);
+  const isPast = mode === "service"
+    ? isPastBooking(null, previewData.booking_datetime || undefined)
+    : isPastBooking(orderData, previewData.booking_datetime || undefined);
   const hasMedia = hasMediaState || hasOrderMedia(orderData, previewData);
   const isAdmin = role === "admin";
 
@@ -134,11 +140,7 @@ export default function CancelOrderDialog({
     (!isNaN(paidAmountNum) && paidAmountNum > 0) ||
     totalPaidNum > 0;
 
-  const canCancel = isPaidOrPartiallyPaid
-    ? false
-    : isAdmin
-      ? true
-      : !isPast && previewData.can_cancel;
+  const canCancel = !isPaidOrPartiallyPaid && previewData.can_cancel && (isAdmin || !isPast);
 
   return (
     <>
@@ -289,8 +291,7 @@ export default function CancelOrderDialog({
                       <p>
                         This booking is within the{" "}
                         {previewData.threshold_hours || 24}-hour cancellation
-                        window. The applicable cancellation fee will be charged
-                        to the assigned agent.
+                        window.
                       </p>
                     </div>
                   </div>
@@ -304,6 +305,17 @@ export default function CancelOrderDialog({
                       <p>{previewData.message}</p>
                     </div>
                   </div>
+                )}
+
+                {isAdmin && previewData.cancellation_fee > 0 && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={waiveFee}
+                      onChange={(event) => setWaiveFee(event.target.checked)}
+                    />
+                    Waive the ${previewData.cancellation_fee.toFixed(2)} cancellation fee
+                  </label>
                 )}
 
                 {!isAdmin && previewData.total_paid > 0 && (
@@ -375,8 +387,9 @@ export default function CancelOrderDialog({
                 </Button>
                 <Button
                   onClick={async () => {
-                    await onConfirm(reason);
-                    setShowNotifyPrompt(true);
+                    if (await onConfirm(reason, isAdmin && waiveFee)) {
+                      setShowNotifyPrompt(true);
+                    }
                   }}
                   disabled={isLoading}
                   className="h-[38px] px-5 text-[14px] font-[400] text-white bg-red-500 hover:bg-red-600 border-0 cursor-pointer"

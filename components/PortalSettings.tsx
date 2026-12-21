@@ -463,7 +463,7 @@ const PortalSettings = React.forwardRef<
                                 {formState.allow_cancel_after_threshold ? (
                                     <div className="col-span-1">
                                         <Label htmlFor="cancellation-fee-percentage" className="text-sm font-semibold mb-2 block">
-                                            Late Cancellation Fee (%)
+                                            Late Cancellation and Reschedule Fee (%)
                                         </Label>
                                         <Input
                                             id="cancellation-fee-percentage"
@@ -477,7 +477,7 @@ const PortalSettings = React.forwardRef<
                                             style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
                                         />
                                         <p className="text-xs text-gray-500 mt-1">
-                                            Percentage of the order or service subtotal charged on a new Late Cancellation Fee invoice (0–100%).
+                                            Applies to late cancellations and agent reschedules inside the window above. Admins can waive the fee when cancelling a booking.
                                         </p>
                                     </div>
                                 ) : <div className="col-span-1" />}

@@ -41,6 +41,7 @@ import {
   isPartiallyRefunded,
   getBestTargetInvoice,
   getCancellationFeeInvoice,
+  isAppointmentFeeInvoice,
   resolveOrderInvoiceTotals,
   prepareOrderInvoicePreview,
   getServiceActualInvoicePricing,
@@ -632,6 +633,7 @@ const Page = () => {
       let list = selectedServiceId
         ? invoices.filter((inv) => {
             const isLateFee =
+              isAppointmentFeeInvoice(inv) ||
               inv.notes?.toLowerCase().includes("late fee") ||
               inv.notes?.toLowerCase().includes("late_fee") ||
               inv.type === "late_fee" ||
@@ -2178,13 +2180,9 @@ const Page = () => {
                         const hasCancellationFee = orderInvoices.some(
                           (inv) =>
                             !isVoidOrCancelled(inv.status) &&
-                            (inv.notes
-                              ?.toLowerCase()
-                              .includes("cancellation fee") ||
+                            (isAppointmentFeeInvoice(inv) ||
                               inv.items?.some((i: any) =>
-                                i.description
-                                  ?.toLowerCase()
-                                  .includes("cancellation fee"),
+                                /(?:cancellation|reschedule) fee/i.test(i.description || ""),
                               )),
                         );
 
@@ -4544,6 +4542,7 @@ const Page = () => {
                 let filteredList = selectedServiceId
                   ? invoices.filter((inv) => {
                       const isLateFee =
+                        isAppointmentFeeInvoice(inv) ||
                         inv.notes?.toLowerCase().includes("late fee") ||
                         inv.notes?.toLowerCase().includes("late_fee") ||
                         inv.type === "late_fee" ||
@@ -5694,6 +5693,7 @@ const Page = () => {
                   )}
 
                 {!isEditingInvoice &&
+                  !serviceInvoicePopup.invoice.blocked_by_cancellation &&
                   ![
                     "PAID",
                     "VOID",

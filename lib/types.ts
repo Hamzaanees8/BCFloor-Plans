@@ -377,6 +377,8 @@ export interface OrderService {
 export interface ListingOrder {
     id: number;
     uuid: string;
+    agent_id?: number | string;
+    agent?: { uuid: string };
     amount: string;
     paid_amount: string | number;
     distance: string;

@@ -9,7 +9,7 @@ import { Listings } from '@/lib/types';
 import { GetListing } from '@/app/dashboard/listings/listing';
 import { Country, State } from "country-state-city";
 import { GetOneListing, fetchMlsData } from "../../listings/listing"
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 //import AddListingDialog from './AddListingDialog';
 import { useOrderContext } from '../context/OrderContext';
 import { toast } from 'sonner';
@@ -99,7 +99,6 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         setListingsData,
         setServicesData,
         setVendorsData,
-        ordersData,
         setOrdersData,
         tempPropertyData,
         setTempPropertyData,
@@ -125,7 +124,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     const effectiveAgentId = selectedAgentId || (isAgentUser ? currentUserUuid : null);
 
     const searchParams = useSearchParams();
-    const isEdit = searchParams.get('isEdit') === 'true';
+    const params = useParams();
+    const isEdit = Boolean(params?.id) || searchParams.get('isEdit') === 'true';
     const isAgentEdit = isAgentUser && isEdit;
     const { appliedSettings } = useWhiteLabel();
     const role = (userType as string)?.toLowerCase() || (isBookNowMode ? 'agent' : 'admin');
@@ -235,6 +235,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     const [propertyLongitude, setPropertyLongitude] = useState<number | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
     const [duplicateListing, setDuplicateListing] = useState<Listings | null>(null);
+    const hasOnlyCancelledOrders = Boolean(duplicateListing?.orders?.length)
+        && duplicateListing?.orders?.every((order) => order.order_status === "Cancelled");
     const [isInitialized, setIsInitialized] = useState(false);
     const lastInitializedListingUuidRef = useRef<string | null>(null);
 
@@ -334,32 +336,13 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             return;
         }
 
-        if (id !== 'NEW' && id !== null && listingData) {
-            // Check if there is an existing order for this property (on listing.orders or ordersData)
-            const selectedList = listingData.find(l => l.uuid === id);
-            if (selectedList) {
-                const listingOrderUuid = (selectedList as any)?.orders?.[0]?.uuid;
-                const matchedOrder = ordersData?.find(o => {
-                    const orderAny = o as any;
-                    return orderAny.property?.uuid === id || (selectedList.address && o.property_address?.toLowerCase().trim() === selectedList.address.toLowerCase().trim());
-                });
-                const existingOrderUuid = listingOrderUuid || matchedOrder?.uuid;
-
-                if (existingOrderUuid) {
-                    toast.info("This property already has an order. Loading order details...");
-                    router.push(`/dashboard/orders/create/${existingOrderUuid}`);
-                    return;
-                }
-            }
-        }
-
         if (hasSelections()) {
             setPendingListingId(id);
             setIsConfirmOpen(true);
         } else {
             proceedWithListingChange(id, keepDialogOpen);
         }
-    }, [hasSelections, proceedWithListingChange, selectedListingId, ordersData, listingData, router]);
+    }, [hasSelections, proceedWithListingChange, selectedListingId]);
 
 
     const fetchAgents = useCallback(() => {
@@ -513,9 +496,6 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
     useEffect(() => {
         const currentListing = listingData.find((list) => list.uuid === selectedListingId)
         setSelectedCurrentListing(currentListing ?? null)
-        if (currentListing?.agent?.uuid) {
-            setSelectedAgentId(currentListing.agent.uuid);
-        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedListingId, listingData])
 
@@ -642,9 +622,6 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                 return;
             }
             lastInitializedListingUuidRef.current = currentListing.uuid;
-            if (currentListing.agent?.uuid) {
-                setConnectedAgent(currentListing.agent.uuid);
-            }
             setListingPrice(formatPriceWithCommas(tempPropertyData?.listing_price ?? currentListing.listing_price));
             setMls((tempPropertyData?.mls_number ?? currentListing.mls_number) || "");
             setBedrooms(tempPropertyData?.bedrooms ?? currentListing.bedrooms ?? "");
@@ -702,10 +679,10 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             );
             setIsInitialized(true);
         }
-    }, [currentListing, selectedListingId, tempPropertyData, isInitialized]);
+    }, [currentListing, selectedListingId, tempPropertyData, isInitialized, isEdit]);
     useEffect(() => {
         const shouldSyncNew = !selectedListingId && (address || squareFootage) && !isLoading && !currentListing;
-        const shouldSyncEdit = Boolean(currentListing?.uuid) && isInitialized && !isLoading;
+        const shouldSyncEdit = isEdit && Boolean(currentListing?.uuid) && isInitialized && !isLoading;
         if (shouldSyncNew || shouldSyncEdit) {
             const payload = {
                 listing_price: parsePriceToNumber(listingPrice),
@@ -736,7 +713,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
         selectedListingId, listingPrice, mls, bedrooms, bathrooms, connectedAgent,
         squareFootage, lotSize, yearConstructed, parkingSpots, propertyType,
         propertyStatus, heading, description, suite, address, city, province,
-        postalCode, country, propertyLatitude, propertyLongitude, setTempPropertyData, isLoading, currentListing, isInitialized
+        postalCode, country, propertyLatitude, propertyLongitude, setTempPropertyData, isLoading, currentListing, isInitialized, isEdit
     ]);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -827,8 +804,21 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                 longitude: propertyLongitude ?? undefined,
             };
 
-            if (currentListing?.uuid) {
-                const updatedPayload = { ...apiPayload, _method: 'PUT' };
+            if (currentListing?.uuid && !isEdit) {
+                const changed = (value: string | number | undefined, previous: string | number | null | undefined) =>
+                    String(value ?? "").trim() !== String(previous ?? "").trim();
+                setTempPropertyData({
+                    ...tempPayload,
+                    listing_price: changed(tempPayload.listing_price, currentListing.listing_price) ? tempPayload.listing_price : undefined,
+                    mls_number: changed(tempPayload.mls_number, currentListing.mls_number) ? tempPayload.mls_number : undefined,
+                    bedrooms: changed(tempPayload.bedrooms, currentListing.bedrooms) ? tempPayload.bedrooms : undefined,
+                    bathrooms: changed(tempPayload.bathrooms, currentListing.bathrooms) ? tempPayload.bathrooms : undefined,
+                    description: changed(tempPayload.description, currentListing.description) ? tempPayload.description : undefined,
+                });
+                setOpenAddListingDialog(false);
+                onSetActiveTab?.("services");
+            } else if (currentListing?.uuid) {
+                const updatedPayload = { ...apiPayload, agent_id: undefined, _method: 'PUT' };
                 await EditListings(currentListing.uuid, updatedPayload, token);
                 if (selectedListingId === currentListing.uuid) {
                     setTempPropertyData(null);
@@ -1068,7 +1058,8 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             data = data.filter((listing) => {
                 const listingAgentUuid = listing.agent?.uuid;
                 const listingAgentId = (listing.agent as any)?.id;
-                return listingAgentUuid === targetAgentId || (listingAgentId && String(listingAgentId) === String(targetAgentId));
+                return listingAgentUuid === targetAgentId || (listingAgentId && String(listingAgentId) === String(targetAgentId))
+                    || listing.orders?.some((order) => order.agent?.uuid === targetAgentId);
             });
         }
 
@@ -1080,6 +1071,10 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
             return label.includes(keyword);
         });
     }, [listingSearchValue, listingData, selectedAgentId, effectiveAgentId]);
+
+    const bookingOrders = selectedListing?.orders?.filter(
+        (order) => order.agent?.uuid === effectiveAgentId,
+    ) ?? [];
 
     return (
         <div className='pt-7 px-4 md:px-[200px] pb-[80px] font-alexandria'>
@@ -1269,7 +1264,9 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                             <p className='text-red-600 text-[14px] font-[500]'>
                                                 {currentListing?.uuid
                                                     ? "A property with this address already exists. You cannot change this property to a duplicate address."
-                                                    : "This listing already exists. Do you want to continue with that listing?"}
+                                                    : hasOnlyCancelledOrders
+                                                        ? "The previous booking was cancelled. You can make a new booking for this address."
+                                                        : "This listing already exists. Do you want to continue with that listing?"}
                                             </p>
                                             {!currentListing?.uuid ? (
                                                 <div className='flex items-center gap-3'>
@@ -1282,7 +1279,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                         }}
                                                         className='px-4 py-1.5 bg-red-600 text-white rounded-md text-[13px] font-[500] hover:bg-red-700 transition-colors'
                                                     >
-                                                        Continue with Existing Listing
+                                                        {hasOnlyCancelledOrders ? "Book This Address Again" : "Continue with Existing Listing"}
                                                     </button>
                                                 </div>
                                             ) : (
@@ -1298,7 +1295,35 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                             )}
                                         </div>
                                     )}
-                                    <Accordion
+                                    {selectedListingId && !isEdit && openAddListingDialog ? (
+                                        <form onSubmit={handleSubmit} className="grid gap-4 rounded-md border p-4 sm:grid-cols-2">
+                                            <p className="text-sm sm:col-span-2">These details update the shared listing when you place the new order.</p>
+                                            <label className="grid gap-1 text-sm">MLS Number
+                                                <Input value={mls} onChange={(event) => setMls(event.target.value)} />
+                                            </label>
+                                            <label className="grid gap-1 text-sm">Asking Price
+                                                <Input value={listingPrice} onChange={(event) => setListingPrice(event.target.value)} />
+                                            </label>
+                                            <label className="grid gap-1 text-sm">Bedrooms
+                                                <Input type="number" min={0} value={bedrooms}
+                                                    onChange={(event) => setBedrooms(event.target.value === "" ? "" : event.target.valueAsNumber)} />
+                                            </label>
+                                            <label className="grid gap-1 text-sm">Bathrooms
+                                                <Input type="number" min={0} step="any" value={bathrooms}
+                                                    onChange={(event) => setBathrooms(event.target.value === "" ? "" : event.target.valueAsNumber)} />
+                                            </label>
+                                            <label className="grid gap-1 text-sm sm:col-span-2">Description
+                                                <textarea className="min-h-24 rounded-md border p-2" value={description}
+                                                    onChange={(event) => setDescription(event.target.value)} />
+                                            </label>
+                                            <div className="flex gap-3 sm:col-span-2">
+                                                <button type="button" className="rounded border px-3 py-2 text-sm"
+                                                    onClick={() => setOpenAddListingDialog(false)}>Cancel</button>
+                                                <button type="submit" disabled={isLoading || !currentListing}
+                                                    className="rounded border px-3 py-2 text-sm font-medium">Continue to Services</button>
+                                            </div>
+                                        </form>
+                                    ) : <Accordion
                                         className={cn('w-full', isAgentEdit && 'pointer-events-none opacity-50')}
                                         type="single"
                                         collapsible
@@ -1781,7 +1806,7 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                                 </div>
                                             </AccordionContent>
                                         </AccordionItem>
-                                    </Accordion>
+                                    </Accordion>}
 
                                     {!(isBookNowMode) && (
                                         <div className='flex flex-col gap-[14px] mt-[30px] w-full'>
@@ -1915,13 +1940,19 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                     </div>
                 )}
 
+                {selectedListingId && !isEdit && !openAddListingDialog && (
+                    <button type="button" className="self-start rounded border px-4 py-2 text-sm font-medium"
+                        onClick={() => onSetActiveTab?.("services")}>
+                        Start a New Order
+                    </button>
+                )}
                 {
-                    (selectedListing?.orders?.length ?? 0) > 0 && (
+                    bookingOrders.length > 0 && (
                         <>
                             <p className="text-[14px] font-[400]" style={{ color: roleSettings.pageText }}>Listing Order History</p>
                             <div className="flex flex-col rounded-[6px] gap-y-1.5 border border-[#BBBBBB]" style={{ backgroundColor: fieldBg }}>
 
-                                {selectedListing?.orders?.map((order, idx) => {
+                                {bookingOrders.map((order, idx) => {
                                     let statusColor = "";
                                     switch (order.order_status) {
                                         case "Cancelled":
@@ -1971,6 +2002,12 @@ const Property = ({ onSetActiveTab }: { onSetActiveTab?: (tab: string) => void }
                                             >
                                                 {order.order_status}
                                             </div>
+                                            {!isEdit && order.order_status !== "Cancelled" && (
+                                                <button type="button" className="col-span-5 justify-self-start rounded border px-3 py-1 text-sm"
+                                                    onClick={() => router.push(`/dashboard/orders/create/${order.uuid}?isEdit=true`)}>
+                                                    Add Services to Order #{order.id}
+                                                </button>
+                                            )}
 
                                         </div>
                                     );

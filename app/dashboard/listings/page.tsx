@@ -162,7 +162,7 @@ const Page = () => {
   const [error, setError] = useState<boolean>(false);
   const [activeView, setActiveView] = useState("kanban"); // Default to listings (table) view
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
+  const [filterStatus, setFilterStatus] = useState("Active");
   const [filterTour, setFilterTour] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
 
@@ -413,6 +413,7 @@ const Page = () => {
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="Active">Active</SelectItem>
                 <SelectItem value="all">All Statuses</SelectItem>
                 <SelectItem value="Approval Pending">Approval Pending</SelectItem>
                 <SelectItem value="Just listed">Just listed</SelectItem>
@@ -948,11 +949,12 @@ const Page = () => {
           </Select>
         )}
 
-        <Select onValueChange={(value) => setFilterStatus(value)}>
+        <Select value={filterStatus} onValueChange={(value) => setFilterStatus(value)}>
           <SelectTrigger className="w-full h-[38px] bg-white">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
+            <SelectItem value="Active">Active</SelectItem>
             <SelectItem value="all">All Statuses</SelectItem>
             <SelectItem value="Approval Pending">Approval Pending</SelectItem>
             <SelectItem value="Just listed">Just listed</SelectItem>

@@ -468,7 +468,7 @@ const Page = () => {
         return false;
     };
 
-    const handleCancelFromList = async () => {
+    const handleCancelFromList = async (reason?: string, waiveFee?: boolean) => {
         if (!orderToCancel) return;
         const token = localStorage.getItem('token') || '';
         const statusUpper = (orderToCancel.payment_status || "").toUpperCase().trim();
@@ -485,7 +485,7 @@ const Page = () => {
         }
         setIsCancelLoading(true);
         try {
-            await CancelOrder(orderToCancel.uuid, token);
+            await CancelOrder(orderToCancel.uuid, token, reason, true, waiveFee);
             toast.success('Order cancelled successfully');
 
 
@@ -496,6 +496,7 @@ const Page = () => {
                         : o
                 )
             );
+            return true;
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Failed to cancel order');
         } finally {
@@ -762,32 +763,19 @@ const Page = () => {
                             try {
                                 const res = await PreviewCancelOrder(order.uuid, token);
                                 setCancelPreviewData(res.data);
-                            } catch {
-                                setCancelPreviewData({
-                                    order_uuid: order.uuid,
-                                    can_cancel: true,
-                                    is_free: false,
-                                    cancellation_fee: 0,
-                                    total_paid: parseFloat(order.paid_amount || "0"),
-                                    expected_refund: 0,
-                                    threshold_hours: 0,
-                                    fee_percentage: 0,
-                                    booking_datetime: order.slots?.[0]?.date || new Date().toISOString(),
-                                    deadline: "",
-                                    timezone: "",
-                                    message: "Cancellation for past booking",
-                                });
+                              setShowCancelDialog(true);
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Failed to preview order cancellation");
                             } finally {
-                                setIsCancelLoading(false);
-                                setShowCancelDialog(true);
+                              setIsCancelLoading(false);
                             }
                         },
                     }] : []),
-                    {
+                    ...(userType === "admin" ? [{
                         label: "Delete",
                         onClick: () => handleDelete(row.original.uuid ?? ""),
                         confirm1: true,
-                    }
+                    }] : []),
                 ];
 
                 return (

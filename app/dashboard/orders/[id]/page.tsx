@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import {
   Accordion,
   AccordionContent,
@@ -64,7 +64,7 @@ import { resolveServicePrice } from "@/lib/pricingUtils";
 // import OrderDetailView from "../../calendar/components/OrderDetailView";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
 import { GetInvoicesByOrder, PayInvoiceWithStripe, UpdateInvoice } from "../../invoice/invoice_api";
-import { isVoidOrCancelled } from "../../billing/billing";
+import { isAppointmentFeeInvoice, isVoidOrCancelled } from "../../billing/billing";
 import { isRenewalInvoice } from "../../invoice/invoice_utils";
 import InvoiceDocument from "../../invoice/components/InvoiceDocument";
 import RefundModal from "../../invoice/components/RefundModal";
@@ -895,7 +895,7 @@ function Page() {
       setIsLoading(false);
     }
   };
-  const handleCancelOrder = async (reason?: string) => {
+  const handleCancelOrder = async (reason?: string, waiveFee?: boolean) => {
     const token = localStorage.getItem("token");
     if (!token || !orderData) return;
     const statusUpper = (orderData.payment_status || "").toUpperCase().trim();
@@ -912,10 +912,11 @@ function Page() {
     }
     setIsCancelLoading(true);
     try {
-      await CancelOrder(orderData.uuid, token, reason);
+      await CancelOrder(orderData.uuid, token, reason, true, waiveFee);
       toast.success("Order cancelled successfully");
       setOrder_status("Cancelled");
       refreshOrders();
+      return true;
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to cancel order"
@@ -934,24 +935,11 @@ function Page() {
     try {
       const data = await PreviewCancelOrder(orderData.uuid, token);
       setCancelPreviewData(data.data);
-    } catch {
-      setCancelPreviewData({
-        order_uuid: orderData.uuid,
-        can_cancel: true,
-        is_free: false,
-        cancellation_fee: 0,
-        total_paid: parseFloat(orderData.paid_amount || "0"),
-        expected_refund: 0,
-        threshold_hours: 0,
-        fee_percentage: 0,
-        booking_datetime: orderData.slots?.[0]?.date || new Date().toISOString(),
-        deadline: "",
-        timezone: "",
-        message: "Cancellation for past booking",
-      });
+      setShowCancelDialog(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to preview order cancellation");
     } finally {
       setIsCancelLoading(false);
-      setShowCancelDialog(true);
     }
   };
 
@@ -965,29 +953,15 @@ function Page() {
     try {
       const data = await PreviewCancelService(orderData.uuid, serviceUuid, token);
       setCancelServicePreviewData(data.data);
-    } catch {
-      setCancelServicePreviewData({
-        order_uuid: orderData.uuid,
-        service_uuid: serviceUuid,
-        can_cancel: true,
-        is_free: false,
-        cancellation_fee: 0,
-        total_paid: parseFloat(orderData.paid_amount || "0"),
-        expected_refund: 0,
-        threshold_hours: 0,
-        fee_percentage: 0,
-        booking_datetime: orderData.slots?.[0]?.date || new Date().toISOString(),
-        deadline: "",
-        timezone: "",
-        message: "Cancellation for past service",
-      });
+      setShowCancelServiceDialog(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to preview service cancellation");
     } finally {
       setIsCancelServiceLoading(false);
-      setShowCancelServiceDialog(true);
     }
   };
 
-  const handleCancelService = async (reason?: string) => {
+  const handleCancelService = async (reason?: string, waiveFee?: boolean) => {
     const token = localStorage.getItem("token");
     if (!token || !orderData || !cancelTargetService) return;
     const statusUpper = (orderData.payment_status || "").toUpperCase().trim();
@@ -1005,9 +979,10 @@ function Page() {
     
     setIsCancelServiceLoading(true);
     try {
-      await CancelService(orderData.uuid, cancelTargetService.uuid, token, reason);
+      await CancelService(orderData.uuid, cancelTargetService.uuid, token, reason, true, waiveFee);
       toast.success("Service cancelled successfully");
       refreshOrders();
+      return true;
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to cancel service"
@@ -1072,6 +1047,8 @@ function Page() {
   const showCancelButton =
     !!orderData &&
     orderData.order_status !== "Cancelled" &&
+    orderData.order_status !== "Completed" &&
+    !orderData.services?.some((service) => service.is_completed) &&
     (userType === "admin" || (userType === "agent" && !isPast));
 
   return (
@@ -1373,7 +1350,9 @@ function Page() {
                             <SelectItem value="Pending">Pending</SelectItem>
                             <SelectItem value="Completed">Completed</SelectItem>
                             <SelectItem value="On Hold">On Hold</SelectItem>
-                            <SelectItem value="Cancelled">Cancelled</SelectItem>
+                            {orderData?.order_status === "Cancelled" && (
+                              <SelectItem value="Cancelled" disabled>Cancelled</SelectItem>
+                            )}
                           </SelectContent>
                         </Select>
                       </div>
@@ -1885,7 +1864,16 @@ function Page() {
                         ? (service as any).add_ons
                         : [];
 
-                      const canCancel = showCancelButton && !isCancelled;
+                      const serviceSlots = orderData.slots?.filter(
+                        (slot) => slot.service_id === service.service_id,
+                      );
+                      const canCancel =
+                        !isCancelled &&
+                        !service.is_completed &&
+                        orderData.order_status !== "Cancelled" &&
+                        orderData.order_status !== "Completed" &&
+                        (userType === "admin" ||
+                          (userType === "agent" && !isPastBooking({ slots: serviceSlots })));
                       const canRemove =
                         userType === "admin" &&
                         !isPaid &&
@@ -1994,25 +1982,30 @@ function Page() {
                     })}
                   </div>
                   {userType !== "vendor" && (() => {
-                    const primaryInvoice = invoices.find((inv) =>
+                    const orderCancelled = orderData?.order_status === "Cancelled";
+                    const activeInvoices = orderCancelled ? [] : invoices.filter(
+                      (inv) => !isVoidOrCancelled(inv.status) && !isRenewalInvoice(inv) && !isAppointmentFeeInvoice(inv),
+                    );
+                    const primaryInvoice = activeInvoices.find((inv) =>
                       (inv.notes?.toLowerCase().includes("consolidated") || inv.notes?.toLowerCase().includes("add-on service invoice")) &&
                       (inv.agent_type === "primary" || (!inv.split_details && inv.agent_type !== "co-agent"))
-                    ) || invoices.find((inv) =>
+                    ) || activeInvoices.find((inv) =>
                       inv.notes?.toLowerCase().includes("consolidated") || inv.notes?.toLowerCase().includes("add-on service invoice")
-                    ) || invoices.find((inv) =>
+                    ) || activeInvoices.find((inv) =>
                       !inv.notes?.toLowerCase().includes("service invoice") &&
                       (inv.agent_type === "primary" || (inv.agent && !inv.split_details))
-                    ) || invoices[0];
+                    ) || activeInvoices[0];
                     const taxRate = parseFloat(primaryInvoice?.tax_rate || "0");
 
                     // Calculate subtotal from services (actual catalog / booking prices, excluding cancelled)
-                    const subtotal =
+                    const subtotal = orderCancelled ? 0 : (
                       orderData?.services
                         ?.filter((s: any) => s.status !== "cancelled")
                         ?.reduce(
                           (sum, s) => sum + getOriginalPrice(s),
                           0,
-                        ) || 0;
+                        ) || 0
+                    );
 
                     // Calculate total discount from orderData.totals array or applied package
                     const totalDiscount =
@@ -2033,7 +2026,7 @@ function Page() {
 
                     const hasCoAgentSplits =
                       Boolean(orderData?.split_invoice) ||
-                      invoices.some(
+                      activeInvoices.some(
                         (inv: any) =>
                           inv.agent_type === "co-agent" ||
                           inv.agent_type === "co_agent" ||
@@ -2042,8 +2035,7 @@ function Page() {
                       );
 
                     const combinedTax = hasCoAgentSplits
-                      ? invoices
-                          .filter((inv) => !isVoidOrCancelled(inv.status) && !isRenewalInvoice(inv))
+                      ? activeInvoices
                           .reduce((sum, inv) => sum + parseFloat(inv.tax_amount || "0"), 0)
                       : 0;
 
@@ -2065,7 +2057,7 @@ function Page() {
                     const netPaid = Math.max(0, paidAmount - refundedAmount);
 
                     // Calculate balance due
-                    const balanceDue = grandTotal - netPaid;
+                    const balanceDue = orderCancelled ? 0 : grandTotal - netPaid;
 
                     return (
                       <>

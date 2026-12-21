@@ -37,7 +37,6 @@ import {
   GetOneOrder,
   GetVendors,
   OrderPayload,
-  CreateListings,
   EditListings,
 } from "../orders";
 import { isServiceRequiringTravel } from "../utils/serviceTimeUtils";
@@ -87,7 +86,6 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     isSplitInvoice,
     selectedAgentId,
     selectedListingId,
-    setSelectedListingId,
     selectedCurrentListing,
     setSelectedCurrentListing,
     agentNotes,
@@ -110,7 +108,6 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     setIsLoading,
     activePackage,
     tempPropertyData,
-    setTempPropertyData,
     servicesData: services,
     listingsData,
     isBookNowMode,
@@ -598,26 +595,9 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
         }
       }
 
-      let propertyId = selectedListingId;
+      const propertyId = selectedListingId;
 
-      if (!propertyId && tempPropertyData) {
-        const listingPayload = {
-          ...tempPropertyData,
-          agent_id: tempPropertyData.agent_id || finalAgentId,
-        };
-        const listingResponse = await CreateListings(listingPayload, token);
-        if (listingResponse?.data?.uuid) {
-          propertyId = listingResponse.data.uuid;
-          setSelectedListingId(listingResponse.data.uuid);
-          if (setSelectedCurrentListing && listingResponse.data) {
-            setSelectedCurrentListing(listingResponse.data);
-          }
-          setTempPropertyData(null);
-        } else {
-          toast.error("Failed to create property");
-          throw new Error("Failed to create property");
-        }
-      } else if (propertyId && tempPropertyData && userId) {
+      if (propertyId && tempPropertyData && userId) {
         const baseline = (selectedCurrentListing || orderData?.property) as Record<string, any> | undefined;
         const normalizeVal = (val: unknown) =>
           val === undefined || val === null ? "" : String(val).trim();
@@ -645,7 +625,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
         if (propertyChanged) {
           const editListingPayload = {
             ...tempPropertyData,
-            agent_id: tempPropertyData.agent_id || finalAgentId,
+            agent_id: undefined,
             _method: "PUT",
           };
           const editListingResponse = await EditListings(
@@ -662,6 +642,30 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
       const payload: OrderPayload = {
         agent_id: finalAgentId,
         property_id: propertyId ?? "",
+        ...(!userId && tempPropertyData && {
+          booking_property: {
+            address: tempPropertyData.address,
+            suite: tempPropertyData.suite,
+            city: tempPropertyData.city,
+            province: tempPropertyData.province,
+            country: tempPropertyData.country,
+            postal_code: tempPropertyData.postal_code,
+            listing_price: tempPropertyData.listing_price,
+            mls_number: propertyId ? tempPropertyData.mls_number : tempPropertyData.mls_number || undefined,
+            bedrooms: tempPropertyData.bedrooms,
+            bathrooms: tempPropertyData.bathrooms,
+            description: propertyId ? tempPropertyData.description : tempPropertyData.description || undefined,
+            square_footage: tempPropertyData.square_footage,
+            lot_size: tempPropertyData.lot_size,
+            year_constructed: tempPropertyData.year_constructed,
+            parking_spots: tempPropertyData.parking_spots,
+            property_type: tempPropertyData.property_type,
+            property_status: tempPropertyData.property_status,
+            heading: tempPropertyData.heading,
+            latitude: tempPropertyData.latitude,
+            longitude: tempPropertyData.longitude,
+          },
+        }),
         amount: total,
         order_status: "Processing",
         payment_status: "UNPAID",

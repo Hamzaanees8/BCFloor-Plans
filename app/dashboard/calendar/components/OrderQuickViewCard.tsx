@@ -169,30 +169,15 @@ export default function OrderQuickViewCard({
         token,
       );
       setCancelServicePreviewData(data.data);
-    } catch {
-      setCancelServicePreviewData({
-        order_uuid: CurrentOrder.uuid,
-        service_uuid: serviceOptions.uuid,
-        can_cancel: true,
-        is_free: false,
-        cancellation_fee: 0,
-        total_paid: parseFloat(CurrentOrder.paid_amount || "0"),
-        expected_refund: 0,
-        threshold_hours: 0,
-        fee_percentage: 0,
-        booking_datetime:
-          CurrentOrder.slots?.[0]?.date || new Date().toISOString(),
-        deadline: "",
-        timezone: "",
-        message: "Cancellation for past service",
-      });
+      setShowCancelServiceDialog(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to preview service cancellation");
     } finally {
       setIsCancelServiceLoading(false);
-      setShowCancelServiceDialog(true);
     }
   };
 
-  const handleCancelService = async (reason?: string) => {
+  const handleCancelService = async (reason?: string, waiveFee?: boolean) => {
     const token = localStorage.getItem("token");
     if (!token || !CurrentOrder || !cancelTargetService) return;
     const statusUpper = (CurrentOrder.payment_status || "")
@@ -219,11 +204,14 @@ export default function OrderQuickViewCard({
         cancelTargetService.uuid,
         token,
         reason,
+        true,
+        waiveFee,
       );
       toast.success("Service cancelled successfully");
       if (refreshOrders) {
         refreshOrders();
       }
+      return true;
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to cancel service",

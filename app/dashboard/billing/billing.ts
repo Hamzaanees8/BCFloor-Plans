@@ -294,9 +294,11 @@ export function computeSplitOrderInvoiceTotals(orderInvoices: any[]): {
 }
 
 export const isLateCancellationFeeInvoice = (inv?: any): boolean => {
-  if (!inv) return false;
-  return String(inv.notes || "").toLowerCase().includes("late cancellation fee");
+  return /late cancellation fee/i.test(String(inv?.notes || ""));
 };
+
+export const isAppointmentFeeInvoice = (inv?: any): boolean =>
+  isLateCancellationFeeInvoice(inv) || /late reschedule fee/i.test(String(inv?.notes || ""));
 
 export function resolveOrderInvoiceTotals(
   invoicesList: any[],
@@ -312,10 +314,10 @@ export function resolveOrderInvoiceTotals(
     (inv: any) => !isVoidOrCancelled(inv?.status) && !isRenewalInvoice(inv),
   );
   const lateFeeInvoices = activeInvoices.filter((inv: any) =>
-    isLateCancellationFeeInvoice(inv),
+    isAppointmentFeeInvoice(inv),
   );
   const regularInvoices = activeInvoices.filter(
-    (inv: any) => !isLateCancellationFeeInvoice(inv),
+    (inv: any) => !isAppointmentFeeInvoice(inv),
   );
 
   const feeSubtotal = lateFeeInvoices.reduce(
@@ -346,7 +348,7 @@ export function resolveOrderInvoiceTotals(
           !inv.split_details ||
           inv.agent_type !== "co-agent"),
     ) ||
-    (fallbackTargetInvoice && !isLateCancellationFeeInvoice(fallbackTargetInvoice)
+    (fallbackTargetInvoice && !isAppointmentFeeInvoice(fallbackTargetInvoice)
       ? fallbackTargetInvoice
       : null) ||
     regularInvoices.find(
@@ -529,7 +531,7 @@ export function getBestTargetInvoice(
   if (serviceUuid || serviceId != null) {
     const serviceInvoices = effectiveInvoices.filter(
       (inv: any) =>
-        !isLateCancellationFeeInvoice(inv) &&
+        !isAppointmentFeeInvoice(inv) &&
         inv.items?.some((i: any) => {
         const sUuid = i.order_service?.uuid || i.orderService?.uuid || i.order_service_uuid;
         const sId = i.order_service_id || i.order_service?.id || i.orderService?.id;
@@ -650,8 +652,8 @@ export function getBestTargetInvoice(
 
   // Priority 2: Cancellation fee invoice
   const cancellation = pool.find((inv: any) => 
-    inv.notes?.toLowerCase().includes("cancellation fee") || 
-    inv.items?.some((i: any) => i.description?.toLowerCase().includes("cancellation fee"))
+    isAppointmentFeeInvoice(inv) ||
+    inv.items?.some((i: any) => /(?:cancellation|reschedule) fee/i.test(i.description || ""))
   );
   if (cancellation) return cancellation;
 

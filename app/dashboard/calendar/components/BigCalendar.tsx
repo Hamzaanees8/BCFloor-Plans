@@ -1234,29 +1234,15 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 token
             );
             setCancelServicePreviewData(data.data);
-        } catch {
-            setCancelServicePreviewData({
-                order_uuid: currentOrder.uuid,
-                service_uuid: globalService.uuid || '',
-                can_cancel: true,
-                is_free: true,
-                cancellation_fee: 0,
-                total_paid: 0,
-                expected_refund: 0,
-                threshold_hours: 24,
-                fee_percentage: 0,
-                booking_datetime: dayjs(currentOrder.created_at).toISOString(),
-                deadline: dayjs().toISOString(),
-                timezone: "America/Vancouver",
-                message: "Cancellation for past service",
-            });
+          setShowCancelServiceDialog(true);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Failed to preview service cancellation");
         } finally {
-            setIsCancelServiceLoading(false);
-            setShowCancelServiceDialog(true);
+          setIsCancelServiceLoading(false);
         }
     };
 
-    const handleCancelService = async (reason?: string) => {
+    const handleCancelService = async (reason?: string, waiveFee?: boolean) => {
         const token = localStorage.getItem("token") || "";
         if (!token || !cancelTargetOrder || !cancelTargetService) return;
 
@@ -1266,11 +1252,14 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 cancelTargetOrder.uuid,
                 cancelTargetService.uuid,
                 token,
-                reason
+                reason,
+                true,
+                waiveFee
             );
             toast.success("Service cancelled successfully");
 
             refreshOrders();
+            return true;
         } catch (err) {
             toast.error(
                 err instanceof Error ? err.message : "Failed to cancel service"

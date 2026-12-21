@@ -278,11 +278,11 @@ export default function OrderTable({ OrderData, onDelete, onQuickView1, loading,
                         },
                     },
 
-                    {
+                    ...(userType === "admin" ? [{
                         label: "Delete",
                         onClick: () => onDelete(row.original.uuid ?? ""),
                         confirm1: true,
-                    }
+                    }] : []),
                 ];
 
                 return (
