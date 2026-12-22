@@ -43,9 +43,20 @@ const PortalSettings = React.forwardRef<
         finished_areas_enable_allowance?: boolean;
         cancellation_threshold_hours?: number | string;
         cancellation_fee_percentage?: number | string;
+        cancellation_fee_type: "percentage" | "amount";
+        cancellation_fee_amount?: number | string;
         allow_cancel_after_threshold: boolean;
+        allow_reschedule_after_threshold: boolean;
+        reschedule_threshold_hours?: number | string;
+        reschedule_fee_type: "percentage" | "amount";
+        reschedule_fee_percentage?: number | string;
+        reschedule_fee_amount?: number | string;
+        allow_vendors_edit_commute_settings: boolean;
         default_commute_minutes?: number | string;
         max_commute_minutes?: number | string;
+        restrict_booking_commute: boolean;
+        default_home_commute_minutes?: number | string;
+        max_home_commute_minutes?: number | string;
         restrict_home_commute: boolean;
     }>({
         disable_next_day_booking: false,
@@ -65,10 +76,21 @@ const PortalSettings = React.forwardRef<
         finished_areas_enable_allowance: false,
         cancellation_threshold_hours: 24,
         cancellation_fee_percentage: 25,
+        cancellation_fee_type: "percentage",
+        cancellation_fee_amount: 25,
         allow_cancel_after_threshold: true,
-        default_commute_minutes: "",
-        max_commute_minutes: "",
-        restrict_home_commute: false,
+        allow_reschedule_after_threshold: true,
+        reschedule_threshold_hours: 24,
+        reschedule_fee_type: "percentage",
+        reschedule_fee_percentage: 25,
+        reschedule_fee_amount: 25,
+        allow_vendors_edit_commute_settings: false,
+        default_commute_minutes: 60,
+        max_commute_minutes: 120,
+        restrict_booking_commute: true,
+        default_home_commute_minutes: 60,
+        max_home_commute_minutes: 120,
+        restrict_home_commute: true,
     });
 
     // Area states
@@ -115,10 +137,21 @@ const PortalSettings = React.forwardRef<
                         finished_areas_enable_allowance: settings.finished_areas_enable_allowance ?? false,
                         cancellation_threshold_hours: settings.cancellation_threshold_hours ?? 24,
                         cancellation_fee_percentage: settings.cancellation_fee_percentage ?? 25,
+                        cancellation_fee_type: settings.cancellation_fee_type === "amount" ? "amount" : "percentage",
+                        cancellation_fee_amount: settings.cancellation_fee_amount ?? settings.cancellation_fee_percentage ?? 25,
                         allow_cancel_after_threshold: settings.allow_cancel_after_threshold ?? true,
-                        default_commute_minutes: settings.default_commute_minutes ?? "",
-                        max_commute_minutes: settings.max_commute_minutes ?? "",
-                        restrict_home_commute: settings.restrict_home_commute ?? false,
+                        allow_reschedule_after_threshold: settings.allow_reschedule_after_threshold ?? true,
+                        reschedule_threshold_hours: settings.reschedule_threshold_hours ?? settings.cancellation_threshold_hours ?? 24,
+                        reschedule_fee_type: settings.reschedule_fee_type === "amount" ? "amount" : "percentage",
+                        reschedule_fee_percentage: settings.reschedule_fee_percentage ?? settings.cancellation_fee_percentage ?? 25,
+                        reschedule_fee_amount: settings.reschedule_fee_amount ?? settings.reschedule_fee_percentage ?? settings.cancellation_fee_percentage ?? 25,
+                        allow_vendors_edit_commute_settings: settings.allow_vendors_edit_commute_settings ?? false,
+                        default_commute_minutes: settings.default_commute_minutes ?? 60,
+                        max_commute_minutes: settings.max_commute_minutes ?? 120,
+                        restrict_booking_commute: settings.restrict_booking_commute ?? true,
+                        default_home_commute_minutes: settings.default_home_commute_minutes ?? settings.default_commute_minutes ?? 60,
+                        max_home_commute_minutes: settings.max_home_commute_minutes ?? settings.max_commute_minutes ?? 120,
+                        restrict_home_commute: settings.restrict_home_commute ?? true,
                     });
                 }
             })
@@ -139,13 +172,27 @@ const PortalSettings = React.forwardRef<
         const parsedMaxCommute = formState.max_commute_minutes !== "" && formState.max_commute_minutes !== undefined
             ? Math.round(Number(formState.max_commute_minutes))
             : null;
+        const parsedDefaultHomeCommute = formState.default_home_commute_minutes !== "" && formState.default_home_commute_minutes !== undefined
+            ? Math.round(Number(formState.default_home_commute_minutes))
+            : null;
+        const parsedMaxHomeCommute = formState.max_home_commute_minutes !== "" && formState.max_home_commute_minutes !== undefined
+            ? Math.round(Number(formState.max_home_commute_minutes))
+            : null;
 
         if (
             parsedDefaultCommute !== null &&
             parsedMaxCommute !== null &&
             parsedDefaultCommute > parsedMaxCommute
         ) {
-            toast.error("Default commute time cannot exceed maximum commute time.");
+            toast.error("Default booking-to-booking commute time cannot exceed maximum booking-to-booking commute time.");
+            return;
+        }
+        if (
+            parsedDefaultHomeCommute !== null &&
+            parsedMaxHomeCommute !== null &&
+            parsedDefaultHomeCommute > parsedMaxHomeCommute
+        ) {
+            toast.error("Default home commute time cannot exceed maximum home commute time.");
             return;
         }
 
@@ -168,10 +215,29 @@ const PortalSettings = React.forwardRef<
                 finished_areas_rate_per_sq_ft: Number(formState.finished_areas_rate_per_sq_ft || 0),
                 finished_areas_enable_allowance: Boolean(formState.finished_areas_enable_allowance),
                 cancellation_threshold_hours: Math.max(0, Math.min(720, Math.round(Number(formState.cancellation_threshold_hours ?? 24)))),
-                cancellation_fee_percentage: Math.max(0, Math.min(100, Number(formState.cancellation_fee_percentage ?? 25))),
+                cancellation_fee_type: formState.cancellation_fee_type,
+                cancellation_fee_percentage: formState.cancellation_fee_type === "percentage"
+                    ? Math.max(0, Math.min(100, Number(formState.cancellation_fee_amount ?? formState.cancellation_fee_percentage ?? 25)))
+                    : Number(formState.cancellation_fee_percentage ?? 25),
+                cancellation_fee_amount: formState.cancellation_fee_type === "amount"
+                    ? Math.max(0, Number(formState.cancellation_fee_amount ?? 0))
+                    : Math.max(0, Math.min(100, Number(formState.cancellation_fee_amount ?? formState.cancellation_fee_percentage ?? 25))),
                 allow_cancel_after_threshold: Boolean(formState.allow_cancel_after_threshold),
+                allow_reschedule_after_threshold: Boolean(formState.allow_reschedule_after_threshold),
+                reschedule_threshold_hours: Math.max(0, Math.min(720, Math.round(Number(formState.reschedule_threshold_hours ?? 24)))),
+                reschedule_fee_type: formState.reschedule_fee_type,
+                reschedule_fee_percentage: formState.reschedule_fee_type === "percentage"
+                    ? Math.max(0, Math.min(100, Number(formState.reschedule_fee_amount ?? formState.reschedule_fee_percentage ?? 25)))
+                    : Number(formState.reschedule_fee_percentage ?? 25),
+                reschedule_fee_amount: formState.reschedule_fee_type === "amount"
+                    ? Math.max(0, Number(formState.reschedule_fee_amount ?? 0))
+                    : Math.max(0, Math.min(100, Number(formState.reschedule_fee_amount ?? formState.reschedule_fee_percentage ?? 25))),
+                allow_vendors_edit_commute_settings: Boolean(formState.allow_vendors_edit_commute_settings),
                 default_commute_minutes: parsedDefaultCommute && parsedDefaultCommute > 0 ? parsedDefaultCommute : null,
                 max_commute_minutes: parsedMaxCommute && parsedMaxCommute > 0 ? parsedMaxCommute : null,
+                restrict_booking_commute: Boolean(formState.restrict_booking_commute),
+                default_home_commute_minutes: parsedDefaultHomeCommute && parsedDefaultHomeCommute > 0 ? parsedDefaultHomeCommute : null,
+                max_home_commute_minutes: parsedMaxHomeCommute && parsedMaxHomeCommute > 0 ? parsedMaxHomeCommute : null,
                 restrict_home_commute: Boolean(formState.restrict_home_commute),
             });
 
@@ -343,8 +409,36 @@ const PortalSettings = React.forwardRef<
                                     </div>
                                 ) : <div className="col-span-1" />}
 
-                                {/* Restrict Home Commute */}
+                                {/* ── VENDOR TRAVEL & COMMUTE SETTINGS (7 fields) ── */}
+                                <div className="col-span-1 md:col-span-2 pt-2 pb-2 border-b border-[#BBBBBB]/60">
+                                    <p className="text-sm font-semibold uppercase tracking-wide text-[#424242]">
+                                        Vendor Travel Settings
+                                    </p>
+                                </div>
+
+                                {/* 1. Allow Vendors to View/Edit Commute Settings */}
                                 <div className="col-span-1 md:col-span-2 flex flex-col gap-1">
+                                    <div className="flex items-center gap-3">
+                                        <Switch
+                                            id="org-allow-vendors-edit-commute"
+                                            checked={formState.allow_vendors_edit_commute_settings}
+                                            onCheckedChange={(val) => setFormState(prev => ({ ...prev, allow_vendors_edit_commute_settings: val }))}
+                                            className="data-[state=unchecked]:bg-red-500 data-[state=checked]:bg-[#6BAE41]"
+                                        />
+                                        <Label htmlFor="org-allow-vendors-edit-commute" className="cursor-pointer font-medium text-sm">
+                                            Allow vendors to view and edit travel / commute settings
+                                        </Label>
+                                    </div>
+                                    <p className="text-xs text-gray-500 ml-11">
+                                        When turned off, travel settings are hidden from the vendor portal and default to the organization values below. Admins can still edit them per vendor with an &ldquo;Admin Only&rdquo; badge.
+                                    </p>
+                                </div>
+
+                                {/* 2. Home-to-Booking Travel (3 fields) */}
+                                <div className="col-span-1 md:col-span-2 flex flex-col gap-1 pt-2">
+                                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                                        Travel From Home to Booking
+                                    </p>
                                     <div className="flex items-center gap-3">
                                         <Switch
                                             id="org-restrict-home-commute"
@@ -357,14 +451,75 @@ const PortalSettings = React.forwardRef<
                                         </Label>
                                     </div>
                                     <p className="text-xs text-gray-500 ml-11">
-                                        When enabled, vendors whose travel from home to the property exceeds the commute time limit are hidden on the scheduling screen unless Schedule Override is turned on.
+                                        When enabled, vendors whose travel from home to the property exceeds the home commute limit are hidden on the scheduling screen unless Schedule Override is turned on.
                                     </p>
                                 </div>
 
-                                {/* Default Vendor Commute Time */}
+                                {/* Default Home Commute Time */}
+                                <div className="col-span-1">
+                                    <Label htmlFor="default-home-commute-minutes" className="text-sm font-semibold mb-2 block">
+                                        Default Home Commute Time (Minutes)
+                                    </Label>
+                                    <Input
+                                        id="default-home-commute-minutes"
+                                        type="number"
+                                        min={1}
+                                        placeholder="e.g. 60"
+                                        value={formState.default_home_commute_minutes ?? ""}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, default_home_commute_minutes: e.target.value }))}
+                                        className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                        style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Applied for travel from home when a vendor has not set their own home commute time.
+                                    </p>
+                                </div>
+
+                                {/* Max Allowed Home Commute Time */}
+                                <div className="col-span-1">
+                                    <Label htmlFor="max-home-commute-minutes" className="text-sm font-semibold mb-2 block">
+                                        Maximum Allowed Home Commute Time (Minutes)
+                                    </Label>
+                                    <Input
+                                        id="max-home-commute-minutes"
+                                        type="number"
+                                        min={1}
+                                        placeholder="No limit"
+                                        value={formState.max_home_commute_minutes ?? ""}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, max_home_commute_minutes: e.target.value }))}
+                                        className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                        style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        No vendor in this organization can set a home commute time higher than this limit.
+                                    </p>
+                                </div>
+
+                                {/* 3. Booking-to-Booking Travel (3 fields) */}
+                                <div className="col-span-1 md:col-span-2 flex flex-col gap-1 pt-2">
+                                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                                        Travel From Booking to Booking
+                                    </p>
+                                    <div className="flex items-center gap-3">
+                                        <Switch
+                                            id="org-restrict-booking-commute"
+                                            checked={formState.restrict_booking_commute}
+                                            onCheckedChange={(val) => setFormState(prev => ({ ...prev, restrict_booking_commute: val }))}
+                                            className="data-[state=unchecked]:bg-red-500 data-[state=checked]:bg-[#6BAE41]"
+                                        />
+                                        <Label htmlFor="org-restrict-booking-commute" className="cursor-pointer font-medium text-sm">
+                                            Restrict vendor travel between bookings within commute time
+                                        </Label>
+                                    </div>
+                                    <p className="text-xs text-gray-500 ml-11">
+                                        When enabled, consecutive bookings whose travel time exceeds the booking-to-booking commute limit are blocked unless Schedule Override is turned on.
+                                    </p>
+                                </div>
+
+                                {/* Default Vendor Commute Time (Booking to Booking) */}
                                 <div className="col-span-1">
                                     <Label htmlFor="default-commute-minutes" className="text-sm font-semibold mb-2 block">
-                                        Default Vendor Commute Time (Minutes)
+                                        Default Booking-to-Booking Commute Time (Minutes)
                                     </Label>
                                     <Input
                                         id="default-commute-minutes"
@@ -377,14 +532,14 @@ const PortalSettings = React.forwardRef<
                                         style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
                                     />
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Applied when a vendor has not set their own commute time.
+                                        Applied for travel between bookings when a vendor has not set their own commute time.
                                     </p>
                                 </div>
 
-                                {/* Max Allowed Vendor Commute Time */}
+                                {/* Max Allowed Vendor Commute Time (Booking to Booking) */}
                                 <div className="col-span-1">
                                     <Label htmlFor="max-commute-minutes" className="text-sm font-semibold mb-2 block">
-                                        Maximum Allowed Commute Time (Minutes)
+                                        Maximum Allowed Booking-to-Booking Commute Time (Minutes)
                                     </Label>
                                     <Input
                                         id="max-commute-minutes"
@@ -397,7 +552,7 @@ const PortalSettings = React.forwardRef<
                                         style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
                                     />
                                     <p className="text-xs text-gray-500 mt-1">
-                                        No vendor in this organization can set a commute time higher than this limit.
+                                        No vendor in this organization can set a booking-to-booking commute time higher than this limit.
                                     </p>
                                 </div>
                             </fieldset>
@@ -416,11 +571,16 @@ const PortalSettings = React.forwardRef<
                             backgroundColor: `var(--${userType}-page-bg, #E4E4E4)`,
                         }}
                     >
-                        <p>CANCELLATION POLICY</p>
+                        <p>CANCELLATION & RESCHEDULE POLICY</p>
                     </AccordionTrigger>
                     <AccordionContent className="rounded-b-lg pb-0">
                         <div className="w-full px-6 py-6 shadow-sm font-alexandria" style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}>
                             <fieldset disabled={isSaving} className="grid grid-cols-1 md:grid-cols-2 gap-6 text-[#424242]">
+                                {/* ── CANCELLATION SETTINGS ── */}
+                                <div className="col-span-1 md:col-span-2 pb-2 border-b border-[#BBBBBB]/60">
+                                    <p className="text-sm font-semibold uppercase tracking-wide text-[#424242]">Cancellation Settings</p>
+                                </div>
+
                                 {/* Allow Cancellation After Threshold */}
                                 <div className="col-span-1 md:col-span-2 flex flex-col gap-1">
                                     <div className="flex items-center gap-3">
@@ -435,7 +595,7 @@ const PortalSettings = React.forwardRef<
                                         </Label>
                                     </div>
                                     <p className="text-xs text-gray-500 ml-11">
-                                        When enabled, cancellations inside the threshold window are allowed and billed a separate Late Cancellation Fee invoice (or deducted from refunds). When disabled, cancellations are blocked once the window starts.
+                                        When enabled, cancellations inside the threshold window are allowed and billed a Late Cancellation Fee invoice (mirrored on the main invoice) or deducted from refunds. When disabled, cancellations are blocked once the window starts.
                                     </p>
                                 </div>
 
@@ -459,25 +619,137 @@ const PortalSettings = React.forwardRef<
                                     </p>
                                 </div>
 
-                                {/* Cancellation Fee Percentage */}
+                                {/* Cancellation Fee (% or $) */}
                                 {formState.allow_cancel_after_threshold ? (
                                     <div className="col-span-1">
-                                        <Label htmlFor="cancellation-fee-percentage" className="text-sm font-semibold mb-2 block">
-                                            Late Cancellation and Reschedule Fee (%)
-                                        </Label>
+                                        <div className="flex items-center justify-between mb-2">
+                                            <Label htmlFor="cancellation-fee-amount" className="text-sm font-semibold">
+                                                Late Cancellation Fee ({formState.cancellation_fee_type === "percentage" ? "%" : "$"})
+                                            </Label>
+                                            <div className="flex items-center gap-2 text-xs">
+                                                <span className={formState.cancellation_fee_type === "percentage" ? "font-semibold" : "text-gray-500"}>%</span>
+                                                <Switch
+                                                    id="cancellation-fee-type-toggle"
+                                                    checked={formState.cancellation_fee_type === "amount"}
+                                                    onCheckedChange={(checked) =>
+                                                        setFormState(prev => ({
+                                                            ...prev,
+                                                            cancellation_fee_type: checked ? "amount" : "percentage",
+                                                        }))
+                                                    }
+                                                    className="data-[state=unchecked]:bg-[#4290E9] data-[state=checked]:bg-[#6BAE41]"
+                                                />
+                                                <span className={formState.cancellation_fee_type === "amount" ? "font-semibold" : "text-gray-500"}>$</span>
+                                            </div>
+                                        </div>
                                         <Input
-                                            id="cancellation-fee-percentage"
+                                            id="cancellation-fee-amount"
                                             type="number"
                                             min={0}
-                                            max={100}
+                                            max={formState.cancellation_fee_type === "percentage" ? 100 : undefined}
                                             step="0.01"
-                                            value={formState.cancellation_fee_percentage}
-                                            onChange={(e) => setFormState(prev => ({ ...prev, cancellation_fee_percentage: e.target.value }))}
+                                            value={formState.cancellation_fee_amount}
+                                            onChange={(e) => setFormState(prev => ({
+                                                ...prev,
+                                                cancellation_fee_amount: e.target.value,
+                                                ...(prev.cancellation_fee_type === "percentage" ? { cancellation_fee_percentage: e.target.value } : {}),
+                                            }))}
                                             className="h-[42px] border-[1px] border-[#BBBBBB]"
                                             style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
                                         />
                                         <p className="text-xs text-gray-500 mt-1">
-                                            Applies to late cancellations and agent reschedules inside the window above. Admins can waive the fee when cancelling a booking.
+                                            {formState.cancellation_fee_type === "percentage"
+                                                ? "Percentage of order/service subtotal charged for late cancellations (0–100%)."
+                                                : "Fixed dollar amount ($) charged for late cancellations."}
+                                        </p>
+                                    </div>
+                                ) : <div className="col-span-1" />}
+
+                                {/* ── RESCHEDULE SETTINGS ── */}
+                                <div className="col-span-1 md:col-span-2 pt-2 pb-2 border-b border-[#BBBBBB]/60">
+                                    <p className="text-sm font-semibold uppercase tracking-wide text-[#424242]">Reschedule Settings</p>
+                                </div>
+
+                                {/* Allow Reschedule After Threshold */}
+                                <div className="col-span-1 md:col-span-2 flex flex-col gap-1">
+                                    <div className="flex items-center gap-3">
+                                        <Switch
+                                            id="allow-reschedule-after-threshold"
+                                            checked={formState.allow_reschedule_after_threshold}
+                                            onCheckedChange={(val) => setFormState(prev => ({ ...prev, allow_reschedule_after_threshold: val }))}
+                                            className="data-[state=unchecked]:bg-red-500 data-[state=checked]:bg-[#6BAE41]"
+                                        />
+                                        <Label htmlFor="allow-reschedule-after-threshold" className="cursor-pointer font-medium text-sm">
+                                            Allow Late Reschedule After Threshold (With Reschedule Fee)
+                                        </Label>
+                                    </div>
+                                    <p className="text-xs text-gray-500 ml-11">
+                                        When enabled, agent or admin reschedules inside the window are allowed and the fee is added directly to that service&apos;s invoice. When disabled, reschedules are blocked for agents once the window starts.
+                                    </p>
+                                </div>
+
+                                {/* Free Reschedule Window (Hours) */}
+                                <div className="col-span-1">
+                                    <Label htmlFor="reschedule-threshold-hours" className="text-sm font-semibold mb-2 block">
+                                        Free Reschedule Window (Hours Before Booking)
+                                    </Label>
+                                    <Input
+                                        id="reschedule-threshold-hours"
+                                        type="number"
+                                        min={0}
+                                        max={720}
+                                        value={formState.reschedule_threshold_hours}
+                                        onChange={(e) => setFormState(prev => ({ ...prev, reschedule_threshold_hours: e.target.value }))}
+                                        className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                        style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Reschedules made at least this many hours before the slot are free (0–720 hours).
+                                    </p>
+                                </div>
+
+                                {/* Reschedule Fee (% or $) */}
+                                {formState.allow_reschedule_after_threshold ? (
+                                    <div className="col-span-1">
+                                        <div className="flex items-center justify-between mb-2">
+                                            <Label htmlFor="reschedule-fee-amount" className="text-sm font-semibold">
+                                                Late Reschedule Fee ({formState.reschedule_fee_type === "percentage" ? "%" : "$"})
+                                            </Label>
+                                            <div className="flex items-center gap-2 text-xs">
+                                                <span className={formState.reschedule_fee_type === "percentage" ? "font-semibold" : "text-gray-500"}>%</span>
+                                                <Switch
+                                                    id="reschedule-fee-type-toggle"
+                                                    checked={formState.reschedule_fee_type === "amount"}
+                                                    onCheckedChange={(checked) =>
+                                                        setFormState(prev => ({
+                                                            ...prev,
+                                                            reschedule_fee_type: checked ? "amount" : "percentage",
+                                                        }))
+                                                    }
+                                                    className="data-[state=unchecked]:bg-[#4290E9] data-[state=checked]:bg-[#6BAE41]"
+                                                />
+                                                <span className={formState.reschedule_fee_type === "amount" ? "font-semibold" : "text-gray-500"}>$</span>
+                                            </div>
+                                        </div>
+                                        <Input
+                                            id="reschedule-fee-amount"
+                                            type="number"
+                                            min={0}
+                                            max={formState.reschedule_fee_type === "percentage" ? 100 : undefined}
+                                            step="0.01"
+                                            value={formState.reschedule_fee_amount}
+                                            onChange={(e) => setFormState(prev => ({
+                                                ...prev,
+                                                reschedule_fee_amount: e.target.value,
+                                                ...(prev.reschedule_fee_type === "percentage" ? { reschedule_fee_percentage: e.target.value } : {}),
+                                            }))}
+                                            className="h-[42px] border-[1px] border-[#BBBBBB]"
+                                            style={{ backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }}
+                                        />
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            {formState.reschedule_fee_type === "percentage"
+                                                ? "Percentage of service subtotal added to the service's invoice on late reschedule (0–100%)."
+                                                : "Fixed dollar amount ($) added to the service's invoice on late reschedule."}
                                         </p>
                                     </div>
                                 ) : <div className="col-span-1" />}

@@ -134,11 +134,33 @@ export async function PayInvoiceWithStripe(
         body.payer_uuid = payerUuid;
     }
 
-    const response = await api.post('/agent/pay/create-session', body);
-    if (response.data?.success && response.data?.url) {
-        window.open(response.data.url, '_blank');
-    } else {
-        throw new Error(response.data?.message || 'Failed to create payment session');
+    try {
+        const response = await api.post('/agent/pay/create-session', body);
+        if (response.data?.success && response.data?.url) {
+            window.open(response.data.url, '_blank');
+        } else {
+            throw new Error(response.data?.message || 'Failed to create payment session');
+        }
+    } catch (err: any) {
+        const respData = err?.response?.data;
+        if (
+            respData?.code === 'PENDING_CANCELLATION_FEE' &&
+            Array.isArray(respData?.pending_fee_invoices) &&
+            respData.pending_fee_invoices.length > 0 &&
+            typeof window !== 'undefined'
+        ) {
+            window.dispatchEvent(
+                new CustomEvent('bcfloor:pending-cancellation-fee', {
+                    detail: {
+                        pendingFees: respData.pending_fee_invoices,
+                        message: respData.message,
+                        agentUuid: body.agent_uuid || null,
+                    },
+                })
+            );
+            return;
+        }
+        throw err;
     }
 }
 

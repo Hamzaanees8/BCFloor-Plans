@@ -1125,9 +1125,8 @@ const Schedule = ({
   ): boolean => {
     if (!isTravelReq) return true;
     if (svcScheduleOverride === 1) return true;
-    const globalRestrictHome = Boolean(
-      (portalSettings as any)?.restrict_home_commute,
-    );
+    const globalRestrictHome =
+      (portalSettings as any)?.restrict_home_commute ?? true;
     if (!globalRestrictHome) return true;
     if (
       srvSlots.some((s) => (s.vendor?.uuid || s.vendor_id) === v.uuid) ||

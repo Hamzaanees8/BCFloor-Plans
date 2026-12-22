@@ -2475,9 +2475,15 @@ export default function OneDayCalendar({
   const orgMaxCommuteMinutes = (portalSettings as any)?.max_commute_minutes as
     | number
     | undefined;
-  const globalRestrictHomeCommute = Boolean(
-    (portalSettings as any)?.restrict_home_commute,
-  );
+  const globalHomeCommuteMinutes = ((portalSettings as any)
+    ?.default_home_commute_minutes ??
+    globalCommuteMinutes) as number | undefined;
+  const orgMaxHomeCommuteMinutes = ((portalSettings as any)
+    ?.max_home_commute_minutes ?? orgMaxCommuteMinutes) as number | undefined;
+  const globalRestrictBookingCommute =
+    (portalSettings as any)?.restrict_booking_commute ?? true;
+  const globalRestrictHomeCommute =
+    (portalSettings as any)?.restrict_home_commute ?? true;
   const isAdmin =
     userType === "admin" || (userType as string)?.toLowerCase() === "admin";
   const isAgent =
@@ -3524,10 +3530,10 @@ export default function OneDayCalendar({
                 maxCommuteMins: vendorMaxCommute,
                 homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
                   vendor,
-                  globalCommute,
-                  orgMaxCommuteMinutes,
+                  globalHomeCommuteMinutes,
+                  orgMaxHomeCommuteMinutes,
                 ),
-                enforceMaxCommute: !isAdmin,
+                enforceMaxCommute: globalRestrictBookingCommute && !isAdmin,
                 enforceHomeCommute:
                   globalRestrictHomeCommute &&
                   !(isAdmin && scheduleOverride === 1),
@@ -4375,10 +4381,10 @@ export default function OneDayCalendar({
         ),
         homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
           vendor,
-          globalCommuteMinutes,
-          orgMaxCommuteMinutes,
+          globalHomeCommuteMinutes,
+          orgMaxHomeCommuteMinutes,
         ),
-        enforceMaxCommute: !isAdmin,
+        enforceMaxCommute: globalRestrictBookingCommute && !isAdmin,
         enforceHomeCommute:
           globalRestrictHomeCommute &&
           !(isAdmin && scheduleOverride === 1),
@@ -4953,11 +4959,14 @@ export default function OneDayCalendar({
     serviceKey,
     scheduleOverride,
     globalRestrictHomeCommute,
+    globalRestrictBookingCommute,
     orgMaxCommuteMinutes,
+    orgMaxHomeCommuteMinutes,
     twilightData,
     servicesData,
     portalSettings?.allow_booking_through_lunch,
     globalCommuteMinutes,
+    globalHomeCommuteMinutes,
     destinationAddress,
     unbookedSlotsKeys,
     userType,
@@ -5142,10 +5151,10 @@ export default function OneDayCalendar({
           ),
           homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
             vendor,
-            globalCommuteMinutes,
-            orgMaxCommuteMinutes,
+            globalHomeCommuteMinutes,
+            orgMaxHomeCommuteMinutes,
           ),
-          enforceMaxCommute: !isAdmin,
+          enforceMaxCommute: globalRestrictBookingCommute && !isAdmin,
           enforceHomeCommute:
             globalRestrictHomeCommute &&
             !(isAdmin && scheduleOverride === 1),
@@ -5256,8 +5265,11 @@ export default function OneDayCalendar({
       service,
       portalSettings?.allow_booking_through_lunch,
       globalCommuteMinutes,
+      globalHomeCommuteMinutes,
       globalRestrictHomeCommute,
+      globalRestrictBookingCommute,
       orgMaxCommuteMinutes,
+      orgMaxHomeCommuteMinutes,
       userType,
       isAdmin,
       selectedSlots,
@@ -5447,10 +5459,10 @@ export default function OneDayCalendar({
           ),
           homeMaxCommuteMins: getVendorHomeMaxCommuteMinutes(
             vendor,
-            globalCommuteMinutes,
-            orgMaxCommuteMinutes,
+            globalHomeCommuteMinutes,
+            orgMaxHomeCommuteMinutes,
           ),
-          enforceMaxCommute: !isAdmin,
+          enforceMaxCommute: globalRestrictBookingCommute && !isAdmin,
           enforceHomeCommute:
             globalRestrictHomeCommute &&
             !(isAdmin && scheduleOverride === 1),
@@ -5556,8 +5568,11 @@ export default function OneDayCalendar({
       service,
       portalSettings?.allow_booking_through_lunch,
       globalCommuteMinutes,
+      globalHomeCommuteMinutes,
       globalRestrictHomeCommute,
+      globalRestrictBookingCommute,
       orgMaxCommuteMinutes,
+      orgMaxHomeCommuteMinutes,
       userType,
       isAdmin,
       vendorsData,
@@ -7650,10 +7665,11 @@ export default function OneDayCalendar({
                                 homeMaxCommuteMins:
                                   getVendorHomeMaxCommuteMinutes(
                                     vendor,
-                                    globalCommuteMinutes,
-                                    orgMaxCommuteMinutes,
+                                    globalHomeCommuteMinutes,
+                                    orgMaxHomeCommuteMinutes,
                                   ),
-                                enforceMaxCommute: !isAdmin,
+                                enforceMaxCommute:
+                                  globalRestrictBookingCommute && !isAdmin,
                                 enforceHomeCommute:
                                   globalRestrictHomeCommute &&
                                   !(isAdmin && scheduleOverride === 1),

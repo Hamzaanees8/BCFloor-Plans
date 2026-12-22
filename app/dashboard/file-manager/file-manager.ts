@@ -1001,11 +1001,28 @@ export async function createPayment(
       body: JSON.stringify(body),
     });
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} - ${response.statusText}`);
-    }
+    const data = await response.json().catch(() => ({}));
 
-    const data = await response.json();
+    if (!response.ok) {
+      if (
+        data?.code === "PENDING_CANCELLATION_FEE" &&
+        Array.isArray(data?.pending_fee_invoices) &&
+        data.pending_fee_invoices.length > 0 &&
+        typeof window !== "undefined"
+      ) {
+        window.dispatchEvent(
+          new CustomEvent("bcfloor:pending-cancellation-fee", {
+            detail: {
+              pendingFees: data.pending_fee_invoices,
+              message: data.message,
+              agentUuid: order?.agent?.uuid || null,
+            },
+          }),
+        );
+        return;
+      }
+      throw new Error(data?.message || `HTTP ${response.status} - ${response.statusText}`);
+    }
 
     if (data.success && data.url) {
       const currentHost = typeof window !== "undefined" ? window.location.host : "";

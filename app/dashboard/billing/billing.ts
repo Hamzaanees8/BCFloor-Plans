@@ -154,9 +154,27 @@ export async function createQuickBilling(
     } else {
       throw new Error(data.message || "Failed to create payment session");
     }
-  } catch (error) {
+  } catch (error: any) {
+    const respData = error?.response?.data;
+    if (
+      respData?.code === "PENDING_CANCELLATION_FEE" &&
+      Array.isArray(respData?.pending_fee_invoices) &&
+      respData.pending_fee_invoices.length > 0 &&
+      typeof window !== "undefined"
+    ) {
+      window.dispatchEvent(
+        new CustomEvent("bcfloor:pending-cancellation-fee", {
+          detail: {
+            pendingFees: respData.pending_fee_invoices,
+            message: respData.message,
+            agentUuid: agent_uuid || null,
+          },
+        }),
+      );
+      return;
+    }
     console.error("Payment Error:", error);
-    alert("Something went wrong while creating payment. Please try again.");
+    alert(respData?.message || "Something went wrong while creating payment. Please try again.");
   }
 }
 
@@ -330,19 +348,6 @@ export function resolveOrderInvoiceTotals(
     (inv: any) => !isAppointmentFeeInvoice(inv),
   );
 
-  const feeSubtotal = lateFeeInvoices.reduce(
-    (sum: number, inv: any) => sum + parseFloat(inv.subtotal || "0"),
-    0,
-  );
-  const feeTax = lateFeeInvoices.reduce(
-    (sum: number, inv: any) => sum + parseFloat(inv.tax_amount || "0"),
-    0,
-  );
-  const feeTotal = lateFeeInvoices.reduce(
-    (sum: number, inv: any) => sum + parseFloat(inv.total || "0"),
-    0,
-  );
-
   const primaryInvoice =
     regularInvoices.find(
       (inv: any) =>
@@ -365,6 +370,29 @@ export function resolveOrderInvoiceTotals(
       (inv: any) => !inv.notes?.toLowerCase().includes("service invoice"),
     ) ||
     null;
+
+  // Exclude fee invoices already mirrored as line items on primaryInvoice to prevent double-counting
+  const mirroredFeeIds = new Set<number>(
+    (primaryInvoice?.items || [])
+      .map((it: any) => Number(it?.meta?.linked_fee_invoice_id))
+      .filter((id: number) => Number.isFinite(id) && id > 0),
+  );
+  const unmirroredLateFeeInvoices = lateFeeInvoices.filter(
+    (inv: any) => !mirroredFeeIds.has(Number(inv?.id)),
+  );
+
+  const feeSubtotal = unmirroredLateFeeInvoices.reduce(
+    (sum: number, inv: any) => sum + parseFloat(inv.subtotal || "0"),
+    0,
+  );
+  const feeTax = unmirroredLateFeeInvoices.reduce(
+    (sum: number, inv: any) => sum + parseFloat(inv.tax_amount || "0"),
+    0,
+  );
+  const feeTotal = unmirroredLateFeeInvoices.reduce(
+    (sum: number, inv: any) => sum + parseFloat(inv.total || "0"),
+    0,
+  );
 
   const serviceInvoices = regularInvoices.filter((inv: any) =>
     inv.notes?.toLowerCase().includes("service invoice"),

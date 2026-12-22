@@ -399,6 +399,8 @@ export async function UpdateSlotTime(
     start_time: string;
     end_time: string;
     suppress_email?: boolean;
+    accepted_reschedule_fee_cents?: number;
+    waive_reschedule_fee?: boolean;
   },
   token: string
 ) {
@@ -422,6 +424,25 @@ export async function UpdateSlotTime(
   }
 
   if (!response.ok) {
+    if (response.status === 409 && Number.isInteger(data.reschedule_fee_cents)) {
+      throw new RescheduleFeeConfirmationError(
+        data.reschedule_fee_cents,
+        data.message,
+        {
+          feePercentage:
+            typeof data.reschedule_fee_percentage === "number"
+              ? data.reschedule_fee_percentage
+              : undefined,
+          thresholdHours:
+            typeof data.reschedule_threshold_hours === "number"
+              ? data.reschedule_threshold_hours
+              : undefined,
+          rescheduledServices: Array.isArray(data.rescheduled_services)
+            ? data.rescheduled_services
+            : [],
+        },
+      );
+    }
     const errorMsg = data.message || "Failed to update slot time";
     throw new Error(errorMsg);
   }

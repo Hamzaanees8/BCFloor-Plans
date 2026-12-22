@@ -19,7 +19,7 @@ import { Services } from "../../services/page";
 import OneDayCalendar from "../../orders/components/OneDayCalendar";
 import { useOrderContext, Slot } from "../../orders/context/OrderContext";
 import { splitSlotInto15MinChunks } from "../../orders/utils/serviceTimeUtils";
-import { UpdateSlotTime, getPropertyTimezone, resolveTimezoneFromProvince } from "../../orders/orders";
+import { UpdateSlotTime, RescheduleFeeConfirmationError, getPropertyTimezone, resolveTimezoneFromProvince } from "../../orders/orders";
 import { sendEmailNotification } from "../calendar";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -423,7 +423,10 @@ export const EditSlotTimeModal: React.FC<EditSlotTimeModalProps> = ({
   };
 
   
-  const saveSlotTime = async (notifyAgent: boolean) => {
+  const saveSlotTime = async (
+    notifyAgent: boolean,
+    feeOptions?: { accepted_reschedule_fee_cents?: number; waive_reschedule_fee?: boolean },
+  ): Promise<boolean | undefined> => {
     if (
       !event ||
       !currentOrder ||
@@ -461,6 +464,7 @@ export const EditSlotTimeModal: React.FC<EditSlotTimeModalProps> = ({
           start_time,
           end_time,
           suppress_email: true,
+          ...(feeOptions || {}),
         },
         token,
       );
@@ -522,6 +526,18 @@ export const EditSlotTimeModal: React.FC<EditSlotTimeModalProps> = ({
       refreshOrders();
       return true;
     } catch (err: any) {
+      if (err instanceof RescheduleFeeConfirmationError) {
+        const feeDollars = (err.rescheduleFeeCents / 100).toFixed(2);
+        const applyFee = window.confirm(
+          `This reschedule is within the reschedule window. A late reschedule fee of $${feeDollars} will be added to this service's invoice.\n\nClick OK to apply the fee and reschedule, or Cancel to abort.`,
+        );
+        if (applyFee) {
+          return saveSlotTime(notifyAgent, {
+            accepted_reschedule_fee_cents: err.rescheduleFeeCents,
+          });
+        }
+        return false;
+      }
       console.error("Failed to update slot time:", err);
       toast.error(err?.message || "Failed to update slot time.");
       return false;

@@ -372,12 +372,40 @@ export function getVendorHomeMaxCommuteMinutes(
     | {
         default_commute_minutes?: number | null;
         max_commute_minutes?: number | null;
+        default_home_commute_minutes?: number | null;
+        max_home_commute_minutes?: number | null;
         commute_minutes?: number | null;
       }
     | null,
   orgMaxCommuteMinutes?: number | null,
 ): number {
   if (!isVendorHomeCommuteRestricted(vendor)) {
+    if (
+      globalCommuteOrPortalSettings &&
+      typeof globalCommuteOrPortalSettings === "object" &&
+      (globalCommuteOrPortalSettings.default_home_commute_minutes != null ||
+        globalCommuteOrPortalSettings.max_home_commute_minutes != null)
+    ) {
+      const orgHomeDefault =
+        globalCommuteOrPortalSettings.default_home_commute_minutes ??
+        globalCommuteOrPortalSettings.default_commute_minutes ??
+        globalCommuteOrPortalSettings.commute_minutes;
+      const orgHomeMax =
+        orgMaxCommuteMinutes !== undefined
+          ? orgMaxCommuteMinutes
+          : (globalCommuteOrPortalSettings.max_home_commute_minutes ??
+            globalCommuteOrPortalSettings.max_commute_minutes);
+      const parsedDefault = Number(orgHomeDefault);
+      const resolved =
+        Number.isFinite(parsedDefault) && parsedDefault > 0
+          ? parsedDefault
+          : DEFAULT_HOME_COMMUTE_MINUTES;
+      const parsedMax = Number(orgHomeMax);
+      return Number.isFinite(parsedMax) && parsedMax > 0
+        ? Math.min(resolved, parsedMax)
+        : resolved;
+    }
+
     return getVendorMaxCommuteMinutes(
       vendor,
       globalCommuteOrPortalSettings,
@@ -393,10 +421,13 @@ export function getVendorHomeMaxCommuteMinutes(
     typeof globalCommuteOrPortalSettings === "object"
   ) {
     orgDefault =
+      globalCommuteOrPortalSettings.default_home_commute_minutes ??
       globalCommuteOrPortalSettings.default_commute_minutes ??
       globalCommuteOrPortalSettings.commute_minutes;
     if (orgMax === undefined) {
-      orgMax = globalCommuteOrPortalSettings.max_commute_minutes;
+      orgMax =
+        globalCommuteOrPortalSettings.max_home_commute_minutes ??
+        globalCommuteOrPortalSettings.max_commute_minutes;
     }
   } else {
     orgDefault = globalCommuteOrPortalSettings;

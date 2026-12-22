@@ -282,8 +282,8 @@ const VendorForm = () => {
     googleSyncEnabled: true,
     emailType: "",
     next_booking_slot_only: false,
-    restrict_home_commute: false,
-    home_commute_minutes: 60,
+    restrict_home_commute: true,
+    home_commute_minutes: null,
   });
   const [selectedServices, setSelectedServices] = useState<SelectedService[]>(
     []
@@ -307,9 +307,12 @@ const VendorForm = () => {
   const [travelPayMode, setTravelPayMode] = useState<string>("inherit");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState<string>("");
+  const [orgAllowVendorEditCommute, setOrgAllowVendorEditCommute] = useState<boolean>(false);
   const [orgDefaultCommute, setOrgDefaultCommute] = useState<number | null>(null);
   const [orgMaxCommute, setOrgMaxCommute] = useState<number | null>(null);
-  const [orgRestrictHomeCommute, setOrgRestrictHomeCommute] = useState<boolean>(false);
+  const [orgDefaultHomeCommute, setOrgDefaultHomeCommute] = useState<number | null>(null);
+  const [orgMaxHomeCommute, setOrgMaxHomeCommute] = useState<number | null>(null);
+  const [orgRestrictHomeCommute, setOrgRestrictHomeCommute] = useState<boolean>(true);
   // const [inmiles, setInMiles] = useState<boolean>(false);
   const router = useRouter();
   const params = useParams();
@@ -410,13 +413,31 @@ const VendorForm = () => {
       .then((res) => {
         const ps = res?.data?.portal_settings;
         if (ps) {
-          setOrgDefaultCommute(
-            ps.default_commute_minutes != null ? Number(ps.default_commute_minutes) : null
+          const parsedDefaultBtb =
+            ps.default_commute_minutes != null ? Number(ps.default_commute_minutes) : null;
+          const parsedMaxBtb =
+            ps.max_commute_minutes != null ? Number(ps.max_commute_minutes) : null;
+          const parsedDefaultHome =
+            ps.default_home_commute_minutes != null
+              ? Number(ps.default_home_commute_minutes)
+              : parsedDefaultBtb;
+          setOrgAllowVendorEditCommute(ps.allow_vendors_edit_commute_settings ?? false);
+          setOrgDefaultCommute(parsedDefaultBtb);
+          setOrgMaxCommute(parsedMaxBtb);
+          setOrgDefaultHomeCommute(parsedDefaultHome);
+          setOrgMaxHomeCommute(
+            ps.max_home_commute_minutes != null
+              ? Number(ps.max_home_commute_minutes)
+              : parsedMaxBtb
           );
-          setOrgMaxCommute(
-            ps.max_commute_minutes != null ? Number(ps.max_commute_minutes) : null
-          );
-          setOrgRestrictHomeCommute(Boolean(ps.restrict_home_commute));
+          setOrgRestrictHomeCommute(ps.restrict_home_commute ?? true);
+          if (!userId && userType !== "vendor") {
+            setWorkHours((prev) => ({
+              ...prev,
+              commuteTime: prev.commuteTime ?? parsedDefaultBtb,
+              home_commute_minutes: prev.home_commute_minutes ?? parsedDefaultHome,
+            }));
+          }
         }
       })
       .catch(() => {});
@@ -444,7 +465,7 @@ const VendorForm = () => {
         console.error('Failed to read userInfo for org prefill:', e);
       }
     }
-  }, [isSuperAdmin, userId]);
+  }, [isSuperAdmin, userId, userType]);
 
   let idToUse = "";
   if (userType === "vendor") {
@@ -474,13 +495,31 @@ const VendorForm = () => {
       .then((res) => {
         const ps = res?.data?.portal_settings;
         if (ps) {
-          setOrgDefaultCommute(
-            ps.default_commute_minutes != null ? Number(ps.default_commute_minutes) : null
+          const parsedDefaultBtb =
+            ps.default_commute_minutes != null ? Number(ps.default_commute_minutes) : null;
+          const parsedMaxBtb =
+            ps.max_commute_minutes != null ? Number(ps.max_commute_minutes) : null;
+          const parsedDefaultHome =
+            ps.default_home_commute_minutes != null
+              ? Number(ps.default_home_commute_minutes)
+              : parsedDefaultBtb;
+          setOrgAllowVendorEditCommute(ps.allow_vendors_edit_commute_settings ?? false);
+          setOrgDefaultCommute(parsedDefaultBtb);
+          setOrgMaxCommute(parsedMaxBtb);
+          setOrgDefaultHomeCommute(parsedDefaultHome);
+          setOrgMaxHomeCommute(
+            ps.max_home_commute_minutes != null
+              ? Number(ps.max_home_commute_minutes)
+              : parsedMaxBtb
           );
-          setOrgMaxCommute(
-            ps.max_commute_minutes != null ? Number(ps.max_commute_minutes) : null
-          );
-          setOrgRestrictHomeCommute(Boolean(ps.restrict_home_commute));
+          setOrgRestrictHomeCommute(ps.restrict_home_commute ?? true);
+          if (!userId && userType !== "vendor") {
+            setWorkHours((prev) => ({
+              ...prev,
+              commuteTime: prev.commuteTime ?? parsedDefaultBtb,
+              home_commute_minutes: prev.home_commute_minutes ?? parsedDefaultHome,
+            }));
+          }
         }
       })
       .catch(() => {});
@@ -977,7 +1016,9 @@ const VendorForm = () => {
       validationErrors.map_coordinates = ["Map coordinates are required and must have at least 3 points"];
     }
 
+    const enforceCommuteLimits = userType === "admin" || orgAllowVendorEditCommute;
     if (
+      enforceCommuteLimits &&
       orgMaxCommute !== null &&
       workHours.commuteTime !== null &&
       workHours.commuteTime !== undefined &&
@@ -989,13 +1030,14 @@ const VendorForm = () => {
     }
 
     if (
-      orgMaxCommute !== null &&
+      enforceCommuteLimits &&
+      orgMaxHomeCommute !== null &&
       workHours.home_commute_minutes !== null &&
       workHours.home_commute_minutes !== undefined &&
-      Number(workHours.home_commute_minutes) > orgMaxCommute
+      Number(workHours.home_commute_minutes) > orgMaxHomeCommute
     ) {
       validationErrors["settings.home_commute_minutes"] = [
-        `Home commute time cannot exceed the organization maximum of ${orgMaxCommute} minutes.`,
+        `Home commute time cannot exceed the organization maximum of ${orgMaxHomeCommute} minutes.`,
       ];
     }
 
@@ -1138,7 +1180,10 @@ const VendorForm = () => {
           break_start: convertTo24HourFormat(workHours.break_start),
           break_end: convertTo24HourFormat(workHours.break_end),
           timezone: workHours.timezone,
-          commute_minutes: workHours.commuteTime ?? null,
+          commute_minutes:
+            userType === "vendor" && !orgAllowVendorEditCommute
+              ? (orgDefaultCommute ?? null)
+              : (workHours.commuteTime ?? null),
           repeat_weekly: workHours.repeat ? "1" : "0",
 
         },
@@ -1183,8 +1228,14 @@ const VendorForm = () => {
           is_kilometers: inkilometers ? 1 : 0,
           travel_pay_mode: travelPayMode,
           next_booking_slot_only: workHours.next_booking_slot_only ? 1 : 0,
-          restrict_home_commute: orgRestrictHomeCommute && workHours.restrict_home_commute ? 1 : 0,
-          home_commute_minutes: orgRestrictHomeCommute ? (workHours.home_commute_minutes ?? null) : null,
+          restrict_home_commute:
+            userType === "vendor" && !orgAllowVendorEditCommute
+              ? (orgRestrictHomeCommute ? 1 : 0)
+              : (workHours.restrict_home_commute ? 1 : 0),
+          home_commute_minutes:
+            userType === "vendor" && !orgAllowVendorEditCommute
+              ? (orgDefaultHomeCommute ?? null)
+              : (workHours.home_commute_minutes ?? null),
           tax_enabled: taxEnabled,
           tax_country: taxCountry,
           tax_exempt: taxExempt,
@@ -3140,8 +3191,11 @@ const VendorForm = () => {
             setGalleryImages={setGalleryImages}
             coords={map_coordinates}
             setmap_coordinates={setmap_coordinates}
+            orgAllowVendorEditCommute={orgAllowVendorEditCommute}
             orgDefaultCommute={orgDefaultCommute}
             orgMaxCommute={orgMaxCommute}
+            orgDefaultHomeCommute={orgDefaultHomeCommute}
+            orgMaxHomeCommute={orgMaxHomeCommute}
             orgRestrictHomeCommute={orgRestrictHomeCommute}
           />
         )}

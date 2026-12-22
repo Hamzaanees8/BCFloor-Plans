@@ -66,6 +66,7 @@ import {
   isSingleServiceOrder,
 } from "@/app/dashboard/billing/billing";
 import {
+  GetInvoice,
   GetInvoicesByOrder,
   PayInvoiceWithStripe,
   MarkPaid,
@@ -82,6 +83,10 @@ import RefundReceiptModal from "@/app/dashboard/invoice/components/RefundReceipt
 import DeleteInvoiceModal from "@/app/dashboard/invoice/components/DeleteInvoiceModal";
 import InvoiceDocument from "@/app/dashboard/invoice/components/InvoiceDocument";
 import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
+import {
+  PendingCancellationFeeModal,
+  PendingFeeInvoiceItem,
+} from "@/app/dashboard/billing/components/PendingCancellationFeeModal";
 
 interface OrderBillingModalProps {
   open: boolean;
@@ -111,6 +116,11 @@ export default function OrderBillingModal({
 }: OrderBillingModalProps) {
   const { userType } = useAppContext();
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [pendingFeeModal, setPendingFeeModal] = useState<{
+    pendingFees: PendingFeeInvoiceItem[];
+    message?: string;
+    agentUuid?: string | null;
+  } | null>(null);
   const [selectMediaTarget, setSelectMediaTarget] = useState<{
     serviceUuid?: string;
     serviceName?: string;
@@ -761,9 +771,22 @@ export default function OrderBillingModal({
         isSplit ? paymentMode : undefined,
         isSplit ? payerUuid : undefined,
       );
-    } catch (err) {
+    } catch (err: any) {
+      const respData = err?.response?.data;
+      if (
+        respData?.code === "PENDING_CANCELLATION_FEE" &&
+        Array.isArray(respData?.pending_fee_invoices) &&
+        respData.pending_fee_invoices.length > 0
+      ) {
+        setPendingFeeModal({
+          pendingFees: respData.pending_fee_invoices,
+          message: respData.message,
+          agentUuid: billing?.agent_uuid,
+        });
+        return;
+      }
       console.error("Failed to initiate Stripe payment:", err);
-      toast.error("Failed to initiate payment.");
+      toast.error(respData?.message || "Failed to initiate payment.");
     } finally {
       setActionLoading(null);
     }
@@ -3034,6 +3057,36 @@ export default function OrderBillingModal({
           invoice={selectedReceiptInvoice}
         />
       )}
+
+      <PendingCancellationFeeModal
+        open={Boolean(pendingFeeModal)}
+        onOpenChange={(open) => !open && setPendingFeeModal(null)}
+        pendingFees={pendingFeeModal?.pendingFees || []}
+        message={pendingFeeModal?.message}
+        fallbackAgentUuid={pendingFeeModal?.agentUuid}
+        onViewInvoice={async (fee) => {
+          try {
+            const res = await GetInvoice(fee.uuid);
+            const inv = res?.data || res;
+            if (inv && (inv.uuid || inv.id)) {
+              setPendingFeeModal(null);
+              setServiceInvoicePopup({
+                invoice: inv,
+                billing: {
+                  order_id: fee.order_id,
+                  order_uuid: fee.order_uuid || inv.order?.uuid,
+                  agent_uuid: fee.agent_uuid || inv.agent?.uuid || billing?.agent_uuid,
+                },
+              });
+            } else {
+              toast.error("Could not load fee invoice.");
+            }
+          } catch (e) {
+            console.error("Failed to load fee invoice:", e);
+            toast.error("Failed to load fee invoice.");
+          }
+        }}
+      />
 
       <SelectMediaRequiredModal
         open={Boolean(selectMediaTarget)}
