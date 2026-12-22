@@ -756,6 +756,33 @@ export interface Organization {
   has_stripe_secret_key?: boolean;
   has_stripe_webhook_secret?: boolean;
   byo_stripe_enabled?: boolean;
+  stripe_mode?: StripeMode;
+  stripe_setup_complete?: boolean;
+}
+
+export type StripeMode = 'sandbox' | 'live' | 'unconfigured' | 'unknown';
+
+export interface StripeModeResponse {
+  status: boolean;
+  data: {
+    stripe_mode: StripeMode;
+    byo_stripe_enabled: boolean;
+    stripe_setup_complete: boolean;
+    missing_stripe_fields?: string[];
+    has_stripe_publishable_key?: boolean;
+    has_stripe_secret_key?: boolean;
+    has_stripe_webhook_secret?: boolean;
+    is_global_super_admin?: boolean;
+    organization_uuid?: string | null;
+    organization_name?: string | null;
+  };
+}
+
+export async function GetStripeMode(organizationUuid?: string): Promise<StripeModeResponse> {
+  const response = await api.get('/stripe/mode', {
+    params: organizationUuid ? { organization_uuid: organizationUuid } : undefined,
+  });
+  return response.data;
 }
 
 export interface OrganizationPayload {

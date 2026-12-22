@@ -37,6 +37,11 @@ import {
     getDefaultToursDomain,
     cleanDomain,
 } from "@/lib/config/domains";
+import {
+    StripeModeBadge,
+    detectKeyMode,
+    hasStripeKeyMismatch,
+} from "./StripeModeIndicator";
 
 import {
     Select,
@@ -340,6 +345,10 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
             }
         }
 
+        if (hasStripeKeyMismatch(form.stripe_publishable_key, form.stripe_secret_key)) {
+            newErrors.stripe_secret_key = "Stripe key mode mismatch: Publishable Key and Secret Key must both be Test (sandbox) keys or both be Live keys.";
+        }
+
         setErrors(newErrors);
         return Object.keys(newErrors).length === 0;
     };
@@ -405,6 +414,9 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
                 toast.success("Organization created successfully.");
             }
 
+            if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("org-stripe-updated"));
+            }
             onSuccess();
             setOpen(false);
         } catch (err) {
@@ -1094,20 +1106,30 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
                     {/* ── Stripe Payment Integration (BYO Stripe) ── */}
                     <hr className="border-[#BBBBBB]" />
                     <div>
-                        <div className="flex items-center justify-between mb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="flex items-center gap-2">
                                 <CreditCard className="w-4 h-4 text-[#4290E9]" />
                                 <p className="text-xs font-semibold uppercase tracking-wider text-[#999]">
                                     Stripe Payment Integration
                                 </p>
                             </div>
-                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide ${
-                                form.byo_stripe_enabled
-                                    ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                    : "bg-slate-100 text-slate-600 border border-slate-200"
-                            }`}>
-                                {form.byo_stripe_enabled ? "BYO Stripe Active" : "Platform Default"}
-                            </span>
+                            <div className="flex items-center gap-2">
+                                {(() => {
+                                    const previewMode = form.byo_stripe_enabled
+                                        ? (detectKeyMode(form.stripe_secret_key)
+                                            || detectKeyMode(form.stripe_publishable_key)
+                                            || (initialData?.byo_stripe_enabled ? initialData?.stripe_mode : null))
+                                        : (initialData && !initialData.byo_stripe_enabled ? initialData.stripe_mode : null);
+                                    return previewMode ? <StripeModeBadge mode={previewMode} /> : null;
+                                })()}
+                                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide ${
+                                    form.byo_stripe_enabled
+                                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                        : "bg-amber-100 text-amber-900 border border-amber-300"
+                                }`}>
+                                    {form.byo_stripe_enabled ? "BYO Stripe Active" : "Manual Payments Only (Stripe Off)"}
+                                </span>
+                            </div>
                         </div>
 
                         {/* Enable BYO Stripe toggle */}
@@ -1117,7 +1139,7 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
                                     Bring Your Own (BYO) Stripe Account
                                 </Label>
                                 <p className="text-xs text-slate-500">
-                                    Route customer & agent payments directly into your custom Stripe account.
+                                    Isolate agent billing, invoices, taxes, refunds, and vendor payouts (via Stripe Connect enabled on your Stripe account) inside your organization&apos;s own Stripe account.
                                 </p>
                             </div>
                             <Switch
@@ -1134,6 +1156,34 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
 
                         {form.byo_stripe_enabled ? (
                             <div className="space-y-4">
+                                {(() => {
+                                    const mismatch = hasStripeKeyMismatch(form.stripe_publishable_key, form.stripe_secret_key);
+                                    const previewMode = detectKeyMode(form.stripe_secret_key)
+                                        || detectKeyMode(form.stripe_publishable_key)
+                                        || (initialData?.byo_stripe_enabled ? initialData?.stripe_mode : null);
+                                    if (mismatch) {
+                                        return (
+                                            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                                                <strong>Key Mode Mismatch:</strong> Publishable Key and Secret Key cannot mix <code className="font-mono">test</code> and <code className="font-mono">live</code> modes. Both keys must belong to the same mode.
+                                            </div>
+                                        );
+                                    }
+                                    if (previewMode === "sandbox") {
+                                        return (
+                                            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                                                <strong>Sandbox (Test Mode):</strong> Only test cards can be used. No real charges, refunds, or vendor payouts will occur.
+                                            </div>
+                                        );
+                                    }
+                                    if (previewMode === "live") {
+                                        return (
+                                            <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
+                                                <strong>Live Mode:</strong> Real card charges, refunds, and vendor payouts will be processed in this organization&apos;s Stripe account.
+                                            </div>
+                                        );
+                                    }
+                                    return null;
+                                })()}
                                 {/* Publishable Key */}
                                 <div>
                                     <Label className="flex items-center justify-between">
@@ -1239,46 +1289,58 @@ const CreateOrganizationDialog: React.FC<Props> = ({ open, setOpen, onSuccess, i
                                 </div>
 
                                 {/* Webhook Instructions Box */}
-                                <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-900 space-y-2">
-                                    <div className="flex items-center justify-between">
-                                        <span className="font-semibold flex items-center gap-1.5 text-blue-950">
-                                            Stripe Webhook URL Endpoint:
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const url = "https://api.bcfloorplans.com/webhook/stripe/agentpayment";
-                                                navigator.clipboard.writeText(url);
-                                                setCopiedWebhook(true);
-                                                toast.success("Webhook URL copied to clipboard");
-                                                setTimeout(() => setCopiedWebhook(false), 2000);
-                                            }}
-                                            className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 bg-white border border-blue-300 rounded px-2 py-0.5 hover:bg-blue-100 transition-colors"
-                                        >
-                                            {copiedWebhook ? (
-                                                <>
-                                                    <Check className="w-3 h-3 text-emerald-600" />
-                                                    <span className="text-emerald-700">Copied</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Copy className="w-3 h-3" />
-                                                    <span>Copy URL</span>
-                                                </>
-                                            )}
-                                        </button>
-                                    </div>
-                                    <p className="font-mono text-[11px] bg-white/80 p-1.5 rounded border border-blue-200 select-all break-all text-blue-950">
-                                        https://api.bcfloorplans.com/webhook/stripe/agentpayment
-                                    </p>
-                                    <p className="text-[11px] text-blue-800 leading-relaxed">
-                                        In your Stripe Dashboard (Developers &gt; Webhooks), add this endpoint URL and enable the <strong>checkout.session.completed</strong> event.
-                                    </p>
-                                </div>
+                                {(() => {
+                                    const apiBase = (process.env.NEXT_PUBLIC_API_URL || "https://api.bcfloorplans.com/api").replace(/\/+$/, "");
+                                    const webhookUrl = initialData?.uuid
+                                        ? `${apiBase}/webhook/stripe/agentpayment/${initialData.uuid}`
+                                        : `${apiBase}/webhook/stripe/agentpayment`;
+                                    return (
+                                        <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-900 space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-semibold flex items-center gap-1.5 text-blue-950">
+                                                    Stripe Webhook URL Endpoint:
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        navigator.clipboard.writeText(webhookUrl);
+                                                        setCopiedWebhook(true);
+                                                        toast.success("Webhook URL copied to clipboard");
+                                                        setTimeout(() => setCopiedWebhook(false), 2000);
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 bg-white border border-blue-300 rounded px-2 py-0.5 hover:bg-blue-100 transition-colors"
+                                                >
+                                                    {copiedWebhook ? (
+                                                        <>
+                                                            <Check className="w-3 h-3 text-emerald-600" />
+                                                            <span className="text-emerald-700">Copied</span>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Copy className="w-3 h-3" />
+                                                            <span>Copy URL</span>
+                                                        </>
+                                                    )}
+                                                </button>
+                                            </div>
+                                            <p className="font-mono text-[11px] bg-white/80 p-1.5 rounded border border-blue-200 select-all break-all text-blue-950">
+                                                {webhookUrl}
+                                            </p>
+                                            <p className="text-[11px] text-blue-800 leading-relaxed">
+                                                In your Stripe Dashboard (Developers &gt; Webhooks), add this endpoint URL and enable the <strong>checkout.session.completed</strong> event. For vendor payouts, ensure <strong>Stripe Connect</strong> is enabled on this Stripe account and have vendors reconnect their payout account.
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                             </div>
                         ) : (
-                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
-                                Custom Stripe credentials are disabled. Payments will default to the platform Stripe account.
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950 space-y-1">
+                                <p className="font-semibold">
+                                    Payment Setup Incomplete — Automated Stripe Payments Disabled
+                                </p>
+                                <p className="text-amber-900 leading-relaxed">
+                                    Each organization must connect its own Stripe account to process online card payments, refunds, and automated vendor payouts (there is no shared platform fallback). While disabled, staff can mark invoices and vendor payouts as paid manually. If you collect payment outside the platform, disable any payment-before-release restriction.
+                                </p>
                             </div>
                         )}
                     </div>

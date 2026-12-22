@@ -134,11 +134,16 @@ export async function PayInvoiceWithStripe(
         body.payer_uuid = payerUuid;
     }
 
-    const response = await api.post('/agent/pay/create-session', body);
-    if (response.data?.success && response.data?.url) {
-        window.open(response.data.url, '_blank');
-    } else {
-        throw new Error(response.data?.message || 'Failed to create payment session');
+    try {
+        const response = await api.post('/agent/pay/create-session', body);
+        if (response.data?.success && response.data?.url) {
+            window.open(response.data.url, '_blank');
+        } else {
+            throw new Error(response.data?.message || 'Failed to create payment session');
+        }
+    } catch (err: any) {
+        const message = err?.response?.data?.message || err?.message || 'Failed to create payment session';
+        throw new Error(message);
     }
 }
 

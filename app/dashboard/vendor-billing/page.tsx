@@ -1311,6 +1311,13 @@ const Page = () => {
     if (backendMsg && typeof backendMsg === "string") {
       const lower = backendMsg.toLowerCase();
       if (
+        error?.response?.data?.code === "STRIPE_NOT_CONFIGURED" ||
+        lower.includes("payment setup") ||
+        lower.includes("organization")
+      ) {
+        return backendMsg;
+      }
+      if (
         lower.includes("connected account") ||
         lower.includes("connect account") ||
         lower.includes("stripe_connect") ||
