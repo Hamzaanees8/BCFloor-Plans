@@ -176,8 +176,8 @@ function FileTab1({
   >([]);
   const { userType } = useAppContext();
   const [actAsAgent, setActAsAgent] = useState<boolean>(false);
-  const effectiveUserType =
-    userType === "admin" && actAsAgent ? "agent" : userType;
+  const isAdminActingAsAgent = userType === "admin" && actAsAgent;
+  const effectiveUserType = isAdminActingAsAgent ? "agent" : userType;
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isBulkSelecting, setIsBulkSelecting] = useState<boolean>(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(
@@ -365,8 +365,9 @@ function FileTab1({
         }
       });
 
-    // If Agent, show only admin-approved files once service is sent to client (is_completed)
-    if (effectiveUserType === "agent") {
+    // If Agent, show only admin-approved files once service is sent to client (is_completed).
+    // Admin acting as agent bypasses this gate so pre-release media can be previewed, selected, sorted, and saved.
+    if (effectiveUserType === "agent" && !isAdminActingAsAgent) {
       if (!bookingToUse?.is_completed) {
         return [];
       }
@@ -382,6 +383,7 @@ function FileTab1({
     filesData?.files,
     currentService?.uuid,
     effectiveUserType,
+    isAdminActingAsAgent,
     bookingToUse?.is_completed,
     sortBy,
     mediaDateBoundary,
@@ -1229,34 +1231,32 @@ function FileTab1({
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (file.is_admin_approved) {
-                            setFilesData((prev) => {
-                              if (!prev) return prev;
-                              return {
-                                ...prev,
-                                files: prev.files.map((f) => {
-                                  if (f.uuid === file.uuid) {
-                                    setChangedFileUuids((prevSet) => {
-                                      const newSet = new Set(prevSet);
-                                      newSet.add(f.uuid);
-                                      return newSet;
-                                    });
-                                    return { ...f, is_admin_approved: false };
-                                  }
-                                  return f;
-                                }),
-                              };
+                          const nextApproved = !file.is_admin_approved;
+                          setFilesData((prev) => {
+                            if (!prev) return prev;
+                            return {
+                              ...prev,
+                              files: prev.files.map((f) =>
+                                f.uuid === file.uuid
+                                  ? { ...f, is_admin_approved: nextApproved }
+                                  : f,
+                              ),
+                            };
+                          });
+                          if (file.uuid) {
+                            setChangedFileUuids((prevSet) => {
+                              const newSet = new Set(prevSet);
+                              newSet.add(file.uuid);
+                              return newSet;
                             });
-                          } else {
-                            setApprovalSelectedUuids((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(file.uuid!)) {
-                                next.delete(file.uuid!);
-                              } else {
-                                next.add(file.uuid!);
-                              }
-                              return next;
-                            });
+                            if (nextApproved) {
+                              setApprovalSelectedUuids((prev) => {
+                                if (!prev.has(file.uuid)) return prev;
+                                const next = new Set(prev);
+                                next.delete(file.uuid);
+                                return next;
+                              });
+                            }
                           }
                         }}
                       >
@@ -2092,7 +2092,7 @@ function FileTab1({
         )}{" "}
       {!isListing && (
         <div
-          className={`w-full flex flex-wrap justify-between items-center px-4 font-alexandria overflow-visible transition-all duration-300 z-10 gap-y-2 ${
+          className={`w-full flex flex-wrap justify-between items-center px-4 font-alexandria overflow-visible transition-all duration-300 z-20 gap-y-2 ${
             isScrolled
               ? "sticky min-h-[44px] py-1 shadow-sm"
               : "relative min-h-[66px] py-2"
@@ -2520,14 +2520,16 @@ function FileTab1({
           </div>
         </div>
       )}
-      {userType === "admin" && actAsAgent && (
+      {isAdminActingAsAgent && (
         <div className="w-full bg-gradient-to-r from-amber-50 to-amber-100/90 border-b border-amber-300 px-4 py-2 flex items-center justify-between font-alexandria shadow-sm">
           <div className="flex items-center gap-2 text-amber-950 text-[11px] md:text-sm font-medium">
             <span className="flex h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
             <UserCheck className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
               <strong>Simulating Agent View:</strong> You can select, deselect,
-              and approve media on behalf of the agent.
+              sort, and approve media on behalf of the agent.
+              {!bookingToUse?.is_completed &&
+                " (Service not sent to agent yet — pre-release media is visible to admin only.)"}
             </span>
           </div>
           <Button

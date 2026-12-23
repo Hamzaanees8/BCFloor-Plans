@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { useFileManagerContext } from '../../FileManagerContext';
 import { LayoutGrid } from 'lucide-react';
 import { useAppContext } from '@/app/context/AppContext';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 export function GridSizeToggle() {
     const { imagesPerRow, setImagesPerRow } = useFileManagerContext();
@@ -11,7 +12,7 @@ export function GridSizeToggle() {
     const mobileOptions = [1, 2, 4];
 
     const renderButtons = (options: number[], isMobile: boolean) => (
-        <div className={`${isMobile ? 'flex md:hidden' : 'hidden md:flex'} rounded-md shadow-sm`} role="group">
+        <div className={`${isMobile ? 'flex md:hidden' : 'hidden md:flex'} isolate rounded-md shadow-sm`} role="group">
             {options.map((option, index) => {
                 const isActive = imagesPerRow === option;
                 return (
@@ -37,16 +38,22 @@ export function GridSizeToggle() {
     );
 
     return (
-        <div className="relative flex items-center gap-2 mr-4 group">
-            {/* Tooltip */}
-            <div className="absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 hidden group-hover:block whitespace-nowrap bg-gray-800 text-white text-[12px] font-medium px-2 py-1 rounded shadow-md z-[60] pointer-events-none transition-opacity duration-200">
-                Number of files per row
-                <div className="absolute top-full left-1/2 -translate-x-1/2 border-[5px] border-transparent border-t-gray-800"></div>
-            </div>
-
-            <LayoutGrid className="w-5 h-5 text-gray-500" />
-            {renderButtons(desktopOptions, false)}
-            {renderButtons(mobileOptions, true)}
-        </div>
+        <TooltipProvider delayDuration={150}>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <div className="relative flex items-center gap-2 mr-4">
+                        <LayoutGrid className="w-5 h-5 text-gray-500" />
+                        {renderButtons(desktopOptions, false)}
+                        {renderButtons(mobileOptions, true)}
+                    </div>
+                </TooltipTrigger>
+                <TooltipContent
+                    side="top"
+                    className="bg-gray-800 text-white text-[12px] font-medium px-2 py-1 rounded shadow-md border-0 z-[100]"
+                >
+                    Number of files per row
+                </TooltipContent>
+            </Tooltip>
+        </TooltipProvider>
     );
 }

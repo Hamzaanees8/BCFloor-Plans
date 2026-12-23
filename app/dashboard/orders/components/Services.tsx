@@ -546,24 +546,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
             return true;
         });
 
-        const finalData = (showAll ? fetched : filteredServices).filter((service: Services) => {
-            const name = service.name?.toLowerCase() || '';
-            const catName = service.category?.name?.toLowerCase() || '';
-
-            // Exclude legacy hardcoded feature sheets
-            if (name === 'feature sheets') return false;
-
-            // For Print category: include Managed Design & Print AND DIY print services (flyer, tabloid)
-            if (catName === 'print') {
-                return (
-                    service.type === 'design_and_print' ||
-                    service.type === 'flyer' ||
-                    service.type === 'tabloid'
-                );
-            }
-
-            return true;
-        });
+        const finalData = showAll ? fetched : filteredServices;
         setServicesData(finalData);
 
     }, [contextServicesData, listingData, showAll, tempPropertyData?.square_footage]);
