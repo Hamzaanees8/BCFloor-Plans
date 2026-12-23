@@ -142,7 +142,25 @@ export async function PayInvoiceWithStripe(
             throw new Error(response.data?.message || 'Failed to create payment session');
         }
     } catch (err: any) {
-        const message = err?.response?.data?.message || err?.message || 'Failed to create payment session';
+        const respData = err?.response?.data;
+        if (
+            respData?.code === 'PENDING_CANCELLATION_FEE' &&
+            Array.isArray(respData?.pending_fee_invoices) &&
+            respData.pending_fee_invoices.length > 0 &&
+            typeof window !== 'undefined'
+        ) {
+            window.dispatchEvent(
+                new CustomEvent('bcfloor:pending-cancellation-fee', {
+                    detail: {
+                        pendingFees: respData.pending_fee_invoices,
+                        message: respData.message,
+                        agentUuid: body.agent_uuid || null,
+                    },
+                })
+            );
+            return;
+        }
+        const message = respData?.message || err?.message || 'Failed to create payment session';
         throw new Error(message);
     }
 }

@@ -22,6 +22,10 @@ import BillingDialog from "@/components/BillingDialog";
 import RefundReceiptModal from "../invoice/components/RefundReceiptModal";
 import SelectMediaRequiredModal from "../file-manager/components/SelectMediaRequiredModal";
 import {
+  PendingCancellationFeeModal,
+  PendingFeeInvoiceItem,
+} from "./components/PendingCancellationFeeModal";
+import {
   Accordion,
   AccordionContent,
   AccordionItem,
@@ -82,6 +86,7 @@ import InvoiceModal from "../invoice/components/InvoiceModal";
 import RefundModal from "../invoice/components/RefundModal";
 import DeleteInvoiceModal from "../invoice/components/DeleteInvoiceModal";
 import {
+  GetInvoice,
   GetInvoicesByOrder,
   PayInvoiceWithStripe,
   MarkPaid,
@@ -258,6 +263,11 @@ const Page = () => {
   const [rowServiceUuidMap, setRowServiceUuidMap] = useState<{
     [orderUuid: string]: Record<string, string>;
   }>({});
+  const [pendingFeeModal, setPendingFeeModal] = useState<{
+    pendingFees: PendingFeeInvoiceItem[];
+    message?: string;
+    agentUuid?: string | null;
+  } | null>(null);
   const [selectMediaModalTarget, setSelectMediaModalTarget] = useState<{
     orderUuid: string;
     serviceId: string;
@@ -782,9 +792,22 @@ const Page = () => {
         isSplit ? paymentMode : undefined,
         isSplit ? payerUuid : undefined,
       );
-    } catch (err) {
+    } catch (err: any) {
+      const respData = err?.response?.data;
+      if (
+        respData?.code === "PENDING_CANCELLATION_FEE" &&
+        Array.isArray(respData?.pending_fee_invoices) &&
+        respData.pending_fee_invoices.length > 0
+      ) {
+        setPendingFeeModal({
+          pendingFees: respData.pending_fee_invoices,
+          message: respData.message,
+          agentUuid: billing.agent_uuid,
+        });
+        return;
+      }
       console.error(err);
-      toast.error("Failed to initiate payment.");
+      toast.error(respData?.message || "Failed to initiate payment.");
     }
   };
 
@@ -6089,6 +6112,29 @@ const Page = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      <PendingCancellationFeeModal
+        open={Boolean(pendingFeeModal)}
+        onOpenChange={(open) => !open && setPendingFeeModal(null)}
+        pendingFees={pendingFeeModal?.pendingFees || []}
+        message={pendingFeeModal?.message}
+        fallbackAgentUuid={pendingFeeModal?.agentUuid}
+        onViewInvoice={async (fee) => {
+          try {
+            const res = await GetInvoice(fee.uuid);
+            const inv = res?.data || res;
+            if (inv && (inv.uuid || inv.id)) {
+              setPendingFeeModal(null);
+              setViewingInvoice(inv);
+            } else {
+              toast.error("Could not load fee invoice.");
+            }
+          } catch (e) {
+            console.error("Failed to load fee invoice:", e);
+            toast.error("Failed to load fee invoice.");
+          }
+        }}
+      />
 
       <SelectMediaRequiredModal
         open={Boolean(selectMediaModalTarget)}

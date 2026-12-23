@@ -622,19 +622,52 @@ const InvoiceDocument = ({
               )}
             </tr>
           </thead>
-          <tbody className="block md:table-row-group divide-y-0 md:divide-y md:divide-gray-100 italic-text-container">
+          <tbody className="block md:table-row-group divide-y-0 md:divide-y md:divide-gray-200 italic-text-container">
             {(isEditing ? editData.items : invoice.items || []).map(
               (item: any, idx: number) => {
-                const serviceOption =
-                  item.order_service?.option?.title ||
-                  item.orderService?.option?.title;
+                const productOptionObj = !item.is_extra
+                  ? (item.order_service?.option || item.orderService?.option)
+                  : null;
+                const serviceOption = productOptionObj?.title;
+                const serviceOptionQty = productOptionObj?.quantity;
+                const optionSqFtRange = productOptionObj?.sq_ft_range;
+                const optionSqFtRate = Number(productOptionObj?.sq_ft_rate ?? 0);
+                const serviceNameLower = String(
+                  item.order_service?.service?.name ||
+                  item.orderService?.service?.name ||
+                  item.description ||
+                  ""
+                ).toLowerCase();
+                const isSqFtService = Boolean(
+                  productOptionObj &&
+                  (optionSqFtRange ||
+                    optionSqFtRate > 0 ||
+                    serviceNameLower.includes("floor plan") ||
+                    serviceNameLower.includes("floorplan") ||
+                    serviceNameLower.includes("matterport"))
+                );
+                const propertySqFtRaw =
+                  item.property_sq_ft ??
+                  invoice?.order?.property?.square_footage ??
+                  0;
+                const propertySqFt = Number(propertySqFtRaw) > 0 ? Number(propertySqFtRaw) : 0;
+                const optionDetailLabel = isSqFtService ? "Sq Ft" : "Included Qty";
+                const optionDetailValue = isSqFtService
+                  ? (propertySqFt > 0
+                      ? `${propertySqFt.toLocaleString()} sq ft`
+                      : (optionSqFtRange && String(optionSqFtRange).trim().toLowerCase() !== String(serviceOption || "").trim().toLowerCase()
+                          ? String(optionSqFtRange)
+                          : ""))
+                  : (serviceOptionQty !== null && serviceOptionQty !== undefined && serviceOptionQty !== ""
+                      ? String(serviceOptionQty)
+                      : "");
                 const gstEnabled = item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true;
                 const pstEnabled = item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false;
 
                 return (
                   <tr
                     key={idx}
-                    className="group hover:bg-gray-50 transition-colors block md:table-row border border-[#EBEBEB] md:border-0 md:border-b md:border-gray-100 rounded-[8px] md:rounded-none bg-[#F8F9FA] md:bg-transparent p-3 md:p-0 mb-3 md:mb-0"
+                    className="group bg-[#F8F9FA] md:odd:bg-white md:even:bg-gray-50/80 hover:bg-gray-100/70 transition-colors block md:table-row border border-[#E5E7EB] md:border-0 md:border-b md:border-gray-200 rounded-[8px] md:rounded-none p-3 md:p-0 mb-3 md:mb-0"
                   >
                     {/* Mobile layout wrapper - only visible on mobile */}
                     <td className="md:hidden block w-full">
@@ -658,15 +691,21 @@ const InvoiceDocument = ({
                               </span>
                             )}
                             {serviceOption && (
-                              <span
-                                className="inline-block mt-1.5 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-white"
-                                style={{
-                                  color: settings.pageTabColor,
-                                  borderColor: `${settings.pageTabColor}33`,
-                                }}
-                              >
-                                {serviceOption}
-                              </span>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug text-gray-500">
+                                <span>
+                                  <span className="font-medium text-gray-600">Option:</span>{" "}
+                                  <span className="text-gray-800">{serviceOption}</span>
+                                </span>
+                                {optionDetailValue && (
+                                  <>
+                                    <span className="text-gray-300">•</span>
+                                    <span>
+                                      <span className="font-medium text-gray-600">{optionDetailLabel}:</span>{" "}
+                                      <span className="text-gray-800">{optionDetailValue}</span>
+                                    </span>
+                                  </>
+                                )}
+                              </div>
                             )}
                             {(item.item_status === "paid" || item.is_paid) && (
                               <span className="inline-block mt-1.5 ml-1 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300">
@@ -796,18 +835,6 @@ const InvoiceDocument = ({
                               {item.description}
                             </span>
                           )}
-                          {serviceOption && (
-                            <span
-                              className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border min-w-fit"
-                              style={{
-                                color: settings.pageTabColor,
-                                backgroundColor: `${settings.pageTabColor}1A`,
-                                borderColor: `${settings.pageTabColor}33`,
-                              }}
-                            >
-                              {serviceOption}
-                            </span>
-                          )}
                           {(item.item_status === "paid" || item.is_paid) && (
                             <span className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300 min-w-fit">
                               Paid
@@ -819,6 +846,23 @@ const InvoiceDocument = ({
                             </span>
                           )}
                         </div>
+                        {serviceOption && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug text-gray-500">
+                            <span>
+                              <span className="font-medium text-gray-600">Option:</span>{" "}
+                              <span className="text-gray-800">{serviceOption}</span>
+                            </span>
+                            {optionDetailValue && (
+                              <>
+                                <span className="text-gray-300">•</span>
+                                <span>
+                                  <span className="font-medium text-gray-600">{optionDetailLabel}:</span>{" "}
+                                  <span className="text-gray-800">{optionDetailValue}</span>
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
                         {item.pay_type === "per_sq_ft" && (
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-600 mt-1">
                             {Number(item.property_sq_ft ?? 0) > 0 && (

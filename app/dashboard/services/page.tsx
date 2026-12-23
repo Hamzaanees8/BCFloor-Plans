@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import DropdownActions from "@/components/DropdownActions";
 import ImagePopup from "@/components/ImagePopup";
 import { toast } from "sonner";
+import { ImageIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   Accordion,
@@ -23,6 +24,51 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 
+
+const ServiceThumbnail = ({
+  src,
+  alt,
+  onClick,
+}: {
+  src?: string;
+  alt: string;
+  onClick: () => void;
+}) => {
+  const [hasError, setHasError] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+    setIsLoaded(false);
+  }, [src]);
+
+  const showImage = Boolean(src) && !hasError;
+
+  return (
+    <div
+      onClick={() => {
+        if (showImage) onClick();
+      }}
+      className={`${showImage ? "cursor-pointer" : "cursor-default"} relative rounded-lg border border-gray-300 w-[52px] h-[52px] shrink-0 overflow-hidden flex items-center justify-center shadow-xs bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#ffffff_0%_50%)] bg-[length:12px_12px]`}
+    >
+      {(!showImage || !isLoaded) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-400">
+          <ImageIcon className="w-5 h-5" />
+        </div>
+      )}
+      {showImage && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={src}
+          alt={alt}
+          onLoad={() => setIsLoaded(true)}
+          onError={() => setHasError(true)}
+          className={`w-full h-full object-contain p-1 transition-opacity duration-200 ${isLoaded ? "opacity-100" : "opacity-0"}`}
+        />
+      )}
+    </div>
+  );
+};
 
 export interface Services {
   uuid: string;
@@ -215,20 +261,14 @@ const Page = () => {
           className={`text-[15px] flex justify-start gap-4 items-center font-[400]`}
           style={{ color: roleSettings.pageTabColor }}
         >
-          <div
+          <ServiceThumbnail
+            src={row.original.thumbnail_url}
+            alt={row.original.name || "Service thumbnail"}
             onClick={() => {
               setSelectedImageUrl(row.original.thumbnail_url);
               setImagePopupOpen(true);
             }}
-            className="cursor-pointer rounded-lg border border-gray-300 w-[52px] h-[52px] shrink-0 overflow-hidden flex items-center justify-center shadow-xs bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#ffffff_0%_50%)] bg-[length:12px_12px]"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={row.original.thumbnail_url}
-              alt={row.original.name}
-              className="w-full h-full object-contain p-1"
-            />
-          </div>
+          />
           {row.original.uuid ? (
             <Link
               href={`/dashboard/services/create/${row.original.uuid}`}

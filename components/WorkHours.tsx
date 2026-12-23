@@ -274,8 +274,11 @@ interface WorkDetailProps {
   vendorTourMedia?: VendorsTourMedia[];
   galleryImages?: string[];
   setGalleryImages?: React.Dispatch<React.SetStateAction<string[]>>;
+  orgAllowVendorEditCommute?: boolean;
   orgDefaultCommute?: number | null;
   orgMaxCommute?: number | null;
+  orgDefaultHomeCommute?: number | null;
+  orgMaxHomeCommute?: number | null;
   orgRestrictHomeCommute?: boolean;
 }
 
@@ -355,9 +358,11 @@ const VendorWorkHours = ({
   galleryImages: propGalleryImages,
   setGalleryImages: propSetGalleryImages,
   fieldErrors,
+  orgAllowVendorEditCommute = false,
   orgDefaultCommute,
   orgMaxCommute,
-  orgRestrictHomeCommute = false,
+  orgDefaultHomeCommute,
+  orgMaxHomeCommute,
 }: WorkDetailProps) => {
   const [serviceId, setServiceId] = useState("");
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1257,83 +1262,6 @@ const VendorWorkHours = ({
                 </div>
 
                 <div className="mb-6">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <Label
-                        htmlFor="restrict-home-commute"
-                        className="font-medium text-[14px]"
-                      >
-                        Use separate commute time from home
-                      </Label>
-                      <p className="text-xs text-[#666666] mt-0.5">
-                        {orgRestrictHomeCommute
-                          ? "When enabled, travel from home uses the home commute limit below instead of booking-to-booking commute time."
-                          : "Disabled by organization settings."}
-                      </p>
-                    </div>
-                    <Switch
-                      id="restrict-home-commute"
-                      disabled={!orgRestrictHomeCommute}
-                      checked={orgRestrictHomeCommute ? (workHours.restrict_home_commute ?? false) : false}
-                      onCheckedChange={(checked) =>
-                        handleChange("restrict_home_commute", checked)
-                      }
-                      className="data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500 shrink-0 disabled:opacity-50"
-                    />
-                  </div>
-                </div>
-
-                {orgRestrictHomeCommute && workHours.restrict_home_commute && (
-                  <div className="w-full mb-6">
-                    <Label htmlFor="home-commute" className="block mb-2">
-                      Max commute time from home (minutes)
-                    </Label>
-                    <Input
-                      id="home-commute"
-                      type="number"
-                      min={0}
-                      max={orgMaxCommute ?? undefined}
-                      placeholder={
-                        workHours.commuteTime
-                          ? `Same as booking-to-booking (${workHours.commuteTime} min)`
-                          : orgDefaultCommute
-                            ? `Org default (${orgDefaultCommute} min)`
-                            : "Enter minutes (optional)"
-                      }
-                      value={workHours.home_commute_minutes ?? ""}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === "") {
-                          handleChange("home_commute_minutes", null);
-                        } else {
-                          const parsed = parseInt(raw, 10);
-                          handleChange(
-                            "home_commute_minutes",
-                            Number.isNaN(parsed) ? null : parsed
-                          );
-                        }
-                      }}
-                      className={`w-full h-[42px] data-[placeholder]:text-[#9ca3af] border-[1px] ${
-                        fieldErrors["settings.home_commute_minutes"]
-                          ? "border-red-500"
-                          : "border-[#BBBBBB]"
-                      } mt-[10px] flex items-center justify-between px-3`}
-                      style={{
-                        backgroundColor: `var(--${userType}-page-bg, #EEEEEE)`,
-                      }}
-                    />
-                    <p className="text-xs text-[#666666] mt-1">
-                      Applied when traveling from home to a property{orgMaxCommute ? ` (Max allowed: ${orgMaxCommute} min)` : ""}.
-                    </p>
-                    {fieldErrors["settings.home_commute_minutes"] && (
-                      <p className="text-red-500 text-xs mt-1">
-                        {fieldErrors["settings.home_commute_minutes"][0]}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <div className="mb-6">
                   <div className="mb-6">
                     <Label htmlFor="timezone" className="block mb-2">
                       Time Zone <span className="text-red-500">*</span>
@@ -1370,58 +1298,157 @@ const VendorWorkHours = ({
                     )}
                   </div>
 
-                  <div className="w-full mb-6">
-                    <Label htmlFor="commute" className="block mb-2">
-                      Max commute time (booking to booking, minutes)
-                    </Label>
-                    <Input
-                      id="commute"
-                      type="number"
-                      min={0}
-                      max={orgMaxCommute ?? undefined}
-                      placeholder={
-                        orgDefaultCommute
-                          ? `Org default (${orgDefaultCommute} min)`
-                          : "Enter minutes (optional)"
+                  {(userType === "admin" || orgAllowVendorEditCommute) && (
+                    <div
+                      className={
+                        userType === "admin" && !orgAllowVendorEditCommute
+                          ? "relative border border-amber-400 rounded-lg p-4 pt-5 mb-6 bg-amber-50/40"
+                          : "mb-6"
                       }
-                      value={workHours.commuteTime ?? ""}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === "") {
-                          handleChange("commuteTime", null);
-                        } else {
-                          const parsed = parseInt(raw, 10);
-                          handleChange(
-                            "commuteTime",
-                            Number.isNaN(parsed) ? null : parsed
-                          );
-                        }
-                      }}
-                      className={`w-full h-[42px] data-[placeholder]:text-[#9ca3af] border-[1px] ${
-                        fieldErrors["work_hours.commute_minutes"]
-                          ? "border-red-500"
-                          : "border-[#BBBBBB]"
-                      } mt-[10px] flex items-center justify-between px-3 `}
-                      style={{
-                        backgroundColor: `var(--${userType}-page-bg, #EEEEEE)`,
-                      }}
-                    />
-                    {(orgDefaultCommute || orgMaxCommute) && (
-                      <p className="text-xs text-[#666666] mt-1">
-                        {orgDefaultCommute
-                          ? `Organization default: ${orgDefaultCommute} min.`
-                          : ""}{" "}
-                        {orgMaxCommute
-                          ? `Maximum allowed by organization: ${orgMaxCommute} min.`
-                          : ""}
-                      </p>
-                    )}
-                    {fieldErrors["work_hours.commute_minutes"] && (
-                      <p className="text-red-500 text-xs mt-1">
-                        {fieldErrors["work_hours.commute_minutes"][0]}
-                      </p>
-                    )}
-                  </div>
+                    >
+                      {userType === "admin" && !orgAllowVendorEditCommute && (
+                        <span className="absolute -top-2.5 right-3 bg-amber-500 text-white text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full">
+                          Admin Only
+                        </span>
+                      )}
+
+                      <div className="mb-6">
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <Label
+                              htmlFor="restrict-home-commute"
+                              className="font-medium text-[14px]"
+                            >
+                              Use separate commute time from home
+                            </Label>
+                            <p className="text-xs text-[#666666] mt-0.5">
+                              When enabled, travel from home uses the home commute limit below instead of booking-to-booking commute time.
+                            </p>
+                          </div>
+                          <Switch
+                            id="restrict-home-commute"
+                            checked={workHours.restrict_home_commute ?? false}
+                            onCheckedChange={(checked) =>
+                              handleChange("restrict_home_commute", checked)
+                            }
+                            className="data-[state=checked]:bg-[#6BAE41] data-[state=unchecked]:bg-red-500 shrink-0"
+                          />
+                        </div>
+                      </div>
+
+                      {workHours.restrict_home_commute && (
+                        <div className="w-full mb-6">
+                          <Label htmlFor="home-commute" className="block mb-2">
+                            Max commute time from home (minutes)
+                          </Label>
+                          <Input
+                            id="home-commute"
+                            type="number"
+                            min={0}
+                            max={orgMaxHomeCommute ?? undefined}
+                            placeholder={
+                              orgDefaultHomeCommute
+                                ? `Org default (${orgDefaultHomeCommute} min)`
+                                : workHours.commuteTime
+                                  ? `Same as booking-to-booking (${workHours.commuteTime} min)`
+                                  : orgDefaultCommute
+                                    ? `Org default (${orgDefaultCommute} min)`
+                                    : "Enter minutes (optional)"
+                            }
+                            value={workHours.home_commute_minutes ?? ""}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "") {
+                                handleChange("home_commute_minutes", null);
+                              } else {
+                                const parsed = parseInt(raw, 10);
+                                handleChange(
+                                  "home_commute_minutes",
+                                  Number.isNaN(parsed) ? null : parsed
+                                );
+                              }
+                            }}
+                            className={`w-full h-[42px] data-[placeholder]:text-[#9ca3af] border-[1px] ${
+                              fieldErrors["settings.home_commute_minutes"]
+                                ? "border-red-500"
+                                : "border-[#BBBBBB]"
+                            } mt-[10px] flex items-center justify-between px-3`}
+                            style={{
+                              backgroundColor: `var(--${userType}-page-bg, #EEEEEE)`,
+                            }}
+                          />
+                          <p className="text-xs text-[#666666] mt-1">
+                            Applied when traveling from home to a property
+                            {orgDefaultHomeCommute
+                              ? ` (Org default: ${orgDefaultHomeCommute} min)`
+                              : ""}
+                            {orgMaxHomeCommute
+                              ? ` (Max allowed: ${orgMaxHomeCommute} min)`
+                              : ""}
+                            .
+                          </p>
+                          {fieldErrors["settings.home_commute_minutes"] && (
+                            <p className="text-red-500 text-xs mt-1">
+                              {fieldErrors["settings.home_commute_minutes"][0]}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="w-full">
+                        <Label htmlFor="commute" className="block mb-2">
+                          Max commute time (booking to booking, minutes)
+                        </Label>
+                        <Input
+                          id="commute"
+                          type="number"
+                          min={0}
+                          max={orgMaxCommute ?? undefined}
+                          placeholder={
+                            orgDefaultCommute
+                              ? `Org default (${orgDefaultCommute} min)`
+                              : "Enter minutes (optional)"
+                          }
+                          value={workHours.commuteTime ?? ""}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === "") {
+                              handleChange("commuteTime", null);
+                            } else {
+                              const parsed = parseInt(raw, 10);
+                              handleChange(
+                                "commuteTime",
+                                Number.isNaN(parsed) ? null : parsed
+                              );
+                            }
+                          }}
+                          className={`w-full h-[42px] data-[placeholder]:text-[#9ca3af] border-[1px] ${
+                            fieldErrors["work_hours.commute_minutes"]
+                              ? "border-red-500"
+                              : "border-[#BBBBBB]"
+                          } mt-[10px] flex items-center justify-between px-3 `}
+                          style={{
+                            backgroundColor: `var(--${userType}-page-bg, #EEEEEE)`,
+                          }}
+                        />
+                        {(orgDefaultCommute || orgMaxCommute) && (
+                          <p className="text-xs text-[#666666] mt-1">
+                            {orgDefaultCommute
+                              ? `Organization default: ${orgDefaultCommute} min.`
+                              : ""}{" "}
+                            {orgMaxCommute
+                              ? `Maximum allowed by organization: ${orgMaxCommute} min.`
+                              : ""}
+                          </p>
+                        )}
+                        {fieldErrors["work_hours.commute_minutes"] && (
+                          <p className="text-red-500 text-xs mt-1">
+                            {fieldErrors["work_hours.commute_minutes"][0]}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mb-6 w-full">
                     <h3 className="mb-2">Lunch Break</h3>

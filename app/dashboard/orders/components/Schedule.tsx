@@ -68,8 +68,11 @@ import {
   DEFAULT_MAX_COMMUTE_MINUTES,
   getTravelDiagnostics,
   getVendorHomeMaxCommuteMinutes,
+  getVendorMaxCommuteMinutes,
+  isSamePropertyAddress,
   makeTravelPairKey,
   normalizeAddress,
+  peekCachedTravelToDestination,
   resolveTravelToDestination,
   roundTravelToSlotBuffer,
 } from "@/lib/travelTimeEngine";
@@ -1125,9 +1128,8 @@ const Schedule = ({
   ): boolean => {
     if (!isTravelReq) return true;
     if (svcScheduleOverride === 1) return true;
-    const globalRestrictHome = Boolean(
-      (portalSettings as any)?.restrict_home_commute,
-    );
+    const globalRestrictHome =
+      (portalSettings as any)?.restrict_home_commute ?? true;
     if (!globalRestrictHome) return true;
     if (
       srvSlots.some((s) => (s.vendor?.uuid || s.vendor_id) === v.uuid) ||
@@ -1141,16 +1143,48 @@ const Schedule = ({
     const homeDist = vendorDistances[v.uuid ?? ""];
     const maxCommute = getVendorHomeMaxCommuteMinutes(v, portalSettings as any);
     if (homeDist !== undefined && homeDist > maxCommute) {
-      const hasOrderOnDate = (ordersData || []).some((ord: any) =>
-        (ord.slots || []).some(
+      const destAddr = normalizeAddress(
+        canonicalDestinationAddress || fullAddress || "",
+      );
+      const btbMaxCommute = getVendorMaxCommuteMinutes(
+        v,
+        portalSettings as any,
+      );
+      const isOriginWithinBtbLimit = (rawOrigin?: string | null): boolean => {
+        const cleanOrigin = normalizeAddress(rawOrigin || "");
+        if (!cleanOrigin || !destAddr) return false;
+        if (isSamePropertyAddress(cleanOrigin, destAddr)) return true;
+        const cached = peekCachedTravelToDestination(
+          [{ address: cleanOrigin, bidirectional: false }],
+          destAddr,
+        );
+        if (!cached) return false;
+        const metrics = cached.get(makeTravelPairKey(cleanOrigin, destAddr));
+        if (!metrics || metrics.isFallback) return false;
+        return metrics.durationMins <= btbMaxCommute;
+      };
+
+      const hasOrderOnDate = (ordersData || []).some((ord: any) => {
+        const orderAddress = buildFullAddress({
+          address: ord.property_address || ord.property?.address || "",
+          location: ord.property_location || "",
+          city: ord.property?.city || "",
+          province: ord.property?.province || ord.property?.state || "",
+          country: ord.property?.country || "",
+        });
+        const hasVendorSlotOnDate = (ord.slots || []).some(
           (sl: any) =>
             (sl.vendor?.uuid || sl.vendor_id) === v.uuid &&
             sl.date === dateStr,
-        ),
-      );
+        );
+        return hasVendorSlotOnDate && isOriginWithinBtbLimit(orderAddress);
+      });
       const tz = propertyLocation?.timeZoneId || "America/Vancouver";
       const hasEventOnDate = (v.calendar_events || []).some((ev: any) => {
         if (!ev || ev.status === "cancelled" || !ev.start) return false;
+        const eventLocation = normalizeAddress(ev.location || "");
+        // Ignore events without an address or outside the vendor's B2B travel limit
+        if (!eventLocation || !isOriginWithinBtbLimit(eventLocation)) return false;
         const rawStart = String(ev.start);
         if (/^\d{4}-\d{2}-\d{2}$/.test(rawStart.trim())) {
           return rawStart.trim() === dateStr;

@@ -1443,7 +1443,7 @@ const Service: React.FC<
     <div>
       {!isListing && (
         <div
-          className={`w-full flex flex-wrap justify-between items-center px-4 font-alexandria overflow-visible transition-all duration-300 z-10 gap-y-2 ${
+          className={`w-full flex flex-wrap justify-between items-center px-4 font-alexandria overflow-visible transition-all duration-300 z-20 gap-y-2 ${
             isScrolled
               ? "sticky min-h-[44px] py-1 shadow-sm"
               : "relative min-h-[66px] py-2"
@@ -1489,11 +1489,11 @@ const Service: React.FC<
                     onClick={() => {
                       setShowDownloadModal(true);
                     }}
-                    className={`${userType}-bg hover-${userType}-bg flex justify-center items-center cursor-pointer transition-all duration-300 ${
+                    className={`${userType}-bg hover-${userType}-bg flex justify-center items-center cursor-pointer whitespace-nowrap transition-all duration-300 ${
                       isScrolled
-                        ? "h-[24px] w-[70px] text-[10px]"
-                        : "h-[26px] w-[80px] text-[10px] md:h-[32px] md:w-[130px] md:text-[12px]"
-                    } px-1 md:px-4`}
+                        ? "h-[24px] w-auto min-w-[70px] text-[10px] px-2"
+                        : "h-[26px] w-auto min-w-[80px] text-[10px] px-2 md:h-[32px] md:min-w-[130px] md:text-[12px] md:px-4"
+                    }`}
                   >
                     Download Files
                   </Button>
@@ -1531,11 +1531,11 @@ const Service: React.FC<
                       (bookingToUse?.service as any)?.media_access === true
                     )
                   }
-                  className={`${userType}-bg hover-${userType}-bg flex justify-center items-center transition-all duration-300 ${
+                  className={`${userType}-bg hover-${userType}-bg flex justify-center items-center whitespace-nowrap transition-all duration-300 ${
                     isScrolled
-                      ? "h-[24px] w-[70px] text-[10px]"
-                      : "h-[26px] w-[80px] text-[10px] md:h-[32px] md:w-[130px] md:text-[12px]"
-                  } px-1 md:px-4 ${
+                      ? "h-[24px] w-auto min-w-[70px] text-[10px] px-2"
+                      : "h-[26px] w-auto min-w-[80px] text-[10px] px-2 md:h-[32px] md:min-w-[130px] md:text-[12px] md:px-4"
+                  } ${
                     userType === "agent" &&
                     !(
                       orderData?.release_media_before_payment ||

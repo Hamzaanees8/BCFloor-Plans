@@ -722,9 +722,20 @@ export interface PortalSettingsPayload {
   finished_areas_enable_allowance?: boolean;
   cancellation_threshold_hours?: number;
   cancellation_fee_percentage?: number;
+  cancellation_fee_type?: "percentage" | "amount";
+  cancellation_fee_amount?: number;
   allow_cancel_after_threshold?: boolean;
+  allow_reschedule_after_threshold?: boolean;
+  reschedule_threshold_hours?: number;
+  reschedule_fee_type?: "percentage" | "amount";
+  reschedule_fee_percentage?: number;
+  reschedule_fee_amount?: number;
+  allow_vendors_edit_commute_settings?: boolean;
   default_commute_minutes?: number | null;
   max_commute_minutes?: number | null;
+  restrict_booking_commute?: boolean;
+  default_home_commute_minutes?: number | null;
+  max_home_commute_minutes?: number | null;
   restrict_home_commute?: boolean;
 }
 

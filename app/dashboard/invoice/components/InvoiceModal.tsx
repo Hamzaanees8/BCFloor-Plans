@@ -12,6 +12,10 @@ import InvoiceDocument from './InvoiceDocument'
 import { UpdateInvoice, DownloadInvoice } from '../invoice_api'
 import RefundModal from './RefundModal'
 import DeleteInvoiceModal from './DeleteInvoiceModal'
+import {
+    PendingCancellationFeeModal,
+    PendingFeeInvoiceItem,
+} from '@/app/dashboard/billing/components/PendingCancellationFeeModal'
 import { toast } from 'sonner'
 import { useWhiteLabel } from '@/app/context/Whitelabel'
 import { useAppContext } from '@/app/context/AppContext'
@@ -42,6 +46,11 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
     const [isRefundModalOpen, setIsRefundModalOpen] = useState(false)
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
     const [downloading, setDownloading] = useState(false)
+    const [pendingFeeModal, setPendingFeeModal] = useState<{
+        pendingFees: PendingFeeInvoiceItem[];
+        message?: string;
+    } | null>(null)
+    const [viewFeeInvoiceUuid, setViewFeeInvoiceUuid] = useState<string | null>(null)
     const { userType } = useAppContext()
     const { appliedSettings } = useWhiteLabel()
     const role = (userType as string) || 'admin'
@@ -195,7 +204,12 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
         setUpdatingPlan(true);
         try {
             const tourUuid = invoice.order?.uuid || invoice.uuid;
-            const returnUrl = typeof window !== 'undefined' ? (window.location.origin + window.location.pathname) : undefined;
+            let returnUrl: string | undefined;
+            if (typeof window !== 'undefined') {
+                const parsed = new URL(window.location.href);
+                parsed.searchParams.delete('session_id');
+                returnUrl = parsed.toString();
+            }
 
             const payload = {
                 duration_days: daysCount,
@@ -256,7 +270,12 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
         // Otherwise standard agent checkout session
         setPaying(true);
         try {
-            const returnUrl = typeof window !== 'undefined' ? (window.location.origin + window.location.pathname) : undefined;
+            let returnUrl: string | undefined;
+            if (typeof window !== 'undefined') {
+                const parsed = new URL(window.location.href);
+                parsed.searchParams.delete('session_id');
+                returnUrl = parsed.toString();
+            }
             const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/agent/pay/create-session`, {
                 method: 'POST',
                 headers: {
@@ -278,6 +297,18 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
             if (checkoutUrl) {
                 toast.success('Redirecting to Stripe payment...');
                 window.location.href = checkoutUrl;
+                return;
+            }
+
+            if (
+                res?.code === 'PENDING_CANCELLATION_FEE' &&
+                Array.isArray(res?.pending_fee_invoices) &&
+                res.pending_fee_invoices.length > 0
+            ) {
+                setPendingFeeModal({
+                    pendingFees: res.pending_fee_invoices,
+                    message: res.message,
+                });
                 return;
             }
 
@@ -612,6 +643,26 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                         onSuccess={() => {
                             onClose();
                         }}
+                    />
+                )}
+
+                <PendingCancellationFeeModal
+                    open={Boolean(pendingFeeModal)}
+                    onOpenChange={(open) => !open && setPendingFeeModal(null)}
+                    pendingFees={pendingFeeModal?.pendingFees || []}
+                    message={pendingFeeModal?.message}
+                    fallbackAgentUuid={invoice?.agent?.uuid || invoice?.agent_uuid}
+                    onViewInvoice={(fee) => {
+                        setPendingFeeModal(null);
+                        setViewFeeInvoiceUuid(fee.uuid);
+                    }}
+                />
+
+                {viewFeeInvoiceUuid && (
+                    <InvoiceModal
+                        uuid={viewFeeInvoiceUuid}
+                        isOpen={Boolean(viewFeeInvoiceUuid)}
+                        onClose={() => setViewFeeInvoiceUuid(null)}
                     />
                 )}
             </DialogContent>

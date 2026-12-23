@@ -150,9 +150,11 @@ export const UnsavedProvider = ({ children }: { children: React.ReactNode }) => 
       guardPushedRef.current = true;
     } else if (!isDirty && guardPushedRef.current) {
       guardPushedRef.current = false;
-      if ((window.history.state as Record<string, unknown> | null)?.__unsavedGuard) {
-        skipNextPopStateRef.current = true;
-        window.history.back();
+      const currentState = window.history.state as Record<string, unknown> | null;
+      if (currentState?.__unsavedGuard) {
+        const nextState = { ...currentState };
+        delete nextState.__unsavedGuard;
+        window.history.replaceState(nextState, "", window.location.href);
       }
     }
   }, [isDirty]);

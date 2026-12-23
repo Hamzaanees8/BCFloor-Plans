@@ -180,26 +180,74 @@ const InvoicePdfDocument = ({ invoice, roleSettings }: InvoicePdfDocumentProps) 
                             <th className="py-4 px-4 text-right font-bold w-[18%]">Amount</th>
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-100">
+                    <tbody className="divide-y divide-gray-200">
                         {(invoice.items || invoice.lines || []).map((item: any, idx: number) => {
                             const desc = item.description || item.title;
                             const qty = item.quantity || 1;
                             const amt = item.amount || (parseFloat(item.unit_price) * qty);
-                            const serviceOption = item.order_service?.option?.title || item.orderService?.option?.title;
+                            const productOptionObj = !item.is_extra
+                                ? (item.order_service?.option || item.orderService?.option)
+                                : null;
+                            const serviceOption = productOptionObj?.title;
+                            const serviceOptionQty = productOptionObj?.quantity;
+                            const optionSqFtRange = productOptionObj?.sq_ft_range;
+                            const optionSqFtRate = Number(productOptionObj?.sq_ft_rate ?? 0);
+                            const serviceNameLower = String(
+                                item.order_service?.service?.name ||
+                                item.orderService?.service?.name ||
+                                desc ||
+                                ""
+                            ).toLowerCase();
+                            const isSqFtService = Boolean(
+                                productOptionObj &&
+                                (optionSqFtRange ||
+                                    optionSqFtRate > 0 ||
+                                    serviceNameLower.includes("floor plan") ||
+                                    serviceNameLower.includes("floorplan") ||
+                                    serviceNameLower.includes("matterport"))
+                            );
+                            const propertySqFtRaw =
+                                item.property_sq_ft ??
+                                invoice?.order?.property?.square_footage ??
+                                0;
+                            const propertySqFt = Number(propertySqFtRaw) > 0 ? Number(propertySqFtRaw) : 0;
+                            const optionDetailLabel = isSqFtService ? "Sq Ft" : "Included Qty";
+                            const optionDetailValue = isSqFtService
+                                ? (propertySqFt > 0
+                                    ? `${propertySqFt.toLocaleString()} sq ft`
+                                    : (optionSqFtRange && String(optionSqFtRange).trim().toLowerCase() !== String(serviceOption || "").trim().toLowerCase()
+                                        ? String(optionSqFtRange)
+                                        : ""))
+                                : (serviceOptionQty !== null && serviceOptionQty !== undefined && serviceOptionQty !== ""
+                                    ? String(serviceOptionQty)
+                                    : "");
                             const gstEnabled = item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true;
                             const pstEnabled = item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false;
 
                             return (
-                                <tr key={idx}>
+                                <tr key={idx} className="odd:bg-white even:bg-gray-50/60 border-b border-gray-200">
                                     <td className="py-4 px-4">
-                                        <div className="font-medium text-gray-900 block whitespace-pre-line leading-relaxed">{desc}</div>
-                                        <div className="flex items-center gap-2 mt-1.5">
-                                            {serviceOption && (
-                                                <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-opacity-20 leading-none"
-                                                      style={{ color: settings.pageTabColor, backgroundColor: `${settings.pageTabColor}10`, borderColor: settings.pageTabColor }}>
-                                                    {serviceOption}
+                                        <div className="font-medium text-gray-900 block whitespace-pre-line leading-relaxed">
+                                            {desc}
+                                        </div>
+                                        {serviceOption && (
+                                            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] leading-snug text-gray-500">
+                                                <span>
+                                                    <span className="font-medium text-gray-600">Option:</span>{" "}
+                                                    <span className="text-gray-800">{serviceOption}</span>
                                                 </span>
-                                            )}
+                                                {optionDetailValue && (
+                                                    <>
+                                                        <span className="text-gray-300">•</span>
+                                                        <span>
+                                                            <span className="font-medium text-gray-600">{optionDetailLabel}:</span>{" "}
+                                                            <span className="text-gray-800">{optionDetailValue}</span>
+                                                        </span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
+                                        <div className="flex items-center gap-2 mt-1.5">
                                             {(item.item_status === "paid" || item.is_paid) && (
                                                 <span className="inline-flex items-center text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 leading-none">
                                                     Paid

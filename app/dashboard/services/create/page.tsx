@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { Plus, ArrowUp, ArrowDown, Info } from "lucide-react";
+import { Plus, ArrowUp, ArrowDown, Info, ImageIcon } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { SaveModal } from "@/components/SaveModal";
@@ -110,6 +110,8 @@ const ServicesFrom = () => {
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState<string>("");
   const [thumbnailName, setThumbnailName] = useState<string>("");
+  const [savedThumbnailError, setSavedThumbnailError] = useState<boolean>(false);
+  const [savedThumbnailLoaded, setSavedThumbnailLoaded] = useState<boolean>(false);
   const [ServiceDescription, setServiceDescription] = useState("");
   const [openColorPicker, setOpenColorPicker] = useState(false);
   const [openColorPicker1, setOpenColorPicker1] = useState(false);
@@ -667,6 +669,11 @@ const ServicesFrom = () => {
     };
   }, [thumbnailFile]);
 
+  useEffect(() => {
+    setSavedThumbnailError(false);
+    setSavedThumbnailLoaded(false);
+  }, [currentService?.thumbnail_url]);
+
   const optimizeThumbnailForUpload = async (file: File): Promise<File> => {
     const lowerName = file.name.toLowerCase();
     const isSvg = file.type === "image/svg+xml" || lowerName.endsWith(".svg");
@@ -1158,6 +1165,8 @@ const ServicesFrom = () => {
       } else {
         toast.error("Failed to submit data");
       }
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -1526,31 +1535,40 @@ const ServicesFrom = () => {
                             >
                               Thumbnail (Accepts JPG, PNG, SVG, WebP, GIF up to 20MB — Any aspect ratio)
                             </label>
-                            {(thumbnailFile || currentService?.thumbnail_url) && (
-                              <div className="mt-2 mb-3 flex items-center gap-3">
-                                <div className="relative w-full h-[140px] rounded-md overflow-hidden border border-gray-300 bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px] flex items-center justify-center p-2 shadow-inner">
-                                  {thumbnailFile && thumbnailPreviewUrl ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                      src={thumbnailPreviewUrl}
-                                      alt="Thumbnail preview"
-                                      className="w-full h-full object-contain"
-                                    />
-                                  ) : currentService?.thumbnail_url ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
+                            <div className="mt-2 mb-3 flex items-center gap-3">
+                              <div className="relative w-full h-[140px] rounded-md overflow-hidden border border-gray-300 bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px] flex items-center justify-center p-2 shadow-inner">
+                                {thumbnailFile && thumbnailPreviewUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={thumbnailPreviewUrl}
+                                    alt="Thumbnail preview"
+                                    className="w-full h-full object-contain"
+                                  />
+                                ) : currentService?.thumbnail_url && !savedThumbnailError ? (
+                                  <>
+                                    {!savedThumbnailLoaded && (
+                                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-gray-100 text-gray-400">
+                                        <ImageIcon className="w-8 h-8" />
+                                        <span className="text-xs">Loading image...</span>
+                                      </div>
+                                    )}
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img
                                       src={currentService.thumbnail_url}
                                       alt="Saved thumbnail"
-                                      className="w-full h-full object-contain"
-                                      onError={(e) => {
-                                        // Hide the image on error
-                                        e.currentTarget.style.display = "none";
-                                      }}
+                                      onLoad={() => setSavedThumbnailLoaded(true)}
+                                      onError={() => setSavedThumbnailError(true)}
+                                      className={`w-full h-full object-contain transition-opacity duration-200 ${savedThumbnailLoaded ? "opacity-100" : "opacity-0"}`}
                                     />
-                                  ) : null}
-                                </div>
+                                  </>
+                                ) : (
+                                  <div className="flex flex-col items-center justify-center gap-1 text-gray-400">
+                                    <ImageIcon className="w-8 h-8" />
+                                    <span className="text-xs">No thumbnail uploaded</span>
+                                  </div>
+                                )}
                               </div>
-                            )}
+                            </div>
 
                             <div className="flex mt-[12px] rounded-[6px] ">
                               {/* File info display area */}

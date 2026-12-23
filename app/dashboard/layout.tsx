@@ -14,6 +14,7 @@ import MobileBottomNav from "@/components/mobile/MobileBottomNav";
 import MobileHeader from "@/components/mobile/MobileHeader";
 import MobileMoreMenu from "@/components/mobile/MobileMoreMenu";
 import { StripeModeBanner } from "@/components/StripeModeIndicator";
+import { PendingCancellationFeeHost } from "./billing/components/PendingCancellationFeeHost";
 
 /** Map pathname to a human-readable page title for the mobile header */
 function getPageTitle(pathname: string): string {
@@ -112,6 +113,7 @@ const DashboardLayoutContentInternal = ({ children }: { children: React.ReactNod
                 <ProtectedAdminRoute>
                     {children}
                 </ProtectedAdminRoute>
+                <PendingCancellationFeeHost />
                 {!isMobile && <ScrollToTop />}
             </SidebarInset>
         </SidebarProvider>
