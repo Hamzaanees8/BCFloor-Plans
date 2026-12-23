@@ -1150,6 +1150,8 @@ const Schedule = ({
       const tz = propertyLocation?.timeZoneId || "America/Vancouver";
       const hasEventOnDate = (v.calendar_events || []).some((ev: any) => {
         if (!ev || ev.status === "cancelled" || !ev.start) return false;
+        // Ignore events without an address so they cannot bypass the home commute filter
+        if (!normalizeAddress(ev.location || "")) return false;
         const rawStart = String(ev.start);
         if (/^\d{4}-\d{2}-\d{2}$/.test(rawStart.trim())) {
           return rawStart.trim() === dateStr;
