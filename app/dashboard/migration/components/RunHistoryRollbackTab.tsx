@@ -38,7 +38,11 @@ export default function RunHistoryRollbackTab({
         try {
             const res = await MigrationApi.verify(orgId, launchDate, inFlightDays);
             setReport(res);
-            res.passed ? toast.success('All verification checks passed!') : toast.warning('Some verification checks require attention.');
+            if (res.passed) {
+                toast.success('All verification checks passed!');
+            } else {
+                toast.warning('Some verification checks require attention.');
+            }
         } catch (err: any) {
             toast.error(err.message || 'Verification failed');
         } finally {
