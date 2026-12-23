@@ -13,6 +13,7 @@ import { useWhiteLabel } from '@/app/context/Whitelabel';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileVendorToday from '@/components/mobile/vendor/MobileVendorToday';
 import { CalendarSyncNoticeModal } from './components/CalendarSyncNoticeModal';
+import VendorLaunchOnboardingBanner from '@/components/VendorLaunchOnboardingBanner';
 import { RefreshCw, AlertTriangle } from 'lucide-react';
 
 
@@ -238,6 +239,7 @@ const Page = () => {
 
     return (
         <div>
+            <VendorLaunchOnboardingBanner userType={userType} />
             {unsyncedOrders.length > 0 && (
                 <div className="w-full bg-amber-50 border-b border-amber-200 px-6 py-2.5 flex items-center justify-between text-xs font-alexandria">
                     <div className="flex items-center gap-2 text-amber-800">

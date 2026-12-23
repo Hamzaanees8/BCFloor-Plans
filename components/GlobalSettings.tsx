@@ -37,7 +37,9 @@ import {
     DisconnectQuickBook,
     GetQuickBookSyncQueue,
     RetryQuickBookSync,
+    QbSyncQueueData,
 } from "@/app/dashboard/global-settings/global-settings";
+import QuickBooksIntegrationCard from "./QuickBooksIntegrationCard";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Button } from "./ui/button";
 //import SaveDialog from './SaveDialog'
@@ -294,7 +296,7 @@ const GlobalSettings = () => {
     const [notificationEmail, setNotificationEmail] = useState<boolean>(true);
     const [emailType, setEmailType] = useState<string>("primary");
     const [quickBookStatus, setQuickBookStatus] = useState(false);
-    const [qbQueueInfo, setQbQueueInfo] = useState<{ pending_syncs?: number; synced_count?: number } | null>(null);
+    const [qbQueueInfo, setQbQueueInfo] = useState<QbSyncQueueData | null>(null);
     const [isQbSyncing, setIsQbSyncing] = useState(false);
     const [isQbDisconnecting, setIsQbDisconnecting] = useState(false);
     const [adminRoles, setAdminRoles] = useState<number[]>([]);
@@ -1232,6 +1234,17 @@ const GlobalSettings = () => {
         }
     }
 
+    const refreshQbSyncQueue = useCallback(async () => {
+        try {
+            const response = await GetQuickBookSyncQueue();
+            if (response.success) {
+                setQbQueueInfo(response.data);
+            }
+        } catch (error) {
+            console.error("Error fetching QB sync queue:", error);
+        }
+    }, []);
+
     async function handleRetryQbSync() {
         setIsQbSyncing(true);
         try {
@@ -1965,57 +1978,19 @@ const GlobalSettings = () => {
                                         </AccordionTrigger>
                                         <AccordionContent className="grid gap-4">
                                             <div className="w-full flex flex-col items-center">
-                                                <div className="w-full md:w-[410px] py-[32px] px-[10px] md:px-0 flex justify-center flex-col gap-[16px] text-[#424242] text-[14px] font-[400]">
-                                                    {!quickBookStatus ? (
-                                                        <Button
-                                                            onClick={handleQuickBookStatus}
-                                                            type="button"
-                                                            className={`${userType}-bg hover-${userType}-bg`}
-                                                        >
-                                                            {isLoading ? "Connecting..." : "Connect Quick Book"}
-                                                        </Button>
-                                                    ) : (
-                                                        <div className="flex flex-col gap-4 p-4 border border-gray-200 rounded-lg bg-gray-50/50">
-                                                            <div className="flex items-center justify-between">
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                                                                    <span className="font-medium text-gray-900 text-sm">QuickBooks Connected</span>
-                                                                </div>
-                                                                <Button
-                                                                    onClick={handleDisconnectQB}
-                                                                    type="button"
-                                                                    variant="outline"
-                                                                    disabled={isQbDisconnecting}
-                                                                    className="text-xs h-8 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
-                                                                >
-                                                                    {isQbDisconnecting ? "Disconnecting..." : "Disconnect"}
-                                                                </Button>
-                                                            </div>
-
-                                                            {qbQueueInfo && (
-                                                                <div className="text-xs text-gray-600 flex flex-col gap-1 border-t pt-3">
-                                                                    <div className="flex justify-between">
-                                                                        <span>Total Invoices Synced:</span>
-                                                                        <span className="font-semibold text-gray-800">{qbQueueInfo.synced_count ?? 0}</span>
-                                                                    </div>
-                                                                    <div className="flex justify-between">
-                                                                        <span>Pending / Unsynced:</span>
-                                                                        <span className="font-semibold text-amber-600">{qbQueueInfo.pending_syncs ?? 0}</span>
-                                                                    </div>
-                                                                </div>
-                                                            )}
-
-                                                            <Button
-                                                                onClick={handleRetryQbSync}
-                                                                type="button"
-                                                                disabled={isQbSyncing}
-                                                                variant="outline"
-                                                                className="text-xs h-9 mt-1 border-gray-300"
-                                                            >
-                                                                {isQbSyncing ? "Syncing..." : "Sync Pending Invoices"}
-                                                            </Button>
-                                                        </div>
-                                                    )}
+                                                <div className={`w-full ${quickBookStatus ? "md:w-[680px]" : "md:w-[410px]"} py-[32px] px-[10px] md:px-0 flex justify-center flex-col gap-[16px] text-[#424242] text-[14px] font-[400]`}>
+                                                    <QuickBooksIntegrationCard
+                                                        connected={quickBookStatus}
+                                                        isConnecting={isLoading}
+                                                        isDisconnecting={isQbDisconnecting}
+                                                        isSyncingAll={isQbSyncing}
+                                                        queueInfo={qbQueueInfo}
+                                                        userType={userType}
+                                                        onConnect={handleQuickBookStatus}
+                                                        onDisconnect={handleDisconnectQB}
+                                                        onSyncAll={handleRetryQbSync}
+                                                        onRefreshQueue={refreshQbSyncQueue}
+                                                    />
                                                 </div>
                                             </div>
                                         </AccordionContent>
@@ -3129,57 +3104,19 @@ const GlobalSettings = () => {
                                                 ))}
                                             </div>
                                         </div>
-                                        <div className="w-full md:w-[410px] py-[32px] px-[10px] md:px-0 flex justify-center flex-col gap-[16px] text-[#424242] text-[14px] font-[400]">
-                                            {!quickBookStatus ? (
-                                                <Button
-                                                    onClick={handleQuickBookStatus}
-                                                    type="button"
-                                                    className={`${userType}-bg hover-${userType}-bg`}
-                                                >
-                                                    {isLoading ? "Connecting..." : "Connect Quick Book"}
-                                                </Button>
-                                            ) : (
-                                                <div className="flex flex-col gap-4 p-4 border border-gray-200 rounded-lg bg-gray-50/50">
-                                                    <div className="flex items-center justify-between">
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                                                            <span className="font-medium text-gray-900 text-sm">QuickBooks Connected</span>
-                                                        </div>
-                                                        <Button
-                                                            onClick={handleDisconnectQB}
-                                                            type="button"
-                                                            variant="outline"
-                                                            disabled={isQbDisconnecting}
-                                                            className="text-xs h-8 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
-                                                        >
-                                                            {isQbDisconnecting ? "Disconnecting..." : "Disconnect"}
-                                                        </Button>
-                                                    </div>
-
-                                                    {qbQueueInfo && (
-                                                        <div className="text-xs text-gray-600 flex flex-col gap-1 border-t pt-3">
-                                                            <div className="flex justify-between">
-                                                                <span>Total Invoices Synced:</span>
-                                                                <span className="font-semibold text-gray-800">{qbQueueInfo.synced_count ?? 0}</span>
-                                                            </div>
-                                                            <div className="flex justify-between">
-                                                                <span>Pending / Unsynced:</span>
-                                                                <span className="font-semibold text-amber-600">{qbQueueInfo.pending_syncs ?? 0}</span>
-                                                            </div>
-                                                        </div>
-                                                    )}
-
-                                                    <Button
-                                                        onClick={handleRetryQbSync}
-                                                        type="button"
-                                                        disabled={isQbSyncing}
-                                                        variant="outline"
-                                                        className="text-xs h-9 mt-1 border-gray-300"
-                                                    >
-                                                        {isQbSyncing ? "Syncing..." : "Sync Pending Invoices"}
-                                                    </Button>
-                                                </div>
-                                            )}
+                                        <div className={`w-full ${quickBookStatus ? "md:w-[680px]" : "md:w-[410px]"} py-[32px] px-[10px] md:px-0 flex justify-center flex-col gap-[16px] text-[#424242] text-[14px] font-[400]`}>
+                                            <QuickBooksIntegrationCard
+                                                connected={quickBookStatus}
+                                                isConnecting={isLoading}
+                                                isDisconnecting={isQbDisconnecting}
+                                                isSyncingAll={isQbSyncing}
+                                                queueInfo={qbQueueInfo}
+                                                userType={userType}
+                                                onConnect={handleQuickBookStatus}
+                                                onDisconnect={handleDisconnectQB}
+                                                onSyncAll={handleRetryQbSync}
+                                                onRefreshQueue={refreshQbSyncQueue}
+                                            />
                                         </div>
                                     </div>
                                 </AccordionContent>
