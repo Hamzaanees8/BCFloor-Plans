@@ -189,8 +189,19 @@ const InvoicePdfDocument = ({ invoice, roleSettings }: InvoicePdfDocumentProps) 
                                 ? (item.order_service?.option || item.orderService?.option)
                                 : null;
                             const serviceOption = productOptionObj?.title;
-                            const serviceOptionQty = productOptionObj?.quantity;
-                            const optionSqFtRange = productOptionObj?.sq_ft_range;
+                            const serviceOptionQtyRaw = productOptionObj?.quantity;
+                            const hasOptionQty =
+                                serviceOptionQtyRaw !== null &&
+                                serviceOptionQtyRaw !== undefined &&
+                                String(serviceOptionQtyRaw).trim() !== "" &&
+                                (!Number.isNaN(Number(serviceOptionQtyRaw))
+                                    ? Number(serviceOptionQtyRaw) > 0
+                                    : true);
+                            const optionSqFtRangeStr = String(productOptionObj?.sq_ft_range ?? "").trim();
+                            const hasMeaningfulSqFtRange = Boolean(
+                                optionSqFtRangeStr &&
+                                !["0", "null", "none", "n/a", "-"].includes(optionSqFtRangeStr.toLowerCase())
+                            );
                             const optionSqFtRate = Number(productOptionObj?.sq_ft_rate ?? 0);
                             const serviceNameLower = String(
                                 item.order_service?.service?.name ||
@@ -200,7 +211,8 @@ const InvoicePdfDocument = ({ invoice, roleSettings }: InvoicePdfDocumentProps) 
                             ).toLowerCase();
                             const isSqFtService = Boolean(
                                 productOptionObj &&
-                                (optionSqFtRange ||
+                                !hasOptionQty &&
+                                (hasMeaningfulSqFtRange ||
                                     optionSqFtRate > 0 ||
                                     serviceNameLower.includes("floor plan") ||
                                     serviceNameLower.includes("floorplan") ||
@@ -215,12 +227,10 @@ const InvoicePdfDocument = ({ invoice, roleSettings }: InvoicePdfDocumentProps) 
                             const optionDetailValue = isSqFtService
                                 ? (propertySqFt > 0
                                     ? `${propertySqFt.toLocaleString()} sq ft`
-                                    : (optionSqFtRange && String(optionSqFtRange).trim().toLowerCase() !== String(serviceOption || "").trim().toLowerCase()
-                                        ? String(optionSqFtRange)
+                                    : (hasMeaningfulSqFtRange && optionSqFtRangeStr.toLowerCase() !== String(serviceOption || "").trim().toLowerCase()
+                                        ? optionSqFtRangeStr
                                         : ""))
-                                : (serviceOptionQty !== null && serviceOptionQty !== undefined && serviceOptionQty !== ""
-                                    ? String(serviceOptionQty)
-                                    : "");
+                                : (hasOptionQty ? String(serviceOptionQtyRaw).trim() : "");
                             const gstEnabled = item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true;
                             const pstEnabled = item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false;
 
