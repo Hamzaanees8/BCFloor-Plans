@@ -55,6 +55,7 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
 
     // Shared States
     const [isLoading, setIsLoading] = React.useState(false);
+    const [legacySetupState, setLegacySetupState] = React.useState<{ email: string; message: string; sending: boolean; sent: boolean } | null>(null);
     const { setUserType } = useAppContext();
     const { organization } = useOrganization();
     const { orgSlug, selectedOrg, isOrgLocked, organizations: bookNowOrgs } = useBookNowOrg();
@@ -99,8 +100,8 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
             return;
         }
 
-        if (!password.trim() || password.length < 6) {
-            toast.error("Password must be at least 6 characters");
+        if (!password.trim()) {
+            toast.error("Please enter your password");
             return;
         }
 
@@ -162,11 +163,45 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
                 toast.error("Login failed. Please try again.");
             }
         } catch (error: unknown) {
+            const typedErr = error as Error & { code?: string; email?: string };
+            if (typedErr?.code === 'LEGACY_PASSWORD_SETUP_REQUIRED' || typedErr?.code === 'LEGACY_FIRST_LOGIN_FAILED') {
+                setLegacySetupState({
+                    email: typedErr.email || email.trim(),
+                    message: typedErr.message,
+                    sending: false,
+                    sent: false,
+                });
+                return;
+            }
             const message = error instanceof Error ? error.message : "Login failed";
             console.error("Login error:", error);
             toast.error(message);
         } finally {
             setIsLoading(false);
+        }
+    };
+
+    const handleSendSetupLink = async () => {
+        if (!legacySetupState) return;
+        setLegacySetupState(prev => prev ? { ...prev, sending: true } : null);
+        try {
+            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/forgot-password`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({
+                    email: legacySetupState.email,
+                    role: 'agent',
+                    organization_id: organization?.org_id || selectedOrg?.id,
+                    organization_slug: orgSlug || undefined,
+                }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.message || 'Could not send setup link.');
+            setLegacySetupState(prev => prev ? { ...prev, sending: false, sent: true } : null);
+            toast.success('Setup link sent! Check your inbox.');
+        } catch (err: any) {
+            setLegacySetupState(prev => prev ? { ...prev, sending: false } : null);
+            toast.error(err.message || 'Failed to send setup link.');
         }
     };
 
@@ -323,6 +358,25 @@ export const RealtorSignInModal: React.FC<RealtorSignInModalProps> = ({ open, se
                                     className="h-[42px] bg-[#EEEEEE] border-[1px] border-[#BBBBBB]"
                                 />
                             </div>
+
+                            {legacySetupState && (
+                                <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-2">
+                                    <p className="font-semibold">Upgraded Portal Account Detected</p>
+                                    <p className="text-emerald-800">{legacySetupState.message}</p>
+                                    {legacySetupState.sent ? (
+                                        <p className="font-semibold text-emerald-700">Setup link sent to {legacySetupState.email}! Setting your password will sign you straight in.</p>
+                                    ) : (
+                                        <Button
+                                            type="button"
+                                            onClick={handleSendSetupLink}
+                                            disabled={legacySetupState.sending}
+                                            className="w-full h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                                        >
+                                            {legacySetupState.sending ? "Sending link..." : "Email me a 1-click password setup link"}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="flex gap-2 mt-6">
                                 <Button

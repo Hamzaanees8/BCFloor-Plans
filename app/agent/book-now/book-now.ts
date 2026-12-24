@@ -193,7 +193,10 @@ export async function agentLogin(
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            throw new Error(error.message || "Login failed");
+            const err = new Error(error.message || "Login failed") as Error & { code?: string; email?: string };
+            err.code = error.code;
+            err.email = error.email;
+            throw err;
         }
 
         return await response.json();

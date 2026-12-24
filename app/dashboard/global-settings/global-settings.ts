@@ -435,6 +435,37 @@ export async function DisconnectQuickBook() {
   }
 }
 
+export interface QbQueueItem {
+  key: string;
+  entity_type: 'agent_invoice' | 'vendor_invoice';
+  uuid: string;
+  id: number;
+  invoice_number: string;
+  order_id?: number | null;
+  recipient_name: string;
+  subtitle?: string;
+  amount: number;
+  total: number;
+  currency: string;
+  status: string;
+  paid_at?: string | null;
+  created_at?: string | null;
+  skipped_at?: string | null;
+}
+
+export interface QbSyncQueueData {
+  pending_syncs: number;
+  synced_count: number;
+  skipped_count?: number;
+  pending_items?: QbQueueItem[];
+  skipped_items?: QbQueueItem[];
+}
+
+export interface QbSelectionPayload {
+  agent_invoice_uuids?: string[];
+  vendor_invoice_uuids?: string[];
+}
+
 export async function GetQuickBookSyncQueue() {
   try {
     const response = await api.get(`/quickbooks/sync/queue`);
@@ -453,6 +484,21 @@ export async function RetryQuickBookSync() {
     console.error("Failed to retry QuickBook sync:", error);
     throw error;
   }
+}
+
+export async function SyncSelectedQuickBookInvoices(payload: QbSelectionPayload) {
+  const response = await api.post(`/quickbooks/sync/selected`, payload);
+  return response.data;
+}
+
+export async function SkipSelectedQuickBookInvoices(payload: QbSelectionPayload) {
+  const response = await api.post(`/quickbooks/sync/skip`, payload);
+  return response.data;
+}
+
+export async function UnskipSelectedQuickBookInvoices(payload: QbSelectionPayload) {
+  const response = await api.post(`/quickbooks/sync/unskip`, payload);
+  return response.data;
 }
 
 
@@ -767,6 +813,33 @@ export interface Organization {
   has_stripe_secret_key?: boolean;
   has_stripe_webhook_secret?: boolean;
   byo_stripe_enabled?: boolean;
+  stripe_mode?: StripeMode;
+  stripe_setup_complete?: boolean;
+}
+
+export type StripeMode = 'sandbox' | 'live' | 'unconfigured' | 'unknown';
+
+export interface StripeModeResponse {
+  status: boolean;
+  data: {
+    stripe_mode: StripeMode;
+    byo_stripe_enabled: boolean;
+    stripe_setup_complete: boolean;
+    missing_stripe_fields?: string[];
+    has_stripe_publishable_key?: boolean;
+    has_stripe_secret_key?: boolean;
+    has_stripe_webhook_secret?: boolean;
+    is_global_super_admin?: boolean;
+    organization_uuid?: string | null;
+    organization_name?: string | null;
+  };
+}
+
+export async function GetStripeMode(organizationUuid?: string): Promise<StripeModeResponse> {
+  const response = await api.get('/stripe/mode', {
+    params: organizationUuid ? { organization_uuid: organizationUuid } : undefined,
+  });
+  return response.data;
 }
 
 export interface OrganizationPayload {

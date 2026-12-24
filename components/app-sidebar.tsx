@@ -17,6 +17,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
   Calendar,
+  Database,
   // File,
   House,
   LogOut,
@@ -138,6 +139,11 @@ const data = {
           icon: Printer,
         },
         {
+          title: "Data Migration",
+          url: "/dashboard/migration",
+          icon: Database,
+        },
+        {
           title: "Global Settings",
           url: "/dashboard/global-settings",
           icon: Sliders,
@@ -241,6 +247,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           : group.title,
       items: group.items
         .filter((item) => {
+          // Data Migration Control Center (Super Admin / Org Admin only)
+          if (item.url === "/dashboard/migration" && userType !== "admin") {
+            return false;
+          }
+
           // Vendor Billing (Admin or Vendor)
           if (
             item.url === "/dashboard/vendor-billing" &&

@@ -182,19 +182,26 @@ export default function VendorInvoicesListPage() {
             } else {
                 const failMsg = result?.message || result?.error || "Payment failed";
                 const lower = String(failMsg).toLowerCase();
-                toast.error(
-                    lower.includes("connect") || lower.includes("account") || lower.includes("stripe")
-                        ? "Payment Failed: Vendor does not have a connected Stripe account. Please ask vendor to connect their Stripe account under Vendor Settings, or use Manual Payment."
-                        : failMsg
-                );
+                if (result?.code === "STRIPE_NOT_CONFIGURED" || lower.includes("payment setup") || lower.includes("organization")) {
+                    toast.error(failMsg);
+                } else {
+                    toast.error(
+                        lower.includes("connect") || lower.includes("account") || lower.includes("stripe")
+                            ? "Payment Failed: Vendor does not have a connected Stripe account. Please ask vendor to connect their Stripe account under Vendor Settings, or use Manual Payment."
+                            : failMsg
+                    );
+                }
             }
         } catch (err: any) {
             console.error("Payment error:", err);
+            const backendCode = err.response?.data?.code;
             const backendMsg = err.response?.data?.message || err.response?.data?.error || err.response?.data?.detail;
             const rawMsg = backendMsg || err.message || "";
             const lower = String(rawMsg).toLowerCase();
 
-            if (lower.includes("500") || lower.includes("request failed") || lower.includes("connect") || lower.includes("account")) {
+            if (backendCode === "STRIPE_NOT_CONFIGURED" || lower.includes("payment setup") || lower.includes("organization")) {
+                toast.error(rawMsg);
+            } else if (lower.includes("500") || lower.includes("request failed") || lower.includes("connect") || lower.includes("account")) {
                 toast.error("Payment Failed: Vendor does not have a connected Stripe account. Please ask vendor to connect their Stripe account under Vendor Settings, or use Manual Payment.");
             } else {
                 toast.error(rawMsg || "Payment failed. Please check vendor Stripe setup.");

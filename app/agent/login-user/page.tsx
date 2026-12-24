@@ -22,6 +22,7 @@ function LoginUser() {
         password: false,
     })
     const [isLoading, setIsLoading] = useState(false);
+    const [legacySetupState, setLegacySetupState] = useState<{ email: string; message: string; sending: boolean; sent: boolean } | null>(null);
     const { setUserType } = useAppContext();
     const { organization, isOrganizationLoaded } = useOrganization();
     const params = useParams();
@@ -39,7 +40,7 @@ function LoginUser() {
 
         const newErrors = {
             email: email.trim() === '' || !isValidEmail(email),
-            password: password.trim() === '' || password.length < 6,
+            password: password.trim() === '',
         };
 
         setErrors(newErrors)
@@ -87,12 +88,45 @@ function LoginUser() {
                     : '/dashboard/calendar';
             router.push(targetRoute);
         } catch (error: unknown) {
+            setIsLoading(false)
+            const typedErr = error as Error & { code?: string; email?: string };
+            if (typedErr?.code === 'LEGACY_PASSWORD_SETUP_REQUIRED' || typedErr?.code === 'LEGACY_FIRST_LOGIN_FAILED') {
+                setLegacySetupState({
+                    email: typedErr.email || email.trim(),
+                    message: typedErr.message,
+                    sending: false,
+                    sent: false,
+                });
+                return;
+            }
             if (error instanceof Error) {
-                setIsLoading(false)
                 console.error(error.message);
                 toast.error(error.message)
             }
-            setIsLoading(false)
+        }
+    };
+
+    const handleSendSetupLink = async () => {
+        if (!legacySetupState) return;
+        setLegacySetupState(prev => prev ? { ...prev, sending: true } : null);
+        try {
+            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/forgot-password`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({
+                    email: legacySetupState.email,
+                    role: 'agent',
+                    organization_id: organization?.org_id,
+                    organization_slug: orgSlug,
+                }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.message || 'Could not send setup link.');
+            setLegacySetupState(prev => prev ? { ...prev, sending: false, sent: true } : null);
+            toast.success('Setup link sent! Check your inbox.');
+        } catch (err: any) {
+            setLegacySetupState(prev => prev ? { ...prev, sending: false } : null);
+            toast.error(err.message || 'Failed to send setup link.');
         }
     };
     return (
@@ -139,6 +173,24 @@ function LoginUser() {
                         }}
                     />
                 </div>
+                {legacySetupState && (
+                    <div className='rounded-[6px] border border-emerald-200 bg-emerald-50 p-3.5 text-[13px] text-emerald-900 space-y-2'>
+                        <p className='font-[500]'>Upgraded Portal Account Detected</p>
+                        <p className='text-[12px] text-emerald-800'>{legacySetupState.message}</p>
+                        {legacySetupState.sent ? (
+                            <p className='text-[12px] font-[600] text-emerald-700'>Setup link sent to {legacySetupState.email}! Setting your password will sign you straight in.</p>
+                        ) : (
+                            <Button
+                                type='button'
+                                onClick={handleSendSetupLink}
+                                disabled={legacySetupState.sending}
+                                className='w-full h-[36px] text-[13px] bg-emerald-600 hover:bg-emerald-700 text-white'
+                            >
+                                {legacySetupState.sending ? 'Sending link...' : 'Email me a 1-click password setup link'}
+                            </Button>
+                        )}
+                    </div>
+                )}
                 <Button
                     type='submit'
                     disabled={isLoading || !isOrganizationLoaded || (requiresOrganization && !organization)}

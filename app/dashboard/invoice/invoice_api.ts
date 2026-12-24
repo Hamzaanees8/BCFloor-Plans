@@ -160,7 +160,8 @@ export async function PayInvoiceWithStripe(
             );
             return;
         }
-        throw err;
+        const message = respData?.message || err?.message || 'Failed to create payment session';
+        throw new Error(message);
     }
 }
 
