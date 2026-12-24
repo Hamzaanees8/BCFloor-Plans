@@ -48,6 +48,7 @@ export const DYNAMIC_TAG_DESCRIPTIONS: Record<string, string> = {
 
   // Orders & Services
   order_id: "Unique order reference ID.",
+  order_status: "Current status of the order (e.g., Confirmed, Processing, Cancelled).",
   service_name: "Name of the ordered service or appointment.",
   service_url: "Direct link to view the service or media.",
   media_count: "Number of media files (photos/videos/files) uploaded.",
@@ -61,6 +62,7 @@ export const DYNAMIC_TAG_DESCRIPTIONS: Record<string, string> = {
 
   // Billing & Invoices
   amount: "Total order or payment amount.",
+  payment_status: "Current payment status of the order (e.g., PAID, UNPAID, PARTIAL).",
   payment_for: "Description of what the payment covers.",
   payment_scope: "Scope of the payment (e.g., Full Order Invoice or specific service).",
   payment_method: "Payment method used (e.g., Credit Card).",
@@ -177,6 +179,7 @@ export const DYNAMIC_TAG_CATEGORIES: TagCategory[] = [
     keywords: ["order", "service", "media", "changes", "message"],
     tags: [
       "{{order_id}}",
+      "{{order_status}}",
       "{{service_name}}",
       "{{service_url}}",
       "{{changes_summary}}",
@@ -191,6 +194,7 @@ export const DYNAMIC_TAG_CATEGORIES: TagCategory[] = [
     keywords: ["payment", "billing", "invoice", "receipt", "amount", "cost", "price", "fee", "transfer"],
     tags: [
       "{{amount}}",
+      "{{payment_status}}",
       "{{payment_for}}",
       "{{payment_scope}}",
       "{{payment_method}}",

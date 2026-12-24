@@ -44,6 +44,7 @@ interface CancelOrderDialogProps {
   previewData: CancelPreviewData | null;
   mode?: "order" | "service";
   targetName?: string;
+  suppressNotifyPrompt?: boolean;
   onConfirm: (reason?: string, waiveFee?: boolean) => Promise<boolean | undefined>;
 }
 
@@ -55,6 +56,7 @@ export default function CancelOrderDialog({
   previewData,
   mode = "order",
   targetName,
+  suppressNotifyPrompt = false,
   onConfirm,
 }: CancelOrderDialogProps) {
   const { appliedSettings } = useWhiteLabel();
@@ -308,13 +310,27 @@ export default function CancelOrderDialog({
                 )}
 
                 {isAdmin && previewData.cancellation_fee > 0 && (
-                  <label className="flex items-center gap-2 text-sm">
+                  <label
+                    className={`flex items-start gap-3 rounded-lg border-2 p-3 cursor-pointer transition-colors ${
+                      waiveFee
+                        ? "border-[#6BAE41] bg-green-50"
+                        : "border-amber-300 bg-amber-50 hover:bg-amber-100/70"
+                    }`}
+                  >
                     <input
                       type="checkbox"
                       checked={waiveFee}
                       onChange={(event) => setWaiveFee(event.target.checked)}
+                      className="mt-0.5 h-5 w-5 accent-[#6BAE41] cursor-pointer shrink-0"
                     />
-                    Waive the ${previewData.cancellation_fee.toFixed(2)} cancellation fee
+                    <div className="flex flex-col">
+                      <span className="text-[14px] font-bold text-[#1F2937]">
+                        Waive Cancellation Fee (${previewData.cancellation_fee.toFixed(2)})
+                      </span>
+                      <span className="text-[12px] text-[#4B5563]">
+                        Admin override: cancel without charging the late fee.
+                      </span>
+                    </div>
                   </label>
                 )}
 
@@ -388,7 +404,7 @@ export default function CancelOrderDialog({
                 <Button
                   onClick={async () => {
                     if (await onConfirm(reason, isAdmin && waiveFee)) {
-                      if (isAdmin) {
+                      if (isAdmin && !suppressNotifyPrompt) {
                         setShowNotifyPrompt(true);
                       } else {
                         onOpenChange(false);

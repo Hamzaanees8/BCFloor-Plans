@@ -214,7 +214,7 @@ export function MultiSelectDropdown({
         </div>
 
         <div className="flex flex-col space-y-1 max-h-64 overflow-y-auto">
-          {type === 'service' && (
+          {type === 'service' && userType !== 'agent' && (
             <label
               key="TIME_OFF"
               className={cn(

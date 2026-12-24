@@ -1291,6 +1291,7 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                     isLoading={isCancelServiceLoading}
                     previewData={cancelPreviewData}
                     mode="service"
+                    suppressNotifyPrompt={true}
                     targetName={cancelTargetService?.name}
                     onConfirm={handleConfirmCancelService}
                 />

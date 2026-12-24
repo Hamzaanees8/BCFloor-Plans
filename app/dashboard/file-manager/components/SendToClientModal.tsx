@@ -67,9 +67,6 @@ export default function SendToClientModal({
     "agent",
   ]);
   const [showHistory, setShowHistory] = useState(false);
-  const [latestDelivery, setLatestDelivery] = useState<
-    MediaDeliveryRecord | undefined
-  >(undefined);
 
   // Reset internal states whenever modal opens or service changes
   useEffect(() => {
@@ -79,7 +76,6 @@ export default function SendToClientModal({
       setIsSending(false);
       setCustomMessage("");
       setShowHistory(false);
-      setLatestDelivery(undefined);
     }
   }, [open, currentService?.uuid]);
 
@@ -254,17 +250,19 @@ export default function SendToClientModal({
     }
   };
 
-  // Handle Send to Client API call
-  const handleSendToClient = async () => {
+  // Execute Send to Client API call (deferred until the end of the flow)
+  const executeSendToClient = async (): Promise<
+    MediaDeliveryRecord | undefined | null
+  > => {
     if (!orderData?.uuid) {
       toast.error("Order UUID is missing.");
-      return;
+      return null;
     }
 
     const token = localStorage.getItem("token") || "";
     if (!token) {
       toast.error("You must be logged in to send media.");
-      return;
+      return null;
     }
 
     setIsSending(true);
@@ -280,14 +278,31 @@ export default function SendToClientModal({
         token,
       );
 
-      setLatestDelivery(res?.data?.delivery);
-      setShowNotifyPrompt(true);
+      const delivery = res?.data?.delivery;
+      return delivery;
     } catch (err: any) {
       console.error("Failed to send media to client:", err);
       toast.error(err?.message || "Failed to send media to client.");
+      return null;
     } finally {
       setIsSending(false);
     }
+  };
+
+  // Step 0: Open Notify Agent prompt without committing delivery yet
+  const handleSendToClient = () => {
+    if (!orderData?.uuid) {
+      toast.error("Order UUID is missing.");
+      return;
+    }
+
+    const token = localStorage.getItem("token") || "";
+    if (!token) {
+      toast.error("You must be logged in to send media.");
+      return;
+    }
+
+    setShowNotifyPrompt(true);
   };
 
   const modalTitle = isZeroApproved
@@ -643,6 +658,48 @@ export default function SendToClientModal({
               </div>
             )}
 
+            {/* Auto Agent-Approval Info Banner */}
+            {!isNoMedia &&
+              !isFloorPlanService &&
+              !isQuoteOnlyService &&
+              packageLimit > 0 &&
+              effectiveApprovedCount > 0 && (
+                <div
+                  className={`p-3 rounded-[8px] border flex items-start gap-2.5 text-[12px] ${
+                    effectiveApprovedCount <= packageLimit
+                      ? "bg-blue-50 border-blue-200 text-blue-900"
+                      : "bg-amber-50 border-amber-200 text-amber-900"
+                  }`}
+                >
+                  <FileCheck
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      effectiveApprovedCount <= packageLimit
+                        ? "text-blue-600"
+                        : "text-amber-600"
+                    }`}
+                  />
+                  <p className="leading-snug">
+                    {effectiveApprovedCount <= packageLimit ? (
+                      <>
+                        <span className="font-semibold">Auto-selection:</span>{" "}
+                        Because {effectiveApprovedCount} of {packageLimit}{" "}
+                        photos are approved, they will automatically be marked
+                        as agent-approved when sent.
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-semibold">
+                          Manual selection required:
+                        </span>{" "}
+                        {effectiveApprovedCount} approved photos exceed the
+                        package limit of {packageLimit}. The agent will manually
+                        select up to {packageLimit} photos.
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+
             {/* Floor Plan Missing Square Footage Warning Banner */}
             {isFloorPlanMissingSqFt && (
               <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-[10px] flex items-start gap-3 mt-3">
@@ -842,13 +899,9 @@ export default function SendToClientModal({
         open={showNotifyPrompt}
         onOpenChange={(val) => {
           setShowNotifyPrompt(val);
-          if (!val && !showEmailModal) {
-            onSuccess?.(latestDelivery);
-            onOpenChange(false);
-          }
         }}
         title="SAVE AND EXIT"
-        description="Media has been sent to the client. Select who should receive an email notification:"
+        description="Choose whether to send an email notification to the client before completing delivery:"
         options={[
           {
             role: "agent",
@@ -862,11 +915,14 @@ export default function SendToClientModal({
           setTargetEmailRoles(selectedRoles);
           setShowEmailModal(true);
         }}
-        onSkip={() => {
+        onSkip={async () => {
           setShowNotifyPrompt(false);
-          toast.success("Media sent to client.");
-          onSuccess?.(latestDelivery);
-          onOpenChange(false);
+          const delivery = await executeSendToClient();
+          if (delivery !== null) {
+            toast.success("Media sent to client.");
+            onSuccess?.(delivery);
+            onOpenChange(false);
+          }
         }}
       />
 
@@ -876,8 +932,6 @@ export default function SendToClientModal({
           open={showEmailModal}
           onClose={() => {
             setShowEmailModal(false);
-            onSuccess?.(latestDelivery);
-            onOpenChange(false);
           }}
           eventType="media_uploaded"
           eventLabel="Media Uploaded / Ready"
@@ -903,10 +957,13 @@ export default function SendToClientModal({
               ? `${orderData.agent.first_name} ${orderData.agent.last_name || ""}`.trim()
               : undefined,
           }}
-          onComplete={() => {
+          onComplete={async () => {
             setShowEmailModal(false);
-            onSuccess?.(latestDelivery);
-            onOpenChange(false);
+            const delivery = await executeSendToClient();
+            if (delivery !== null) {
+              onSuccess?.(delivery);
+              onOpenChange(false);
+            }
           }}
         />
       )}

@@ -287,11 +287,15 @@ export async function Edit(
   payload: OrderPayload,
   token: string,
   acceptedRescheduleFeeCents?: number,
+  waiveRescheduleFee?: boolean,
 ): Promise<any> {
   const API_URL = process.env.NEXT_PUBLIC_API_URL;
   const formData = payloadToFormData(payload);
   if (acceptedRescheduleFeeCents !== undefined) {
     formData.set("accepted_reschedule_fee_cents", String(acceptedRescheduleFeeCents));
+  }
+  if (waiveRescheduleFee) {
+    formData.set("waive_reschedule_fee", "1");
   }
 
   const response = await fetch(`${API_URL}/orders/${orderId}`, {

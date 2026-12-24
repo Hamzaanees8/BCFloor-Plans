@@ -125,7 +125,7 @@ export default function UpgradeServicePopup({
                 }
             })
 
-            await UpdateOrderService(
+            const upgradeRes = await UpdateOrderService(
                 orderData.uuid,
                 allServices,
                 token
@@ -139,11 +139,13 @@ export default function UpgradeServicePopup({
             const summary = `${serviceTitle} upgraded from ${previousOptionTitle} to ${newOptionTitle}${selectedOption?.amount ? ` ($${Number(selectedOption.amount).toFixed(2)})` : ""}`;
             setUpgradeSummary(summary);
 
-            const currentServiceAmt = Number(currentBookedService.amount || 0);
-            const newServiceAmt = Number(selectedOption.amount ?? 0);
-            const currentOrderTotal = Number(orderData.amount || 0);
-            const updatedTotal = currentOrderTotal > 0 ? (currentOrderTotal - currentServiceAmt + newServiceAmt) : newServiceAmt;
-            setNewTotalAmount(`$${updatedTotal.toFixed(2)}`);
+            // Derive tax-inclusive total from refreshed order invoices when available
+            const refreshedInvoices: any[] = (upgradeRes as any)?.data?.invoices || (orderData as any)?.invoices || [];
+            const activeInvoices = refreshedInvoices.filter((inv: any) => inv?.status !== 'void' && inv?.status !== 'refunded' && Number(inv?.refunded_amount || 0) === 0);
+            const consolidatedInvoices = activeInvoices.filter((inv: any) => String(inv?.notes || '').startsWith('Consolidated'));
+            const billableInvoices = consolidatedInvoices.length > 0 ? consolidatedInvoices : activeInvoices;
+            const invoiceTotal = billableInvoices.reduce((sum: number, inv: any) => sum + Number(inv?.total || 0), 0);
+            setNewTotalAmount(invoiceTotal > 0 ? `$${invoiceTotal.toFixed(2)}` : "");
 
             // Call success callback to refresh data in background
             if (onSuccess) {
@@ -255,30 +257,48 @@ export default function UpgradeServicePopup({
         />
 
         {/* Step 2: Streamlined Runtime Email Editor Modal */}
-        {showEmailModal && (
-            <RuntimeEmailEditorModal
-                open={showEmailModal}
-                onClose={() => setShowEmailModal(false)}
-                eventType="order_updated"
-                eventLabel="Package Upgraded"
-                queueRoles={targetEmailRoles}
-                orderUuid={orderData?.uuid}
-                serviceUuid={currentBookedService?.uuid}
-                recipientEmails={{
-                    agent: orderData?.agent?.email || (orderData as any)?.user?.email,
-                    vendor: (orderData as any)?.vendor?.email || (orderData?.services?.[0] as any)?.vendor?.email,
-                }}
-                recipientNames={{
-                    agent: orderData?.agent?.first_name ? `${orderData.agent.first_name} ${orderData.agent.last_name || ""}`.trim() : undefined,
-                    vendor: (orderData as any)?.vendor?.full_name || (orderData?.services?.[0] as any)?.vendor?.full_name || undefined,
-                }}
-                extraData={{
-                    changes_summary: upgradeSummary || "Order details and package updated.",
-                    amount: newTotalAmount || (orderData?.amount ? `$${Number(orderData.amount).toFixed(2)}` : undefined),
-                    total_amount: newTotalAmount || (orderData?.amount ? `$${Number(orderData.amount).toFixed(2)}` : undefined),
-                }}
-            />
-        )}
+        {showEmailModal && (() => {
+            const bookedServiceId = currentBookedService?.service_id || (currentService as any)?.id;
+            const bookedServiceUuid = (currentBookedService as any)?.service?.uuid || currentService?.uuid;
+            const matchingSlot = (orderData?.slots || []).find((s: any) =>
+                (bookedServiceId && s?.service_id === bookedServiceId) ||
+                (bookedServiceUuid && s?.service?.uuid === bookedServiceUuid)
+            );
+            const targetVendor =
+                (currentBookedService as any)?.vendor ||
+                matchingSlot?.vendor ||
+                (orderData as any)?.vendor;
+            const vendorEmail = targetVendor?.email || undefined;
+            const vendorName =
+                targetVendor?.full_name ||
+                (targetVendor?.first_name
+                    ? `${targetVendor.first_name} ${targetVendor.last_name || ""}`.trim()
+                    : undefined);
+
+            return (
+                <RuntimeEmailEditorModal
+                    open={showEmailModal}
+                    onClose={() => setShowEmailModal(false)}
+                    eventType="order_updated"
+                    eventLabel="Package Upgraded"
+                    queueRoles={targetEmailRoles}
+                    orderUuid={orderData?.uuid}
+                    serviceUuid={currentBookedService?.uuid}
+                    recipientEmails={{
+                        agent: orderData?.agent?.email || (orderData as any)?.user?.email,
+                        vendor: vendorEmail,
+                    }}
+                    recipientNames={{
+                        agent: orderData?.agent?.first_name ? `${orderData.agent.first_name} ${orderData.agent.last_name || ""}`.trim() : undefined,
+                        vendor: vendorName,
+                    }}
+                    extraData={{
+                        changes_summary: upgradeSummary || "Order details and package updated.",
+                        ...(newTotalAmount ? { amount: newTotalAmount, total_amount: newTotalAmount } : {}),
+                    }}
+                />
+            );
+        })()}
         </>
     );
 }

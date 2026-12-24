@@ -24,6 +24,7 @@ import {
   Trash2,
   UserCheck,
   Undo2,
+  Lock,
 } from "lucide-react";
 import { DownloadIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
@@ -322,6 +323,15 @@ function FileTab1({
   // Use passed currentBookedService
   const bookingToUse = currentBookedService;
 
+  const isServicePaid = Boolean(
+    paymentSuccess ||
+      bookingToUse?.payment_status === "PAID" ||
+      orderData?.payment_status === "PAID" ||
+      (bookingToUse as any)?.media_access === true,
+  );
+  const isSelectionLocked = isServicePaid && !isAdminActingAsAgent;
+  const packageQuantity = Number(bookingToUse?.option?.quantity || 0);
+
   // Filter existing files safely with useMemo
   const currentServiceFiles = useMemo(() => {
     let files = filesData?.files
@@ -388,6 +398,22 @@ function FileTab1({
     sortBy,
     mediaDateBoundary,
   ]);
+
+  const selectedPhotoCount = useMemo(
+    () =>
+      (currentServiceFiles || []).filter(
+        (f) => f.is_agent_approved && !f.is_complimentary && f.type === "photo",
+      ).length,
+    [currentServiceFiles],
+  );
+  const remainingSelectionSlots =
+    packageQuantity > 0
+      ? Math.max(0, packageQuantity - selectedPhotoCount)
+      : Infinity;
+  const isAgentSelectionLimitReached =
+    effectiveUserType === "agent" &&
+    packageQuantity > 0 &&
+    selectedPhotoCount >= packageQuantity;
 
   const filesForService = useMemo(
     () => selectedFiles.filter((f) => f.service_id === currentService?.uuid),
@@ -1305,10 +1331,21 @@ function FileTab1({
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <div
-                        className={`absolute bottom-2 left-2 z-10 ${isReorderActive ? "hidden" : "flex"} items-center bg-white/80 p-1 rounded cursor-pointer`}
+                        className={`absolute bottom-2 left-2 z-10 ${isReorderActive ? "hidden" : "flex"} items-center bg-white/80 p-1 rounded ${
+                          isSelectionLocked && file.is_agent_approved
+                            ? "cursor-not-allowed opacity-90"
+                            : "cursor-pointer"
+                        }`}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
+                          // Prevent agent from unselecting media after payment (Admin acting as agent can override)
+                          if (isSelectionLocked && file.is_agent_approved) {
+                            toast.info(
+                              "Selected media is locked and cannot be unselected after payment.",
+                            );
+                            return;
+                          }
                           if (
                             isBulkSelecting &&
                             file.uuid &&
@@ -1316,8 +1353,20 @@ function FileTab1({
                           ) {
                             setBulkSelectedIds((prev) => {
                               const next = new Set(prev);
-                              if (next.has(file.uuid)) next.delete(file.uuid);
-                              else next.add(file.uuid);
+                              if (next.has(file.uuid)) {
+                                next.delete(file.uuid);
+                              } else {
+                                if (
+                                  packageQuantity > 0 &&
+                                  next.size >= remainingSelectionSlots
+                                ) {
+                                  toast.error(
+                                    `You can only select up to ${packageQuantity} photos for this service.`,
+                                  );
+                                  return prev;
+                                }
+                                next.add(file.uuid);
+                              }
                               return next;
                             });
                             return;
@@ -1336,6 +1385,12 @@ function FileTab1({
                             return;
                           }
                           if (!file.is_agent_approved) {
+                            if (isAgentSelectionLimitReached) {
+                              toast.error(
+                                `You have already selected the maximum of ${packageQuantity} photos for this service.`,
+                              );
+                              return;
+                            }
                             const cardEl = (
                               e.currentTarget as HTMLElement
                             ).closest("[data-fileid]") as HTMLElement | null;
@@ -1451,22 +1506,41 @@ function FileTab1({
                         }}
                       >
                         <div
-                          className={`w-4 h-4 border rounded mr-1 flex items-center justify-center ${file.is_agent_approved ? `${effectiveUserType}-bg ${effectiveUserType}-border` : "bg-white border-[#7D7D7D]"}`}
+                          className={`w-4 h-4 border rounded mr-1 flex items-center justify-center ${
+                            isSelectionLocked && file.is_agent_approved
+                              ? "bg-slate-600 border-slate-600"
+                              : file.is_agent_approved
+                                ? `${effectiveUserType}-bg ${effectiveUserType}-border`
+                                : "bg-white border-[#7D7D7D]"
+                          }`}
                         >
-                          {file.is_agent_approved && (
-                            <Check color="white" size={12} />
-                          )}
+                          {file.is_agent_approved &&
+                            (isSelectionLocked ? (
+                              <Lock color="white" size={10} />
+                            ) : (
+                              <Check color="white" size={12} />
+                            ))}
                         </div>
                         <span className="text-[10px] font-bold text-[#7D7D7D]">
-                          {file.is_agent_approved ? "Selected" : "Select"}
+                          {file.is_agent_approved
+                            ? isSelectionLocked
+                              ? "Locked"
+                              : "Selected"
+                            : "Select"}
                         </span>
                       </div>
                     </TooltipTrigger>
                     <TooltipContent>
                       <p className="max-w-[220px] text-xs leading-tight">
                         {file.is_agent_approved
-                          ? "Agent Approved: Selected for final delivery & property website"
-                          : "Approve Media: Click to select/approve this item"}
+                          ? isSelectionLocked
+                            ? "Selected & Locked: Media cannot be unselected after payment."
+                            : "Agent Approved: Selected for final delivery & property website"
+                          : isAgentSelectionLimitReached
+                            ? `Selection limit reached (${selectedPhotoCount}/${packageQuantity})`
+                            : isServicePaid
+                              ? "Approve Media: Click to select (watermark will be removed automatically)"
+                              : "Approve Media: Click to select/approve this item"}
                       </p>
                     </TooltipContent>
                   </Tooltip>
@@ -1776,13 +1850,21 @@ function FileTab1({
   };
 
   const handleBulkDone = () => {
+    let idsToSelect = Array.from(bulkSelectedIds);
+    if (packageQuantity > 0 && idsToSelect.length > remainingSelectionSlots) {
+      idsToSelect = idsToSelect.slice(0, remainingSelectionSlots);
+      toast.info(
+        `Selection capped at your package limit of ${packageQuantity} photos.`,
+      );
+    }
+    const allowedSet = new Set(idsToSelect);
     const modifiedFiles: Files[] = [];
     setFilesData((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
         files: prev.files.map((f) => {
-          if (f.uuid && bulkSelectedIds.has(f.uuid)) {
+          if (f.uuid && allowedSet.has(f.uuid)) {
             setChangedFileUuids((prevSet) => {
               const s = new Set(prevSet);
               s.add(f.uuid);
@@ -1811,10 +1893,16 @@ function FileTab1({
   };
 
   const handleSelectAll = () => {
-    const unselectedFileIds =
+    let unselectedFileIds =
       currentServiceFiles
         ?.filter((f) => !f.is_agent_approved && !f.is_complimentary)
         .map((f) => f.uuid) || [];
+    if (packageQuantity > 0 && unselectedFileIds.length > remainingSelectionSlots) {
+      unselectedFileIds = unselectedFileIds.slice(0, remainingSelectionSlots);
+      toast.info(
+        `Only the first ${remainingSelectionSlots} photo(s) were selected to stay within your package limit of ${packageQuantity}.`,
+      );
+    }
     setBulkSelectedIds(new Set(unselectedFileIds));
   };
 
@@ -1958,43 +2046,44 @@ function FileTab1({
           </span>
         </Button>
 
-        {!isBulkDeselecting ? (
-          <Button
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsBulkDeselecting(true);
-            }}
-            className="h-7 md:h-8 px-2.5 md:px-3.5 text-[11px] md:text-xs font-semibold rounded-[6px] border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-600 transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-          >
-            <MinusCircle className="h-3.5 w-3.5 text-red-500" />
-            <span>Bulk Remove</span>
-          </Button>
-        ) : (
-          <div className="flex items-center gap-2">
+        {!isSelectionLocked &&
+          (!isBulkDeselecting ? (
             <Button
               onClick={(e) => {
                 e.stopPropagation();
-                setIsBulkDeselecting(false);
-                setBulkDeselectedIds(new Set());
+                setIsBulkDeselecting(true);
               }}
-              variant="ghost"
-              className="h-7 md:h-8 px-2.5 md:px-3 text-[11px] md:text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-[6px]"
+              className="h-7 md:h-8 px-2.5 md:px-3.5 text-[11px] md:text-xs font-semibold rounded-[6px] border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-600 transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
             >
-              Cancel
+              <MinusCircle className="h-3.5 w-3.5 text-red-500" />
+              <span>Bulk Remove</span>
             </Button>
-            <Button
-              disabled={bulkDeselectedIds.size === 0}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleBulkDeselectDone();
-              }}
-              className="h-7 md:h-8 px-2.5 md:px-3 text-[11px] md:text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-[6px] shadow-sm flex items-center gap-1.5 cursor-pointer"
-            >
-              <MinusCircle className="h-3.5 w-3.5" />
-              <span>Done ({bulkDeselectedIds.size})</span>
-            </Button>
-          </div>
-        )}
+          ) : (
+            <div className="flex items-center gap-2">
+              <Button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsBulkDeselecting(false);
+                  setBulkDeselectedIds(new Set());
+                }}
+                variant="ghost"
+                className="h-7 md:h-8 px-2.5 md:px-3 text-[11px] md:text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-[6px]"
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={bulkDeselectedIds.size === 0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleBulkDeselectDone();
+                }}
+                className="h-7 md:h-8 px-2.5 md:px-3 text-[11px] md:text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-[6px] shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <MinusCircle className="h-3.5 w-3.5" />
+                <span>Done ({bulkDeselectedIds.size})</span>
+              </Button>
+            </div>
+          ))}
       </div>
     ) : null;
 
@@ -2970,6 +3059,53 @@ function FileTab1({
               </p>
             </div>
           )}
+          {effectiveUserType === "agent" &&
+            !isAdminActingAsAgent &&
+            packageQuantity > 0 &&
+            (isServicePaid || selectedPhotoCount > 0) && (
+              <div
+                className={`w-[92%] max-w-[900px] mb-4 px-4 py-3 border rounded-[8px] flex items-start gap-2.5 font-alexandria text-[12.5px] shadow-sm self-center ${
+                  isServicePaid
+                    ? selectedPhotoCount < packageQuantity
+                      ? "bg-blue-50 border-blue-200 text-blue-800"
+                      : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-amber-50 border-amber-200 text-amber-800"
+                }`}
+              >
+                <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  {isServicePaid ? (
+                    selectedPhotoCount < packageQuantity ? (
+                      <>
+                        You have selected{" "}
+                        <span className="font-semibold">
+                          {selectedPhotoCount} of {packageQuantity}
+                        </span>{" "}
+                        photos. Already selected photos are locked after payment
+                        and cannot be unselected. Any new photo you select will
+                        have its watermark removed automatically.
+                      </>
+                    ) : (
+                      <>
+                        All{" "}
+                        <span className="font-semibold">
+                          {selectedPhotoCount} of {packageQuantity}
+                        </span>{" "}
+                        photos are selected and locked after payment.
+                      </>
+                    )
+                  ) : (
+                    <>
+                      Note: Once payment is completed, your selected photos (
+                      <span className="font-semibold">
+                        {selectedPhotoCount}/{packageQuantity}
+                      </span>
+                      ) will be locked and cannot be unselected.
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
           <DualModeFileManager
             mode={fileManagerMode}
             items={fileItems}
@@ -3140,7 +3276,9 @@ function FileTab1({
         <DownloadModal
           open={showDownloadModal}
           onClose={() => setShowDownloadModal(false)}
-          apiFiles={currentServiceFiles || []}
+          apiFiles={(currentServiceFiles || []).filter((f) =>
+            Boolean(f.is_agent_approved || f.is_complimentary),
+          )}
         />
 
         {/* S3 Upload Progress Overlay */}

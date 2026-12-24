@@ -183,7 +183,8 @@ const Page = () => {
         const startDate = anchor.startOf('month').subtract(7, 'day').format('YYYY-MM-DD');
         const endDate = anchor.endOf('month').add(7, 'day').format('YYYY-MM-DD');
 
-        GetVendors(token, undefined, true, startDate, endDate)
+        const includeGoogleEvents = userType === 'admin' || userType === 'vendor';
+        GetVendors(token, undefined, includeGoogleEvents, startDate, endDate)
             .then(data => {
                 setVendorData(Array.isArray(data.data) ? data.data : [])
 
@@ -192,7 +193,7 @@ const Page = () => {
                 console.log(err.message)
 
             })
-    }, [currentMonthYear.month, currentMonthYear.year]);
+    }, [currentMonthYear.month, currentMonthYear.year, userType]);
 
     useEffect(() => {
         const token = localStorage.getItem("token")

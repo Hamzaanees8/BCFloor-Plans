@@ -186,6 +186,22 @@
     text-transform: uppercase !important;
 }
 
+/* Day View Resource (Vendor) Header */
+.rbc-row-resource .rbc-header {
+    height: auto;
+    min-height: 44px;
+    align-items: center;
+    font-size: 14px;
+    font-weight: 600;
+    color: #1F2937;
+    padding: 8px 12px;
+    letter-spacing: 0.01em;
+}
+
+.rbc-row-resource .rbc-header span {
+    text-transform: none !important;
+}
+
 .rbc-header+.rbc-header {
     border-left: none;
 }

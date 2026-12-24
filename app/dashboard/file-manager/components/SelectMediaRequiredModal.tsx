@@ -47,6 +47,9 @@ export default function SelectMediaRequiredModal({
             ) : null}{" "}
             before proceeding to payment. Once selected, the button will update to{" "}
             <span className="font-semibold text-[#DC9600]">Awaiting Payment</span>.
+            <span className="block mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+              Note: After payment is completed, your selected media will be locked and cannot be unselected.
+            </span>
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="mt-4 flex flex-col-reverse sm:flex-row sm:justify-center gap-2">

@@ -126,8 +126,10 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
     (userType as string)?.toLowerCase() || (isBookNowMode ? "agent" : "admin");
   const roleSettings =
     appliedSettings[role as Role] || appliedSettings["admin"];
+  const isAdminUser = role === "admin";
   const lastErrorRef = React.useRef<string | null>(null);
-  const rescheduleResolveRef = React.useRef<((accepted: boolean) => void) | null>(null);
+  const rescheduleResolveRef = React.useRef<((result: { accepted: boolean; waiveFee: boolean }) => void) | null>(null);
+  const [waiveRescheduleFee, setWaiveRescheduleFee] = useState(false);
   const [reschedulePrompt, setReschedulePrompt] = useState<{
     feeCents: number;
     feePercentage?: number;
@@ -136,15 +138,18 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
   } | null>(null);
 
   const settleReschedulePrompt = (accepted: boolean) => {
+    const shouldWaive = isAdminUser && waiveRescheduleFee;
     setReschedulePrompt(null);
+    setWaiveRescheduleFee(false);
     const resolve = rescheduleResolveRef.current;
     rescheduleResolveRef.current = null;
-    resolve?.(accepted);
+    resolve?.({ accepted, waiveFee: shouldWaive });
   };
 
   const requestRescheduleFeeConfirmation = (
     err: RescheduleFeeConfirmationError,
-  ): Promise<boolean> => {
+  ): Promise<{ accepted: boolean; waiveFee: boolean }> => {
+    setWaiveRescheduleFee(false);
     return new Promise((resolve) => {
       rescheduleResolveRef.current = resolve;
       setReschedulePrompt({
@@ -932,7 +937,7 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
           response = await Edit(userId, updatedPayload, token);
         } catch (editErr) {
           if (editErr instanceof RescheduleFeeConfirmationError) {
-            const accepted = await requestRescheduleFeeConfirmation(editErr);
+            const { accepted, waiveFee } = await requestRescheduleFeeConfirmation(editErr);
             if (!accepted) {
               throw new Error("Reschedule cancelled.");
             }
@@ -940,7 +945,8 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
               userId,
               updatedPayload,
               token,
-              editErr.rescheduleFeeCents,
+              waiveFee ? undefined : editErr.rescheduleFeeCents,
+              waiveFee,
             );
           } else {
             throw editErr;
@@ -1976,17 +1982,43 @@ const Confirmation = forwardRef<OrderConfirmationHandle>((props, ref) => {
               )}
               <div className="flex items-center justify-between pt-1 text-[14px] font-semibold text-[#333333]">
                 <span>Total Late Reschedule Fee</span>
-                <span>
+                <span className={waiveRescheduleFee ? "line-through text-gray-400" : ""}>
                   CAD ${(reschedulePrompt.feeCents / 100).toFixed(2)} + tax
                 </span>
               </div>
+              {isAdminUser && reschedulePrompt.feeCents > 0 && (
+                <label
+                  className={`flex items-start gap-3 rounded-lg border-2 p-3 cursor-pointer transition-colors ${
+                    waiveRescheduleFee
+                      ? "border-[#6BAE41] bg-green-50"
+                      : "border-amber-300 bg-amber-50 hover:bg-amber-100/70"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={waiveRescheduleFee}
+                    onChange={(event) => setWaiveRescheduleFee(event.target.checked)}
+                    className="mt-0.5 h-5 w-5 accent-[#6BAE41] cursor-pointer shrink-0"
+                  />
+                  <div className="flex flex-col">
+                    <span className="text-[14px] font-bold text-[#1F2937]">
+                      Waive Reschedule Fee (${(reschedulePrompt.feeCents / 100).toFixed(2)})
+                    </span>
+                    <span className="text-[12px] text-[#4B5563]">
+                      Admin override: save this reschedule without charging the late fee.
+                    </span>
+                  </div>
+                </label>
+              )}
               <p className="text-[12px] text-[#666666]">
-                Do you want to accept this fee and save the order?
+                {waiveRescheduleFee
+                  ? "The reschedule fee will be waived and the order will be saved."
+                  : "Do you want to accept this fee and save the order?"}
               </p>
             </div>
           ) : null
         }
-        confirmText="Accept & Save"
+        confirmText={waiveRescheduleFee ? "Waive & Save" : "Accept & Save"}
         cancelText="Cancel"
         hideShowAgain={true}
       />

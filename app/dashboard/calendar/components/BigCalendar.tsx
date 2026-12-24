@@ -500,6 +500,11 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     });
 
     useEffect(() => {
+        if (userType === 'agent') {
+            setAdditionalBreakEvents([]);
+            return;
+        }
+
         const newAdditionalBreakEvents: CalendarEvent[] = [];
         const seenBreakIds = new Set<string>();
 
@@ -575,6 +580,10 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     );
 
     const allEvents = React.useMemo(() => {
+        if (userType === 'agent') {
+            return filteredEvents;
+        }
+
         let events = [];
         if (isTimeOffSelected && selectedServicesWithoutTimeOff.length === 0) {
             events = [
@@ -601,7 +610,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
             const isBreak = event.title?.includes("Break") || !!event.vendor_name;
             return !isBreak;
         });
-    }, [isTimeOffSelected, selectedServicesWithoutTimeOff.length, filteredAdditionalBreaks, customEvents, vendorEvents, filteredEvents, filteredBreaks, showBreaks, showExternalEvents]);
+    }, [userType, isTimeOffSelected, selectedServicesWithoutTimeOff.length, filteredAdditionalBreaks, customEvents, vendorEvents, filteredEvents, filteredBreaks, showBreaks, showExternalEvents]);
 
 
 
@@ -972,6 +981,28 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     const resources = React.useMemo(() => {
         const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
         const userUuid = userInfo?.uuid || userInfo?.data?.uuid;
+
+        if (userType === 'agent') {
+            const vendorMap = new Map<string, string>();
+            filteredEvents.forEach(event => {
+                if (!dayjs(event.start).isSame(dayjs(date), 'day') || !event.vendor_id) return;
+                const vendorId = String(event.vendor_id);
+                if (!selectedVendors.includes('ALL') && !selectedVendors.includes(vendorId)) return;
+                if (!vendorMap.has(vendorId)) {
+                    const matched = vendorData.find(v => String(v.uuid) === vendorId);
+                    vendorMap.set(
+                        vendorId,
+                        matched ? `${matched.first_name} ${matched.last_name}` : (event.title || 'Vendor')
+                    );
+                }
+            });
+
+            return Array.from(vendorMap.entries()).map(([id, title]) => ({
+                id,
+                title,
+            }));
+        }
+
         const vendorsToProcess = userType === 'vendor' && userUuid
             ? vendorData.filter(v => v.uuid === userUuid)
             : vendorData.filter(v => selectedVendors.includes('ALL') || selectedVendors.includes(v.uuid || ''));
@@ -980,7 +1011,14 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
             id: vendor.uuid,
             title: `${vendor.first_name} ${vendor.last_name}`
         }));
-    }, [vendorData, selectedVendors, userType]);
+    }, [vendorData, selectedVendors, userType, filteredEvents, date]);
+
+    useEffect(() => {
+        const maxPage = Math.max(0, Math.ceil(resources.length / RESOURCES_PER_PAGE) - 1);
+        if (resourcePage > maxPage) {
+            setResourcePage(0);
+        }
+    }, [resources.length, resourcePage]);
 
     const paginatedResources = React.useMemo(() => {
         if (visibleDays[0] !== '1') return [];
@@ -1022,29 +1060,31 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                 </div>
 
                 {/* Resource Pagination Controls */}
-                <div className='flex items-center gap-2'>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={handlePrevResources}
-                        disabled={resourcePage === 0}
-                        className={`${userType}-text ${userType}-border hover:bg-gray-100`}
-                    >
-                        <ChevronLeft className="h-4 w-4" /> Vendors
-                    </Button>
-                    <span className="text-xs text-gray-500">
-                        {resourcePage + 1} / {Math.max(1, Math.ceil(resources.length / RESOURCES_PER_PAGE))}
-                    </span>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={handleNextResources}
-                        disabled={(resourcePage + 1) * RESOURCES_PER_PAGE >= resources.length}
-                        className={`${userType}-text ${userType}-border hover:bg-gray-100`}
-                    >
-                        Vendors <ChevronRight className="h-4 w-4" />
-                    </Button>
-                </div>
+                {(userType !== 'agent' || resources.length > RESOURCES_PER_PAGE) && (
+                    <div className='flex items-center gap-2'>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={handlePrevResources}
+                            disabled={resourcePage === 0}
+                            className={`${userType}-text ${userType}-border hover:bg-gray-100`}
+                        >
+                            <ChevronLeft className="h-4 w-4" /> Vendors
+                        </Button>
+                        <span className="text-xs text-gray-500">
+                            {resourcePage + 1} / {Math.max(1, Math.ceil(resources.length / RESOURCES_PER_PAGE))}
+                        </span>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={handleNextResources}
+                            disabled={(resourcePage + 1) * RESOURCES_PER_PAGE >= resources.length}
+                            className={`${userType}-text ${userType}-border hover:bg-gray-100`}
+                        >
+                            Vendors <ChevronRight className="h-4 w-4" />
+                        </Button>
+                    </div>
+                )}
 
                 {userType !== 'agent' && (
                     <div className='flex items-center gap-4 flex-wrap'>
@@ -1325,6 +1365,10 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
     };
 
     const generateMonthlyBreakEvents = (vendors: CalanderVendor[], selectedVendors: string[], currentDate: Date): CalendarEvent[] => {
+        if (userType === 'agent') {
+            return [];
+        }
+
         const events: CalendarEvent[] = [];
         const today = dayjs(currentDate);
         const startOfMonth = today.startOf('month');
@@ -1811,7 +1855,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                     switch (visibleDays[0]) {
                         case '30':
                             const monthlyOrderEvents = generateMonthlyEvents(orderData, vendorData, selectedservice, selectedVendors, date);
-                            const monthlyBreakEvents = generateMonthlyBreakEvents(vendorData, selectedVendors, date);
+                            const monthlyBreakEvents = userType === 'agent' ? [] : generateMonthlyBreakEvents(vendorData, selectedVendors, date);
 
                             const allMonthlyEvents = [
                                 ...monthlyOrderEvents,
@@ -1824,14 +1868,16 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                 ? [...monthlyBreakEvents, ...(customEvents || []), ...vendorEvents]
                                 : allMonthlyEvents;
 
-                            const finalMonthlyEvents = filteredMonthlyEvents.filter(event => {
-                                if (event.isExternal) {
-                                    return showExternalEvents;
-                                }
-                                if (showBreaks) return true;
-                                const isBreak = event.title?.includes("Break") || !!event.vendor_name;
-                                return !isBreak;
-                            });
+                            const finalMonthlyEvents = userType === 'agent'
+                                ? monthlyOrderEvents
+                                : filteredMonthlyEvents.filter(event => {
+                                    if (event.isExternal) {
+                                        return showExternalEvents;
+                                    }
+                                    if (showBreaks) return true;
+                                    const isBreak = event.title?.includes("Break") || !!event.vendor_name;
+                                    return !isBreak;
+                                });
 
                             return (
                                 <div className="month-calendar-container w-full" style={{ height: '120vh', maxWidth: isSidebarOpen ? 'calc(100vw - 17rem)' : '100%' }}>
@@ -2025,7 +2071,7 @@ const BigCalendar = ({ orderData, selectedservice, selectedVendors, vendorData, 
                                             header: CustomDateHeader,
                                         },
                                     }}
-                                    resources={paginatedResources}
+                                    resources={userType === 'agent' ? (paginatedResources.length > 0 ? paginatedResources : undefined) : paginatedResources}
                                     resourceIdAccessor="id"
                                     resourceTitleAccessor="title"
                                     className={`my-${userType}-calendar`}

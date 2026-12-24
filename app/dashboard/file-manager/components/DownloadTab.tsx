@@ -300,13 +300,9 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
         return;
       }
 
-      const isApproved = isStaff
-        ? true
-        : targetSection.isMediaReleased
-          ? true
-          : isFloorPlan
-            ? Boolean(file.is_complimentary || file.is_admin_approved === true)
-            : Boolean(file.is_agent_approved || file.is_complimentary);
+      const isApproved = isFloorPlan
+        ? Boolean(file.is_complimentary || file.is_admin_approved === true)
+        : Boolean(file.is_agent_approved || file.is_complimentary);
 
       if (!isApproved) {
         targetSection.hasUnapprovedFiles = true;

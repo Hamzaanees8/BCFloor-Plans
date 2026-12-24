@@ -107,9 +107,8 @@ export default function PricingCard({
   const isPaid = selectedServiceItem?.payment_status?.toUpperCase() === "PAID";
   const isOriginallyBooked = !!selectedServiceItem?.service_uuid && !isEdit;
   const mustCancelToRemove =
-    isEdit && !isAdmin && !!selectedServiceItem?.service_uuid && !isCancelledService;
-  const needsRemoveConfirm =
-    isEdit && isAdmin && !!selectedServiceItem?.service_uuid && !isCancelledService;
+    isEdit && !!selectedServiceItem?.service_uuid && !isCancelledService;
+  const needsRemoveConfirm = false;
   const isCompleted = !!selectedServiceItem?.is_completed;
   const isBooked = isOriginallyBooked && !switchEnabled;
   const isBlockedForAgent =
