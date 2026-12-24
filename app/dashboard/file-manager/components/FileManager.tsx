@@ -242,7 +242,6 @@ const FileManager = () => {
             (s.id != null && s.id === os.service_id),
         ) || os.service;
 
-      const sName = (fullService?.name || os.service?.name || "").toLowerCase();
       const catName = (
         (fullService as any)?.category?.name ||
         (os.service as any)?.category?.name ||
@@ -253,12 +252,6 @@ const FileManager = () => {
         (os.service as any)?.type ||
         ""
       ).toLowerCase();
-
-      const isFS =
-        sName === "feature sheets" ||
-        catName === "feature sheets" ||
-        catName === "feature_sheets";
-      if (isFS) return;
 
       // Exclude any service linked to a feature sheet (flyer/tabloid DIY print bookings are handled in the Feature Sheets tab)
       const hasFeatureSheet = Boolean(
