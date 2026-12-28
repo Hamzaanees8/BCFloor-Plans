@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Database, Eye, FileText, History, Layers, Play, ShieldCheck } from 'lucide-react';
+import { Database, Eye, FileText, History, Layers, Megaphone, Play, ShieldCheck } from 'lucide-react';
 import { useAppContext } from '@/app/context/AppContext';
 import { BrandingScope, MappingsResponse, MigrationApi, MigrationRun, PreflightData } from './migration';
 import PreflightTab from './components/PreflightTab';
@@ -10,9 +10,10 @@ import RecordPreviewTab from './components/RecordPreviewTab';
 import ExecutionMonitorTab from './components/ExecutionMonitorTab';
 import RunHistoryRollbackTab from './components/RunHistoryRollbackTab';
 import LogsExplorerTab from './components/LogsExplorerTab';
+import LaunchAnnouncementTab from './components/LaunchAnnouncementTab';
 import { toast } from 'sonner';
 
-type TabKey = 'preflight' | 'mapping' | 'preview' | 'execute' | 'history' | 'logs';
+type TabKey = 'preflight' | 'mapping' | 'preview' | 'execute' | 'history' | 'logs' | 'announce';
 
 export default function MigrationControlCenterPage() {
     const { userType } = useAppContext();
@@ -110,6 +111,7 @@ export default function MigrationControlCenterPage() {
         { key: 'execute', label: '4. Dry-Run & Execute', icon: Play },
         { key: 'history', label: '5. Verify & Rollback', icon: History },
         { key: 'logs', label: '6. Logs & Errors', icon: FileText },
+        { key: 'announce', label: '7. Launch Announcements', icon: Megaphone },
     ];
 
     return (
@@ -247,6 +249,7 @@ export default function MigrationControlCenterPage() {
                     launchDate={launchDate}
                     inFlightDays={inFlightDays}
                     includeMatterport={includeMatterport}
+                    setIncludeMatterport={setIncludeMatterport}
                     batchSize={batchSize}
                     legacyApiBaseUrl={legacyApiBaseUrl}
                     setLegacyApiBaseUrl={setLegacyApiBaseUrl}
@@ -277,6 +280,10 @@ export default function MigrationControlCenterPage() {
                         loadRuns();
                         setTab('history');
                     }}
+                    onGoToMapping={() => {
+                        loadMappings();
+                        setTab('mapping');
+                    }}
                 />
             )}
 
@@ -303,6 +310,10 @@ export default function MigrationControlCenterPage() {
                     selectedRunUuid={selectedLogRunUuid}
                     setSelectedRunUuid={setSelectedLogRunUuid}
                 />
+            )}
+
+            {tab === 'announce' && (
+                <LaunchAnnouncementTab orgId={orgId} />
             )}
         </div>
     );
