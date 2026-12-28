@@ -21,7 +21,6 @@ export function MediaTypeToggle({
   primaryType,
   photoCount,
   videoCount,
-  isAgent = false,
   isScrolled = false,
 }: MediaTypeToggleProps) {
   const secondaryType: MediaViewType =
