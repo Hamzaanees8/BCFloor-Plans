@@ -591,8 +591,42 @@ export default function OrderBillingModal({
             );
           })
         : [];
+    const unpaidActiveServices = billing.services.filter((svc) => {
+      const svcStatus = (svc.status || "").toLowerCase();
+      return (
+        !isPaidOrSucceeded(svcStatus) &&
+        !isRefunded(svcStatus) &&
+        svcStatus !== "cancelled" &&
+        svcStatus !== "canceled"
+      );
+    });
+    const blockedServiceKeys = new Set(
+      [...servicesWithoutMedia, ...servicesWithoutSelectedMedia].map((svc) =>
+        String(svc.order_service_uuid || svc.uuid || svc.service_id),
+      ),
+    );
+    const readyUnpaidServices =
+      userType === "agent" && filesData
+        ? unpaidActiveServices.filter(
+            (svc) =>
+              !blockedServiceKeys.has(
+                String(svc.order_service_uuid || svc.uuid || svc.service_id),
+              ),
+          )
+        : [];
+    const readyUnpaidServiceUuids = readyUnpaidServices
+      .map((svc) => svc.order_service_uuid || svc.uuid)
+      .filter((u): u is string => Boolean(u));
+    const hasPartialReadyServices =
+      userType === "agent" &&
+      !hasCancellationFee &&
+      readyUnpaidServiceUuids.length > 0 &&
+      (servicesWithoutMedia.length > 0 ||
+        servicesWithoutSelectedMedia.length > 0);
     const payAllBlockedByMedia =
-      userType === "agent" && servicesWithoutMedia.length > 0;
+      userType === "agent" &&
+      servicesWithoutMedia.length > 0 &&
+      !hasPartialReadyServices;
 
     // For Admin on split orders, collect one main/consolidated invoice per agent (Main + Co-Agent)
     const adminMainInvoices = (() => {
@@ -674,6 +708,10 @@ export default function OrderBillingModal({
       packageName,
       servicesWithoutMedia,
       servicesWithoutSelectedMedia,
+      unpaidActiveServicesCount: unpaidActiveServices.length,
+      readyUnpaidServices,
+      readyUnpaidServiceUuids,
+      hasPartialReadyServices,
       payAllBlockedByMedia,
       shouldShowPayAll,
       orderInvoiceUrl,
@@ -704,9 +742,13 @@ export default function OrderBillingModal({
     invoice: any,
     mode?: "on_behalf" | "self",
     targetService?: any,
+    readyServiceUuids?: string[],
   ) => {
     if (!billing) return;
+    const isReadyBatch =
+      Array.isArray(readyServiceUuids) && readyServiceUuids.length > 0;
     if (
+      !isReadyBatch &&
       userType === "agent" &&
       !isAppointmentFeeInvoice(invoice) &&
       orderCalculations?.servicesWithoutSelectedMedia?.length
@@ -770,6 +812,7 @@ export default function OrderBillingModal({
         undefined,
         isSplit ? paymentMode : undefined,
         isSplit ? payerUuid : undefined,
+        isReadyBatch ? readyServiceUuids : undefined,
       );
     } catch (err: any) {
       const respData = err?.response?.data;
@@ -1268,10 +1311,20 @@ export default function OrderBillingModal({
                                 } else if (orderCalculations.targetOrderInvoice) {
                                   handlePayInvoice(
                                     orderCalculations.targetOrderInvoice,
+                                    undefined,
+                                    undefined,
+                                    orderCalculations.hasPartialReadyServices
+                                      ? orderCalculations.readyUnpaidServiceUuids
+                                      : undefined,
                                   );
                                 }
                               }}
                               disabled={actionLoading !== null}
+                              title={
+                                orderCalculations.hasPartialReadyServices
+                                  ? `Pay your ${orderCalculations.readyUnpaidServiceUuids.length} ready service(s) now on the main invoice. Remaining services stay unpaid until ready.`
+                                  : undefined
+                              }
                               className="h-[35px] px-4 text-white rounded-[6px] text-xs font-normal transition-all flex items-center justify-center min-w-[100px] cursor-pointer hover:brightness-110 active:scale-[0.98]"
                               style={{
                                 backgroundColor: roleSettings.pageTabColor,
@@ -1284,6 +1337,8 @@ export default function OrderBillingModal({
                                 </>
                               ) : orderCalculations.hasCancellationFee ? (
                                 "Pay Cancellation Fee"
+                              ) : orderCalculations.hasPartialReadyServices ? (
+                                `Pay Ready Services (${orderCalculations.readyUnpaidServiceUuids.length} of ${orderCalculations.unpaidActiveServicesCount})`
                               ) : (
                                 "Pay for All Available Services"
                               )}
@@ -1800,8 +1855,38 @@ export default function OrderBillingModal({
                             billing.status === "paid") &&
                         !isServiceRefunded &&
                         !isServicePartiallyRefunded;
+                      const matchingOrderSvc = (orderData?.services || []).find(
+                        (os: any) =>
+                          (service.order_service_uuid &&
+                            os.uuid === service.order_service_uuid) ||
+                          (service.uuid && os.uuid === service.uuid) ||
+                          (service.service_id != null &&
+                            String(os.service_id ?? os.service?.id) ===
+                              String(service.service_id)),
+                      );
+                      const svcTypeStr = String(
+                        matchingOrderSvc?.service?.type ||
+                          service?.service?.type ||
+                          service?.service_type ||
+                          "",
+                      ).toLowerCase();
+                      const svcNameStr = String(
+                        matchingOrderSvc?.service?.name ||
+                          matchingOrderSvc?.custom ||
+                          service?.service_name ||
+                          "",
+                      ).toLowerCase();
+                      const isDIYServiceRow =
+                        svcTypeStr === "flyer" ||
+                        svcTypeStr === "tabloid" ||
+                        svcTypeStr === "design_and_print" ||
+                        svcNameStr.includes("flyer") ||
+                        svcNameStr.includes("tabloid") ||
+                        svcNameStr.includes("print");
+
                       const isServiceInProgress =
                         userType === "agent" &&
+                        !isDIYServiceRow &&
                         !isServiceCancelled &&
                         !isServicePaid &&
                         !isServiceRefunded &&

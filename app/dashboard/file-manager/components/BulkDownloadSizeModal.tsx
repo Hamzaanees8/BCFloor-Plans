@@ -28,17 +28,24 @@ const getCropModeLabel = (mode?: PhotoCropMode): string => {
 interface BulkDownloadSizeModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSelectSize: (size: DownloadSize) => void;
+    onSelectSize: (size: DownloadSize, scope?: 'selected' | 'all') => void;
     title?: string;
+    selectedCount?: number;
+    allCount?: number;
+    showScopeToggle?: boolean;
 }
 
 const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
     isOpen,
     onClose,
     onSelectSize,
-    title = "Select Download Size"
+    title = "Select Download Size",
+    selectedCount,
+    allCount,
+    showScopeToggle = false,
 }) => {
     const { userType } = useAppContext();
+    const [scope, setScope] = useState<'selected' | 'all'>('selected');
     const [dimensions, setDimensions] = useState<{
         mls?: { width: number; height: number; crop_mode?: PhotoCropMode };
         large?: { width: number; height: number; crop_mode?: PhotoCropMode };
@@ -47,6 +54,7 @@ const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
 
     useEffect(() => {
         if (isOpen) {
+            setScope('selected');
             GetMediaSettings().then((res) => {
                 if (res?.value?.photos) {
                     setDimensions(res.value.photos);
@@ -105,6 +113,37 @@ const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
                     </div>
                 </DialogHeader>
                 <div className="grid grid-cols-1 gap-3 py-4">
+                    {showScopeToggle && userType === 'admin' && (
+                        <div className="p-2.5 bg-white border border-[#E4E4E4] rounded-[6px] flex flex-col gap-2">
+                            <p className={`text-[11px] font-semibold ${userType}-text uppercase tracking-wider`}>
+                                Download Scope (Admin Only)
+                            </p>
+                            <div className="grid grid-cols-2 rounded-[6px] border border-[#DDDDDD] p-0.5 bg-[#F4F4F4] gap-0.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setScope('selected')}
+                                    className={`px-2.5 py-1.5 text-[12px] font-semibold rounded-[4px] transition-colors cursor-pointer ${
+                                        scope === 'selected'
+                                            ? `${userType}-bg text-white shadow-sm`
+                                            : 'text-[#666666] hover:text-[#333333]'
+                                    }`}
+                                >
+                                    Agent Selected{selectedCount != null ? ` (${selectedCount})` : ''}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setScope('all')}
+                                    className={`px-2.5 py-1.5 text-[12px] font-semibold rounded-[4px] transition-colors cursor-pointer ${
+                                        scope === 'all'
+                                            ? `${userType}-bg text-white shadow-sm`
+                                            : 'text-[#666666] hover:text-[#333333]'
+                                    }`}
+                                >
+                                    All Uploaded{allCount != null ? ` (${allCount})` : ''}
+                                </button>
+                            </div>
+                        </div>
+                    )}
                     <p className="text-[14px] text-[#666666] mb-1 font-medium">
                         Choose the quality/size for your download. This selection will apply to all files in this batch.
                     </p>
@@ -119,7 +158,7 @@ const BulkDownloadSizeModal: React.FC<BulkDownloadSizeModalProps> = ({
                         <Button
                             key={size.value}
                             onClick={() => {
-                                onSelectSize(size.value);
+                                onSelectSize(size.value, scope);
                                 onClose();
                             }}
                             className={`w-full h-auto py-2.5 px-4 flex flex-col items-start justify-center border-[1px] ${userType}-border ${userType}-text bg-white hover:text-white hover-${userType}-bg ${userType}-button rounded-[6px] transition-all shadow-xs`}

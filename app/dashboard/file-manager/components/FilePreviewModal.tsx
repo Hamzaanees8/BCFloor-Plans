@@ -439,6 +439,7 @@ interface Props {
   reviewFilesEnabled?: boolean;
   onSave?: () => void;
   floorPlanSuggestions?: string[];
+  defaultComplimentary?: boolean;
 }
 
 export default function FilePreviewModal({
@@ -451,6 +452,7 @@ export default function FilePreviewModal({
   reviewFilesEnabled,
   onSave,
   floorPlanSuggestions,
+  defaultComplimentary = false,
 }: Props) {
   const [localItems, setLocalItems] = useState<PreviewItem[]>([]);
   const [groupLabel, setGroupLabel] = useState("");
@@ -523,14 +525,14 @@ export default function FilePreviewModal({
         file,
         mediaType: "",
         thumbnailFile: undefined,
-        isComplimentary: false,
+        isComplimentary: defaultComplimentary,
         isSelected: false,
       }));
       setLocalItems(items);
       setGroupLabel("");
       setOpenDropdown(null);
     }
-  }, [files, open]);
+  }, [files, open, defaultComplimentary]);
 
   // Requirement 6: Additional uploads handling — sort newly selected batch naturally before appending
   const handleAddMoreFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -542,7 +544,7 @@ export default function FilePreviewModal({
         file,
         mediaType: "",
         thumbnailFile: undefined,
-        isComplimentary: false,
+        isComplimentary: defaultComplimentary,
         isSelected: false,
       }));
       setLocalItems((prev) => [...prev, ...newItems]);

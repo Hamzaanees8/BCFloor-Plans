@@ -57,10 +57,13 @@ type SectionDescriptor = {
 const API_URL = process.env.NEXT_PUBLIC_FILES_API_URL;
 
 export const isVideoFile = (file: Files): boolean => {
-  return (
-    file.type?.toLowerCase() === "video" ||
-    (file.service?.category?.name || "").toLowerCase().includes("video")
-  );
+  const fType = (file.type || "").toLowerCase();
+  if (fType === "video") return true;
+  if (fType === "photo" || fType === "pdf" || fType === "floor_plan" || fType === "floorplan") {
+    return false;
+  }
+  const path = (file.file_path || file.name || file.url || "").split("?")[0].split("#")[0].toLowerCase();
+  return /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(path);
 };
 
 export const isPdfUrl = (url?: string | null): boolean => {
@@ -101,6 +104,9 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
   const { filesData, tourSettings, tourDefaultSettings } =
     useFileManagerContext();
   const { userType } = useAppContext();
+  const isAdmin = userType === "admin";
+  const [adminScope] = useState<"selected" | "all">("selected");
+  const showAllMedia = isAdmin && adminScope === "all";
   const isLetterboxOn =
     tourSettings?.letterbox_correction ??
     tourDefaultSettings?.letterbox_correction ??
@@ -110,10 +116,12 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
   const [sizeModal, setSizeModal] = useState<{
     isOpen: boolean;
     files: Files[];
+    allFiles?: Files[];
     label: string;
   }>({
     isOpen: false,
     files: [],
+    allFiles: undefined,
     label: "",
   });
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -279,7 +287,8 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
       if (isFloorPlan) targetSection.hasUploadedFloorPlans = true;
 
       // Strict payment gate: do not surface unpaid services or thumbnails in the download area
-      if (!targetSection.isDownloadReady) {
+      // Admins viewing "All Uploaded Media" can bypass payment & approval gates
+      if (!targetSection.isDownloadReady && !showAllMedia) {
         return;
       }
 
@@ -306,14 +315,16 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
 
       if (!isApproved) {
         targetSection.hasUnapprovedFiles = true;
-        return;
+        if (!showAllMedia) {
+          return;
+        }
       }
 
       targetSection.files.push(file);
     });
 
     const bookingSections = allSections.filter(
-      (s) => s.isDownloadReady && s.files.length > 0,
+      (s) => (showAllMedia || s.isDownloadReady) && s.files.length > 0,
     );
     const unpaidSections = allSections.filter(
       (s) =>
@@ -347,6 +358,7 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
     userType,
     orderData,
     computeBookingBoundary,
+    showAllMedia,
   ]);
 
   const {
@@ -400,7 +412,9 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
     [bookingSections],
   );
 
-  // Strictly payment-verified downloadable files using each section's exact booking entry
+  // Downloadable photos/videos/floor plans respecting current scope
+  const downloadUserType = showAllMedia ? "admin" : "agent";
+
   const paidPhotos = useMemo(() => {
     return bookingSections.flatMap((section) =>
       section.files.filter(
@@ -410,10 +424,28 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
             file: p,
             currentService: section.bookingEntry,
             orderData,
-            userType: "agent",
+            userType: downloadUserType,
           }),
       ),
     );
+  }, [bookingSections, orderData, downloadUserType]);
+
+  // Strictly paid/approved photos for Sync MLS regardless of admin scope
+  const strictPaidPhotos = useMemo(() => {
+    return bookingSections.flatMap((section) => {
+      if (!section.isDownloadReady) return [];
+      return section.files.filter(
+        (p) =>
+          isPhotoFile(p) &&
+          Boolean(p.is_agent_approved || p.is_complimentary) &&
+          canDownloadFile({
+            file: p,
+            currentService: section.bookingEntry,
+            orderData,
+            userType: "agent",
+          }),
+      );
+    });
   }, [bookingSections, orderData]);
 
   const paidVideos = useMemo(() => {
@@ -425,11 +457,11 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
             file: p,
             currentService: section.bookingEntry,
             orderData,
-            userType: "agent",
+            userType: downloadUserType,
           }),
       ),
     );
-  }, [bookingSections, orderData]);
+  }, [bookingSections, orderData, downloadUserType]);
 
   const paidFloorPlans = useMemo(() => {
     return bookingSections.flatMap((section) =>
@@ -440,11 +472,11 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
             file: p,
             currentService: section.bookingEntry,
             orderData,
-            userType: "agent",
+            userType: downloadUserType,
           }),
       ),
     );
-  }, [bookingSections, orderData]);
+  }, [bookingSections, orderData, downloadUserType]);
 
   // Selected files filter
   const selectedFiles = useMemo(() => {
@@ -462,14 +494,14 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
           file,
           currentService: section?.bookingEntry,
           orderData,
-          userType: "agent",
+          userType: downloadUserType,
         });
       })
       .map((file) => ({
         ...file,
-        is_paid: true,
+        is_paid: showAllMedia ? Boolean(file.is_paid) : true,
       }));
-  }, [selectedFiles, bookingSections, orderData]);
+  }, [selectedFiles, bookingSections, orderData, downloadUserType, showAllMedia]);
 
   const toggleImageSelection = (uuid: string) => {
     const section = bookingSections.find((s) =>
@@ -483,7 +515,7 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
         file,
         currentService: section?.bookingEntry,
         orderData,
-        userType: "agent",
+        userType: downloadUserType,
       })
     ) {
       const reason = file
@@ -491,7 +523,7 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
             file,
             currentService: section?.bookingEntry,
             orderData,
-            userType: "agent",
+            userType: downloadUserType,
           })
         : "File not found";
       toast.error(reason || "Cannot select this file for download");
@@ -531,8 +563,12 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
     }
   };
 
-  const openSizeModal = (files: Files[], label: string) => {
-    setSizeModal({ isOpen: true, files, label });
+  const openSizeModal = (
+    files: Files[],
+    label: string,
+    allFiles?: Files[],
+  ) => {
+    setSizeModal({ isOpen: true, files, allFiles, label });
   };
 
   const totalFilesCount = useMemo(() => {
@@ -578,7 +614,10 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
         <Button
           onClick={() => {
             if (paidPhotos.length === 0) return;
-            openSizeModal(paidPhotos, "All Photos");
+            const allUploadedPhotos = (filesData?.files ?? []).filter(
+              (f) => !f.is_deleted && !f.is_hidden && isPhotoFile(f),
+            );
+            openSizeModal(paidPhotos, "All Photos", allUploadedPhotos);
           }}
           disabled={paidPhotos.length === 0}
           title={
@@ -664,17 +703,17 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
         {(userType === "admin" || (userType === "agent" && process.env.NEXT_PUBLIC_ENABLE_AGENT_MLS_SYNC === "true")) && (
           <Button
             onClick={() => setIsSyncModalOpen(true)}
-            disabled={paidPhotos.length === 0}
+            disabled={strictPaidPhotos.length === 0}
             title={
-              paidPhotos.length === 0
+              strictPaidPhotos.length === 0
                 ? hasUnpaidPhoto
                   ? "Service not paid yet — photos are not ready to sync"
                   : "No photos available to sync"
                 : ""
             }
-            className={`px-4 h-[32px] md:h-[38px] border-[1px] ${paidPhotos.length === 0 ? "border-gray-300 text-gray-500 bg-gray-100 opacity-50 cursor-not-allowed" : `${userType}-border ${userType}-text hover:text-[#fff] hover-${userType}-bg ${userType}-button`} text-[12px] md:text-[13px] font-[500] flex gap-[5px] justify-center items-center rounded-[6px] transition-colors`}
+            className={`px-4 h-[32px] md:h-[38px] border-[1px] ${strictPaidPhotos.length === 0 ? "border-gray-300 text-gray-500 bg-gray-100 opacity-50 cursor-not-allowed" : `${userType}-border ${userType}-text hover:text-[#fff] hover-${userType}-bg ${userType}-button`} text-[12px] md:text-[13px] font-[500] flex gap-[5px] justify-center items-center rounded-[6px] transition-colors`}
             style={
-              paidPhotos.length === 0
+              strictPaidPhotos.length === 0
                 ? {}
                 : { backgroundColor: `var(--${userType}-page-bg, #EEEEEE)` }
             }
@@ -708,14 +747,27 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
               <React.Fragment key={service.key}>
                 {servicePhotos.length > 0 && (
                   <Button
-                    onClick={() => openSizeModal(servicePhotos, service.name)}
+                    onClick={() => {
+                      const allServicePhotos = (filesData?.files ?? []).filter(
+                        (f) =>
+                          !f.is_deleted &&
+                          !f.is_hidden &&
+                          isPhotoFile(f) &&
+                          f.service?.uuid === service.uuid,
+                      );
+                      openSizeModal(
+                        servicePhotos,
+                        service.name,
+                        allServicePhotos,
+                      );
+                    }}
                     className={`px-4 h-[32px] md:h-[38px] border-[1px] ${userType}-border text-[12px] md:text-[13px] font-[500] ${userType}-text flex gap-[5px] justify-center items-center hover:text-[#fff] hover-${userType}-bg ${userType}-button rounded-[6px] transition-colors`}
                     style={{
                       backgroundColor: `var(--${userType}-page-bg, #EEEEEE)`,
                     }}
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download {service.name} photos ({servicePhotos.length})
+                    Download {service.name} (Photos: {servicePhotos.length})
                   </Button>
                 )}
                 {serviceVideos.length > 0 && (
@@ -729,7 +781,7 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
                     }}
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download {service.name} videos ({serviceVideos.length})
+                    Download {service.name} (Videos: {serviceVideos.length})
                   </Button>
                 )}
                 {serviceFloorPlans.length > 0 && (
@@ -795,9 +847,29 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
                       {/* Per-section download buttons */}
                       {sectionPhotos.length > 0 && (
                         <Button
-                          onClick={() =>
-                            openSizeModal(sectionPhotos, section.label)
-                          }
+                          onClick={() => {
+                            const allSectionPhotos = (
+                              filesData?.files ?? []
+                            ).filter((f) => {
+                              if (f.is_deleted || f.is_hidden || !isPhotoFile(f))
+                                return false;
+                              if (f.service?.uuid !== section.serviceUuid)
+                                return false;
+                              const fileDate = new Date(f.created_at).getTime();
+                              const from = section.boundary.from
+                                ? section.boundary.from.getTime()
+                                : 0;
+                              const to = section.boundary.to
+                                ? section.boundary.to.getTime()
+                                : Infinity;
+                              return fileDate >= from && fileDate < to;
+                            });
+                            openSizeModal(
+                              sectionPhotos,
+                              section.label,
+                              allSectionPhotos,
+                            );
+                          }}
                           className={`px-3 h-[30px] border-[1px] ${userType}-border text-[11px] font-[500] ${userType}-text flex gap-[4px] justify-center items-center hover:text-[#fff] hover-${userType}-bg ${userType}-button rounded-[6px] transition-colors`}
                           style={{
                             backgroundColor: `var(--${userType}-page-bg, #EEEEEE)`,
@@ -1053,6 +1125,16 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
                               PDF
                             </div>
                           )}
+                          {showAllMedia &&
+                            !isFloorPlanFile(file) &&
+                            !file.is_agent_approved &&
+                            !file.is_complimentary && (
+                              <div
+                                className={`absolute ${isPdf ? "top-8" : "top-2"} left-2 z-10 bg-amber-500/95 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow-xs uppercase tracking-wider pointer-events-none`}
+                              >
+                                Unselected
+                              </div>
+                            )}
                           {isSelected && (
                             <div
                               className={`absolute top-2 right-2 z-10 ${userType}-text bg-white rounded-full shadow-sm`}
@@ -1209,10 +1291,17 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
       <BulkDownloadSizeModal
         isOpen={sizeModal.isOpen}
         onClose={() => setSizeModal((prev) => ({ ...prev, isOpen: false }))}
-        onSelectSize={(size) =>
-          handleDownload(sizeModal.files, sizeModal.label, size)
-        }
+        onSelectSize={(size, scope) => {
+          const targetFiles =
+            scope === "all" && sizeModal.allFiles && sizeModal.allFiles.length > 0
+              ? sizeModal.allFiles
+              : sizeModal.files;
+          handleDownload(targetFiles, sizeModal.label, size);
+        }}
         title={`Select Quality for ${sizeModal.label}`}
+        showScopeToggle={isAdmin && Boolean(sizeModal.allFiles && sizeModal.allFiles.length > 0)}
+        selectedCount={sizeModal.files.length}
+        allCount={sizeModal.allFiles?.length}
       />
 
       <DownloadModal
@@ -1222,13 +1311,14 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
           setSelectedImageUuids(new Set());
         }}
         apiFiles={selectedPaidFiles as unknown as ApiFile[]}
+        initialScope={showAllMedia ? "all" : "selected"}
       />
 
       {/* Sync Modal only shows paid/approved files regardless of user role */}
       <SyncMlsModal
         open={isSyncModalOpen}
         onClose={() => setIsSyncModalOpen(false)}
-        apiFiles={paidPhotos as unknown as ApiFile[]}
+        apiFiles={strictPaidPhotos as unknown as ApiFile[]}
         orderData={orderData}
         tourUuid={filesData?.uuid}
       />

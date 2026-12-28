@@ -126,6 +126,8 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
   const isDIYPrintService =
     serviceType === "flyer" ||
     serviceType === "tabloid";
+  const isPayableWithoutMedia =
+    isDIYPrintService || serviceType === "design_and_print";
   const hasAttachedDIYFeatureSheet = Boolean(
     isDIYPrintService &&
       (currentBookedService?.feature_sheet_id ||
@@ -746,10 +748,9 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                 userType === "agent" &&
                 !isPaid &&
                 !isRefunded &&
-                (isDIYPrintService
-                  ? !hasAttachedDIYFeatureSheet
-                  : !currentBookedService?.is_completed ||
-                    allPdfFiles.length === 0);
+                !isPayableWithoutMedia &&
+                (!currentBookedService?.is_completed ||
+                  allPdfFiles.length === 0);
               const hasApprovedPrintPdf = allPdfFiles.some((f: any) =>
                 Boolean(f.is_agent_approved || f.is_complimentary),
               );
@@ -761,6 +762,7 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                       userType === "agent" &&
                       !isPaid &&
                       !isRefunded &&
+                      !isPayableWithoutMedia &&
                       !hasAttachedDIYFeatureSheet &&
                       !isAgentInProgress &&
                       !hasApprovedPrintPdf
@@ -802,7 +804,9 @@ const PrintServiceTab: React.FC<PrintServiceTabProps> = ({
                   ) : isAgentInProgress ? (
                     "In Progress"
                   ) : userType === "agent" ? (
-                    hasApprovedPrintPdf ? (
+                    isPayableWithoutMedia ? (
+                      "Pay Now"
+                    ) : hasApprovedPrintPdf ? (
                       "Awaiting Payment"
                     ) : (
                       "Pay to Download"

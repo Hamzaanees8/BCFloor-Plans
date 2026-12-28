@@ -12,6 +12,12 @@ import FileTab1 from "./HDRStill";
 import FileTab2 from "./3DFloor";
 import TourTabs from "./TourTabs";
 import Video from "./Video";
+import {
+  MediaTypeToggle,
+  MediaFilterType,
+  MediaViewType,
+} from "./MediaTypeToggle";
+import { ExtraMediaAccordion } from "./ExtraMediaAccordion";
 import CreateFeatureSheet, {
   CreateFeatureSheetRef,
 } from "./CreateFeatureSheet";
@@ -58,7 +64,7 @@ import { GetOneListing } from "../../listings/listing";
 import { Listings } from "@/lib/types";
 import SafeLink from "@/components/SafeLink";
 import { GetTourDefaultSettings } from "@/app/dashboard/global-settings/global-settings";
-import { Loader2, X, Edit2, Save, Trash2, Download } from "lucide-react";
+import { Loader2, X, Edit2, Save, Trash2, Download, Film, Images } from "lucide-react";
 import SendToClientModal from "./SendToClientModal";
 import { resolveServicePrice } from "@/lib/pricingUtils";
 import { isUserCoAgent } from "@/lib/permissions";
@@ -296,6 +302,7 @@ const FileManager = () => {
   const [activeTab, setActiveTab] = useState<string>("download");
 
   const [activeServiceIndex, setActiveServiceIndex] = useState<number>(0);
+  const [mediaFilterByService, setMediaFilterByService] = useState<Record<string, MediaFilterType>>({});
   const [orderData, setOrderData] = React.useState<Order | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
 
@@ -1401,6 +1408,19 @@ const FileManager = () => {
         if (svcStatus === "cancelled" || nestedStatus === "cancelled") {
           return false;
         }
+        // Sheet / print services (flyer, tabloid, design_and_print) can be paid before media is uploaded
+        const svcType = String((svc.service as any)?.type || (svc as any)?.service_type || "").toLowerCase();
+        const svcName = String(svc.service?.name || svc.custom || "").toLowerCase();
+        if (
+          svcType === "flyer" ||
+          svcType === "tabloid" ||
+          svcType === "design_and_print" ||
+          svcName.includes("flyer") ||
+          svcName.includes("tabloid") ||
+          svcName.includes("print")
+        ) {
+          return false;
+        }
         const id = svc.service_id;
         return (
           !serviceIdsWithMedia.has(id) && !serviceIdsWithMedia.has(String(id))
@@ -1777,7 +1797,8 @@ const FileManager = () => {
             f.service?.uuid === os.service?.uuid) &&
           f.is_agent_approved &&
           !f.is_complimentary &&
-          !f.is_deleted,
+          !f.is_deleted &&
+          (f.type || "").toLowerCase() !== "video",
       ).length;
 
       if (selectedCount > effectiveLimit) {
@@ -2471,31 +2492,196 @@ const FileManager = () => {
       );
     }
 
+    const renderPhotoVideoService = (primaryType: MediaViewType) => {
+      const serviceKey = `${activeService?.uuid || category}-${activeServiceIndex}`;
+      const secondaryType: MediaViewType = primaryType === "photo" ? "video" : "photo";
+      const secondaryLabel = secondaryType === "video" ? "video" : "photo";
+      const secondaryLabelPlural = secondaryType === "video" ? "Videos" : "Photos";
+
+      const isInBoundary = (f: Files) => {
+        if (!mediaDateBoundary) return true;
+        const fileDate = new Date(f.created_at).getTime();
+        const from = mediaDateBoundary.from ? mediaDateBoundary.from.getTime() : 0;
+        const to = mediaDateBoundary.to ? mediaDateBoundary.to.getTime() : Infinity;
+        return fileDate >= from && fileDate < to;
+      };
+
+      const savedServiceFiles = (filesData?.files ?? []).filter(
+        (f) =>
+          f?.service?.uuid === activeService?.uuid &&
+          !f.is_hidden &&
+          !f.is_deleted &&
+          isInBoundary(f),
+      );
+      const savedPhotoCount = savedServiceFiles.filter(
+        (f) => (f.type || "").toLowerCase() !== "video",
+      ).length;
+      const savedVideoCount = savedServiceFiles.filter(
+        (f) => (f.type || "").toLowerCase() === "video",
+      ).length;
+
+      const unsavedPhotoCount = selectedFiles.filter(
+        (f) => f.service_id === activeService?.uuid && !f.is_deleted,
+      ).length;
+      const unsavedVideoCount = selectedVideoFiles.filter(
+        (f) => f.service_id === activeService?.uuid && !f.is_deleted,
+      ).length;
+
+      const photoCount = savedPhotoCount + unsavedPhotoCount;
+      const videoCount = savedVideoCount + unsavedVideoCount;
+      const secondaryCount = secondaryType === "photo" ? photoCount : videoCount;
+
+      const requestedFilter = mediaFilterByService[serviceKey] ?? "all";
+      const activeFilter: MediaFilterType =
+        isAgentRole && secondaryCount === 0 ? "all" : requestedFilter;
+
+      const setFilter = (nextFilter: MediaFilterType) =>
+        setMediaFilterByService((prev) => ({ ...prev, [serviceKey]: nextFilter }));
+
+      const mediaTypeToggle = (
+        <MediaTypeToggle
+          activeFilter={activeFilter}
+          onChange={setFilter}
+          primaryType={primaryType}
+          photoCount={photoCount}
+          videoCount={videoCount}
+          isAgent={isAgentRole}
+          isScrolled={isScrolled}
+        />
+      );
+
+      const BonusIcon = secondaryType === "video" ? Film : Images;
+
+      const agentBonusBanner =
+        isAgentRole && secondaryCount > 0 ? (
+          <div className="w-[92%] max-w-[900px] mx-auto mt-2 mb-1 px-3 py-1.5 rounded-[8px] border border-emerald-400 bg-gradient-to-r from-emerald-50 via-blue-50 to-emerald-50 text-slate-800 flex flex-wrap items-center justify-between gap-2 font-alexandria shadow-xs animate-in fade-in slide-in-from-top-2 duration-500">
+            <div className="flex items-center gap-2 text-[12px] leading-tight">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shrink-0 animate-bounce">
+                <BonusIcon className="w-3 h-3" />
+              </span>
+              <span>
+                Includes{" "}
+                <strong className="font-semibold text-emerald-800">
+                  {secondaryCount} complimentary {secondaryLabel}
+                  {secondaryCount > 1 ? "s" : ""}
+                </strong>
+                .{" "}
+                {activeFilter === secondaryType
+                  ? `Showing bonus ${secondaryLabelPlural.toLowerCase()} only.`
+                  : "Scroll down or filter above."}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setFilter(activeFilter === secondaryType ? "all" : secondaryType)
+              }
+              className="px-2.5 py-1 rounded-[5px] text-[11px] font-medium bg-emerald-600 text-white hover:bg-emerald-700 transition-all duration-200 active:scale-[0.96] cursor-pointer shrink-0"
+            >
+              {activeFilter === secondaryType
+                ? "Show All"
+                : `View ${secondaryLabelPlural}`}
+            </button>
+          </div>
+        ) : null;
+
+      const primaryComponent =
+        primaryType === "video" ? (
+          <Video
+            currentService={activeService}
+            orderData={orderData}
+            currentBookedService={currentBookedService}
+            isListing={false}
+            reviewFilesEnabled={reviewFilesEnabled}
+            onShowHiddenMedia={() => {
+              setIsHiddenMediaModalOpen(true);
+              setIncludeHidden(true);
+            }}
+            onSave={handleSave}
+            mediaDateBoundary={mediaDateBoundary}
+            onOpenInvoice={handleOpenInvoice}
+            gstRate={gstRate}
+            isScrolled={isScrolled}
+            stickyOffset={stickyOffset}
+            onRefreshAll={handleRefreshAll}
+            onSendToClient={() => handleOpenSendToClient(activeService)}
+            mediaTypeToggle={mediaTypeToggle}
+            defaultComplimentary={false}
+            afterHeaderContent={agentBonusBanner}
+          />
+        ) : (
+          <FileTab1
+            currentService={activeService}
+            orderData={orderData}
+            currentBookedService={currentBookedService}
+            invoices={
+              userType === "agent"
+                ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+                : invoices
+            }
+            isListing={false}
+            reviewFilesEnabled={reviewFilesEnabled}
+            onShowHiddenMedia={() => {
+              setIsHiddenMediaModalOpen(true);
+              setIncludeHidden(true);
+            }}
+            onSave={handleSave}
+            mediaDateBoundary={mediaDateBoundary}
+            onOpenInvoice={handleOpenInvoice}
+            gstRate={gstRate}
+            isScrolled={isScrolled}
+            stickyOffset={stickyOffset}
+            onRefreshAll={handleRefreshAll}
+            onSendToClient={() => handleOpenSendToClient(activeService)}
+            mediaTypeToggle={mediaTypeToggle}
+            defaultComplimentary={false}
+            afterHeaderContent={agentBonusBanner}
+          />
+        );
+
+      const accordionComponent = (
+        <ExtraMediaAccordion
+          mediaType={secondaryType}
+          currentService={activeService}
+          currentBookedService={currentBookedService}
+          orderData={orderData}
+          mediaDateBoundary={mediaDateBoundary}
+          reviewFilesEnabled={reviewFilesEnabled}
+          onSave={handleSave}
+          defaultExpanded={secondaryCount > 0 && isAgentRole}
+          forceExpanded={activeFilter === secondaryType}
+          isAgent={isAgentRole}
+          isServiceCancelled={isServiceCancelled}
+          showServiceHeader={activeFilter === secondaryType}
+          mediaTypeToggle={mediaTypeToggle}
+          afterHeaderContent={agentBonusBanner}
+          isScrolled={isScrolled}
+          stickyOffset={stickyOffset}
+        />
+      );
+
+      // Filtered to bonus/secondary media only: exact same service header + banner + simple accordion grid
+      if (activeFilter === secondaryType) {
+        return accordionComponent;
+      }
+
+      // Filtered to primary media only
+      if (activeFilter === primaryType) {
+        return primaryComponent;
+      }
+
+      // Default ("all"): primary media on top + simple accordion at bottom
+      return (
+        <div>
+          {primaryComponent}
+          {accordionComponent}
+        </div>
+      );
+    };
+
     switch (category) {
       case "Video":
-        return (
-          <div>
-            <Video
-              currentService={activeService}
-              orderData={orderData}
-              currentBookedService={currentBookedService}
-              isListing={false}
-              reviewFilesEnabled={reviewFilesEnabled}
-              onShowHiddenMedia={() => {
-                setIsHiddenMediaModalOpen(true);
-                setIncludeHidden(true);
-              }}
-              onSave={handleSave}
-              mediaDateBoundary={mediaDateBoundary}
-              onOpenInvoice={handleOpenInvoice}
-              gstRate={gstRate}
-              isScrolled={isScrolled}
-              stickyOffset={stickyOffset}
-              onRefreshAll={handleRefreshAll}
-              onSendToClient={() => handleOpenSendToClient(activeService)}
-            />
-          </div>
-        );
+        return renderPhotoVideoService("video");
       case "Floor Plan":
         return (
           <Service
@@ -2520,32 +2706,7 @@ const FileManager = () => {
           />
         );
       case "HDR Photos":
-        return (
-          <FileTab1
-            currentService={activeService}
-            orderData={orderData}
-            currentBookedService={currentBookedService}
-            invoices={
-            userType === "agent"
-              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
-              : invoices
-          }
-            isListing={false}
-            reviewFilesEnabled={reviewFilesEnabled}
-            onShowHiddenMedia={() => {
-              setIsHiddenMediaModalOpen(true);
-              setIncludeHidden(true);
-            }}
-            onSave={handleSave}
-            mediaDateBoundary={mediaDateBoundary}
-            onOpenInvoice={handleOpenInvoice}
-            gstRate={gstRate}
-            isScrolled={isScrolled}
-            stickyOffset={stickyOffset}
-            onRefreshAll={handleRefreshAll}
-            onSendToClient={() => handleOpenSendToClient(activeService)}
-          />
-        );
+        return renderPhotoVideoService("photo");
       case "3d rendering":
         return (
           <FileTab2
@@ -2568,32 +2729,7 @@ const FileManager = () => {
           />
         );
       case "drone":
-        return (
-          <FileTab1
-            currentService={activeService}
-            orderData={orderData}
-            currentBookedService={currentBookedService}
-            invoices={
-            userType === "agent"
-              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
-              : invoices
-          }
-            isListing={false}
-            reviewFilesEnabled={reviewFilesEnabled}
-            onShowHiddenMedia={() => {
-              setIsHiddenMediaModalOpen(true);
-              setIncludeHidden(true);
-            }}
-            onSave={handleSave}
-            mediaDateBoundary={mediaDateBoundary}
-            onOpenInvoice={handleOpenInvoice}
-            gstRate={gstRate}
-            isScrolled={isScrolled}
-            stickyOffset={stickyOffset}
-            onRefreshAll={handleRefreshAll}
-            onSendToClient={() => handleOpenSendToClient(activeService)}
-          />
-        );
+        return renderPhotoVideoService("photo");
       case "Staging":
       case "staging":
         return (
@@ -2626,59 +2762,9 @@ const FileManager = () => {
           />
         );
       case "Standard Photos":
-        return (
-          <FileTab1
-            currentService={activeService}
-            orderData={orderData}
-            currentBookedService={currentBookedService}
-            invoices={
-            userType === "agent"
-              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
-              : invoices
-          }
-            isListing={false}
-            reviewFilesEnabled={reviewFilesEnabled}
-            onShowHiddenMedia={() => {
-              setIsHiddenMediaModalOpen(true);
-              setIncludeHidden(true);
-            }}
-            onSave={handleSave}
-            mediaDateBoundary={mediaDateBoundary}
-            onOpenInvoice={handleOpenInvoice}
-            gstRate={gstRate}
-            isScrolled={isScrolled}
-            stickyOffset={stickyOffset}
-            onRefreshAll={handleRefreshAll}
-            onSendToClient={() => handleOpenSendToClient(activeService)}
-          />
-        );
+        return renderPhotoVideoService("photo");
       case "Twilight Photos":
-        return (
-          <FileTab1
-            currentService={activeService}
-            orderData={orderData}
-            currentBookedService={currentBookedService}
-            invoices={
-            userType === "agent"
-              ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
-              : invoices
-          }
-            isListing={false}
-            reviewFilesEnabled={reviewFilesEnabled}
-            onShowHiddenMedia={() => {
-              setIsHiddenMediaModalOpen(true);
-              setIncludeHidden(true);
-            }}
-            onSave={handleSave}
-            mediaDateBoundary={mediaDateBoundary}
-            onOpenInvoice={handleOpenInvoice}
-            gstRate={gstRate}
-            isScrolled={isScrolled}
-            stickyOffset={stickyOffset}
-            onRefreshAll={handleRefreshAll}
-            onSendToClient={() => handleOpenSendToClient(activeService)}
-          />
-        );
+        return renderPhotoVideoService("photo");
       case "3D Tour":
         return (
           <FileTab2

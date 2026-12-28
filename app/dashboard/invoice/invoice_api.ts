@@ -94,7 +94,8 @@ export async function PayInvoiceWithStripe(
     redirectUrl: string, 
     serviceId?: string,
     paymentMode?: 'on_behalf' | 'self',
-    payerUuid?: string
+    payerUuid?: string,
+    serviceUuids?: string[]
 ) {
     const total = Number(invoice.total) || 0;
     const paidAmount = Number(invoice.paid_amount) || 0;
@@ -108,14 +109,16 @@ export async function PayInvoiceWithStripe(
 
     const amountToPay = (netPaid > 0 && remainingBalance > 0) ? remainingBalance : (remainingBalance > 0 ? remainingBalance : total);
 
+    const isReadyBatch = Array.isArray(serviceUuids) && serviceUuids.length > 0;
+
     const singleItemOrderServiceUuid =
-        !serviceId && Array.isArray(invoice.items) && invoice.items.length === 1
+        !isReadyBatch && !serviceId && Array.isArray(invoice.items) && invoice.items.length === 1
             ? (invoice.items[0]?.order_service?.uuid ||
                invoice.items[0]?.orderService?.uuid ||
                invoice.items[0]?.order_service_uuid ||
                undefined)
             : undefined;
-    const resolvedServiceId = serviceId || singleItemOrderServiceUuid;
+    const resolvedServiceId = isReadyBatch ? undefined : (serviceId || singleItemOrderServiceUuid);
 
     const body: any = {
         agent_uuid: invoice.agent?.uuid || order.agent?.uuid || order.agent_uuid, // allow fallback
@@ -124,10 +127,16 @@ export async function PayInvoiceWithStripe(
         currency: (invoice.currency || 'cad').toLowerCase(),
         order_id: order.id,
         invoice_uuid: invoice.uuid,
-        description: `Payment for Invoice #${invoice.invoice_number || invoice.id}`,
-        payment_type: resolvedServiceId ? 'service' : 'full',
+        description: isReadyBatch
+            ? `Payment for ${serviceUuids.length} ready service${serviceUuids.length === 1 ? '' : 's'} (Invoice #${invoice.invoice_number || invoice.id})`
+            : `Payment for Invoice #${invoice.invoice_number || invoice.id}`,
+        payment_type: isReadyBatch ? 'ready_services' : (resolvedServiceId ? 'service' : 'full'),
         service_id: resolvedServiceId || null,
     };
+
+    if (isReadyBatch) {
+        body.service_uuids = serviceUuids;
+    }
 
     if (paymentMode) {
         body.payment_mode = paymentMode;

@@ -673,6 +673,12 @@ const InvoiceDocument = ({
                   : (hasOptionQty ? String(serviceOptionQtyRaw).trim() : "");
                 const gstEnabled = item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true;
                 const pstEnabled = item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false;
+                const itemOrderService = item.order_service || item.orderService;
+                const isItemPaid =
+                  Number(item.amount) > 0 &&
+                  (item.item_status === "paid" ||
+                    item.is_paid ||
+                    String(itemOrderService?.payment_status || "").toUpperCase() === "PAID");
 
                 return (
                   <tr
@@ -717,8 +723,8 @@ const InvoiceDocument = ({
                                 )}
                               </div>
                             )}
-                            {(item.item_status === "paid" || item.is_paid) && (
-                              <span className="inline-block mt-1.5 ml-1 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300">
+                            {isItemPaid && (
+                              <span className="inline-block mt-1.5 ml-1 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#6BAE41] text-white">
                                 Paid
                               </span>
                             )}
@@ -845,8 +851,8 @@ const InvoiceDocument = ({
                               {item.description}
                             </span>
                           )}
-                          {(item.item_status === "paid" || item.is_paid) && (
-                            <span className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300 min-w-fit">
+                          {isItemPaid && (
+                            <span className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#6BAE41] text-white min-w-fit">
                               Paid
                             </span>
                           )}

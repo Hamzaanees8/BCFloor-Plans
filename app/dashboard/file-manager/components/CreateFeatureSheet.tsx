@@ -574,7 +574,37 @@ const CreateFeatureSheet = forwardRef<
     claimedOrderServiceUuids,
   ]);
 
+  // Match booked DIY sheet services (flyer / tabloid) for the active browsing tab
+  // so agents & admins can pay them even before a sheet is created or printed.
+  const activeTabDIYServices = useMemo(() => {
+    if (!orderData?.services || !Array.isArray(orderData.services)) return [];
+    return (orderData.services as any[]).filter((os: any) => {
+      const status = String(os.status || "").toLowerCase();
+      if (status === "cancelled" || status === "canceled") return false;
+
+      const sType = (os.service?.type || "").toLowerCase();
+      const sName = (os.service?.name || os.custom || "").toLowerCase();
+      // Only show DIY sheet services (flyer / tabloid) in the Feature Sheets tab;
+      // design_and_print services already have their own dedicated tab.
+      if (sType === "design_and_print") return false;
+      const isDIY =
+        sType === "flyer" ||
+        sType === "tabloid" ||
+        (!sType && (sName.includes("flyer") || sName.includes("tabloid")));
+      if (!isDIY) return false;
+
+      const isTabloidSvc = sType === "tabloid" || sName.includes("tabloid");
+      if (activeTab === "tabloid") return isTabloidSvc;
+      if (activeTab === "listing") return !isTabloidSvc;
+      return true; // my_sheets shows both
+    });
+  }, [orderData, activeTab]);
+
+  // Show the header payment bar for either a printed sheet's service OR a pre-booked DIY service
+  const headerPaymentService = bookedFeatureSheetsService || preBookedDIYService;
+
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
+  const [openingTabInvoiceUuid, setOpeningTabInvoiceUuid] = useState<string | null>(null);
   const [featureSheetsFullService, setFeatureSheetsFullService] = useState<
     any | null
   >(null);
@@ -2459,6 +2489,111 @@ const CreateFeatureSheet = forwardRef<
                 </button>
               </div>
 
+              {/* Booked DIY Sheet Services Payment Bar (before sheet creation or print request) */}
+              {activeTabDIYServices.length > 0 && (
+                <div className="w-full px-4 md:px-20 mt-6 flex flex-col gap-3">
+                  {activeTabDIYServices.map((diySvc: any) => {
+                    const svcAmount =
+                      parseFloat(
+                        String(diySvc.option?.amount || diySvc.amount || 0),
+                      ) || 0;
+                    const payStatus = String(
+                      diySvc.payment_status || "UNPAID",
+                    ).toUpperCase();
+                    const isPaid = payStatus === "PAID";
+                    const isRefunded = payStatus === "REFUNDED";
+                    const svcLabel =
+                      diySvc.custom ||
+                      diySvc.service?.name ||
+                      "Feature Sheet Service";
+                    const optionLabel =
+                      diySvc.option?.title ||
+                      (diySvc.option?.quantity
+                        ? `${diySvc.option.quantity} Copies`
+                        : "DIY Print Service");
+                    const isLoadingThis = openingTabInvoiceUuid === diySvc.uuid;
+
+                    return (
+                      <div
+                        key={diySvc.uuid || diySvc.id}
+                        className="w-full flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-md border border-[#BBBBBB] bg-[#F9F9F9]"
+                      >
+                        <div className="flex flex-col">
+                          <span className="text-[14px] font-alexandria font-semibold text-[#333333]">
+                            {svcLabel}
+                          </span>
+                          <span className="text-[12px] font-alexandria text-[#7D7D7D]">
+                            {optionLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {svcAmount > 0 && (
+                            <span
+                              className={`text-[16px] font-alexandria font-semibold ${
+                                isRefunded
+                                  ? "text-[#D0021B]"
+                                  : isPaid
+                                    ? "text-[#6BAE41]"
+                                    : "text-[#E06D5E]"
+                              }`}
+                            >
+                              ${svcAmount.toFixed(2)}
+                            </span>
+                          )}
+                          {svcAmount > 0 && (
+                            <Button
+                              type="button"
+                              disabled={isLoadingThis || isOpeningInvoice}
+                              onClick={async () => {
+                                if (onOpenInvoice) {
+                                  setOpeningTabInvoiceUuid(diySvc.uuid);
+                                  try {
+                                    await onOpenInvoice(
+                                      svcLabel,
+                                      diySvc.uuid,
+                                      diySvc.feature_sheet_uuid ||
+                                        diySvc.feature_sheet?.uuid,
+                                      diySvc.feature_sheet_id ||
+                                        diySvc.feature_sheet?.id,
+                                    );
+                                  } finally {
+                                    setOpeningTabInvoiceUuid(null);
+                                  }
+                                } else {
+                                  setIsPaymentModalOpen(true);
+                                }
+                              }}
+                              className={`h-[32px] min-w-[95px] text-[12px] flex justify-center items-center cursor-pointer px-3 text-white font-semibold rounded-md shadow-xs ${
+                                isRefunded
+                                  ? "bg-[#D0021B] hover:bg-[#b00217]"
+                                  : isPaid
+                                    ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
+                                    : "bg-[#DC9600] hover:bg-[#eda304]"
+                              }`}
+                              title={
+                                isPaid
+                                  ? "Click to view receipt / invoice"
+                                  : "Click to view and pay invoice"
+                              }
+                            >
+                              {isLoadingThis ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : isRefunded ? (
+                                "Refunded"
+                              ) : isPaid ? (
+                                "Paid"
+                              ) : (
+                                "Pay Now"
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {userType !== "agent" && (
                 <div className="mt-10">
                   <button
@@ -2878,12 +3013,12 @@ const CreateFeatureSheet = forwardRef<
                     </AccordionTrigger>
                     <AccordionContent className="grid gap-4 !overflow-visible">
                       <div className="w-full flex flex-col items-center px-[16px]">
-                        {bookedFeatureSheetsService && (
+                        {headerPaymentService && (
                           <div className="flex w-full gap-3 mt-4 justify-end items-center">
                             {(parseFloat(
                               String(
-                                bookedFeatureSheetsService.option?.amount ||
-                                  bookedFeatureSheetsService.amount ||
+                                headerPaymentService.option?.amount ||
+                                  headerPaymentService.amount ||
                                   0,
                               ),
                             ) || 0) > 0 && (
@@ -2891,10 +3026,10 @@ const CreateFeatureSheet = forwardRef<
                                 <div className="text-right">
                                   <div
                                     className={`text-[15px] md:text-[18px] font-alexandria font-semibold leading-none mb-1 ${
-                                      bookedFeatureSheetsService.payment_status ===
+                                      headerPaymentService.payment_status ===
                                       "REFUNDED"
                                         ? "text-[#D0021B]"
-                                        : bookedFeatureSheetsService.payment_status ===
+                                        : headerPaymentService.payment_status ===
                                             "PAID"
                                           ? "text-[#6BAE41]"
                                           : "text-[#E06D5E]"
@@ -2904,17 +3039,17 @@ const CreateFeatureSheet = forwardRef<
                                     {(
                                       parseFloat(
                                         String(
-                                          bookedFeatureSheetsService.option
+                                          headerPaymentService.option
                                             ?.amount ||
-                                            bookedFeatureSheetsService.amount ||
+                                            headerPaymentService.amount ||
                                             0,
                                         ),
                                       ) || 0
                                     ).toFixed(2)}
                                   </div>
                                   <div className="text-[11px] md:text-[12px] font-alexandria text-[#7D7D7D]">
-                                    {bookedFeatureSheetsService.option?.title ||
-                                      `${bookedFeatureSheetsService.option?.quantity || 25} Copies`}
+                                    {headerPaymentService.option?.title ||
+                                      `${headerPaymentService.option?.quantity || 25} Copies`}
                                   </div>
                                 </div>
                                 <Button
@@ -2925,9 +3060,10 @@ const CreateFeatureSheet = forwardRef<
                                       setIsOpeningInvoice(true);
                                       try {
                                         await onOpenInvoice(
-                                          bookedFeatureSheetsService.custom ||
+                                          headerPaymentService.custom ||
+                                            headerPaymentService.service?.name ||
                                             "Feature Sheets",
-                                          bookedFeatureSheetsService.uuid,
+                                          headerPaymentService.uuid,
                                           currentSheet?.uuid,
                                           currentSheet?.id,
                                         );
@@ -2939,10 +3075,10 @@ const CreateFeatureSheet = forwardRef<
                                     }
                                   }}
                                   className={`h-[28px] min-w-[85px] text-[10px] md:h-[32px] md:min-w-[110px] md:text-[13px] flex justify-center items-center cursor-pointer px-3 text-white font-semibold rounded-md shadow-xs ${
-                                    bookedFeatureSheetsService.payment_status ===
+                                    headerPaymentService.payment_status ===
                                     "REFUNDED"
                                       ? "bg-[#D0021B] hover:bg-[#b00217]"
-                                      : bookedFeatureSheetsService.payment_status ===
+                                      : headerPaymentService.payment_status ===
                                           "PAID"
                                         ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
                                         : "bg-[#DC9600] hover:bg-[#eda304]"
@@ -2951,14 +3087,12 @@ const CreateFeatureSheet = forwardRef<
                                 >
                                   {isOpeningInvoice ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : bookedFeatureSheetsService.payment_status ===
+                                  ) : headerPaymentService.payment_status ===
                                     "REFUNDED" ? (
                                     "Refunded"
-                                  ) : bookedFeatureSheetsService.payment_status ===
+                                  ) : headerPaymentService.payment_status ===
                                     "PAID" ? (
                                     "Paid"
-                                  ) : userType === "agent" ? (
-                                    "Awaiting Payment"
                                   ) : (
                                     "Pay Now"
                                   )}

@@ -110,6 +110,9 @@ function Video({
   onShowHiddenMedia,
   onRefreshAll,
   onSendToClient,
+  mediaTypeToggle,
+  defaultComplimentary = false,
+  afterHeaderContent,
 }: {
   currentService?: Services;
   orderData: Order | null;
@@ -125,6 +128,9 @@ function Video({
   onShowHiddenMedia?: () => void;
   onRefreshAll?: () => Promise<void> | void;
   onSendToClient?: () => void;
+  mediaTypeToggle?: React.ReactNode;
+  defaultComplimentary?: boolean;
+  afterHeaderContent?: React.ReactNode;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [mediaUploaded, setMediaUploaded] = useState<boolean>(false);
@@ -1565,6 +1571,7 @@ function Video({
               >
                 Download
               </Button>
+              {mediaTypeToggle}
             </div>
           )}
         </div>
@@ -1872,14 +1879,7 @@ function Video({
         className={`p-3 md:p-4 flex flex-wrap md:flex-nowrap justify-between items-start md:items-center gap-x-4 gap-y-3 border-b border-gray-200 font-alexandria`}
       >
         <div className="flex items-center gap-2 flex-nowrap w-auto order-1">
-          <div className="hidden md:block">
-            <ModeToggle
-              mode={fileManagerMode}
-              onModeChange={handleModeChange}
-              isAlwaysSort={isAlwaysSort}
-              isSaving={isSaving}
-            />
-          </div>
+          {userType !== "agent" && mediaTypeToggle}
           <GridSizeToggle />
         </div>
 
@@ -1899,6 +1899,7 @@ function Video({
           </div>
         )}
       </div>
+      {afterHeaderContent}
 
       <div className="py-4">
         <FilePreviewModal
@@ -1912,6 +1913,7 @@ function Video({
           serviceUuid={currentService?.uuid ?? ""}
           reviewFilesEnabled={reviewFilesEnabled}
           onSave={onSave}
+          defaultComplimentary={defaultComplimentary}
         />
 
         <div className="mt-4 flex flex-col items-center justify-center">

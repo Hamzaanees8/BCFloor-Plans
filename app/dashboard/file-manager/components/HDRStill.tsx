@@ -97,6 +97,9 @@ function FileTab1({
   onRefreshAll,
   onSendToClient,
   invoices = [],
+  mediaTypeToggle,
+  defaultComplimentary = false,
+  afterHeaderContent,
 }: {
   currentService?: Services;
   orderData: Order | null;
@@ -113,6 +116,9 @@ function FileTab1({
   onRefreshAll?: () => Promise<void> | void;
   onSendToClient?: () => void;
   invoices?: any[];
+  mediaTypeToggle?: React.ReactNode;
+  defaultComplimentary?: boolean;
+  afterHeaderContent?: React.ReactNode;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [sortBy, setSortBy] = useState<"order" | "name" | "date">("order");
@@ -337,6 +343,9 @@ function FileTab1({
     let files = filesData?.files
       ?.filter((file: Files) => {
         if (file?.service?.uuid !== currentService?.uuid) return false;
+
+        // Exclude video files from the photo gallery (shown under the Videos pill toggle)
+        if (file?.type?.toLowerCase() === "video") return false;
 
         // Exclude hidden files from the main gallery
         if (file.is_hidden) return false;
@@ -2294,6 +2303,7 @@ function FileTab1({
                 >
                   Download
                 </Button>
+                {mediaTypeToggle}
                 {userType === "admin" && (
                   <Button
                     onClick={() => setActAsAgent((prev) => !prev)}
@@ -2921,14 +2931,7 @@ function FileTab1({
       {effectiveUserType !== "agent" && !isListing && (
         <div className="p-3 md:p-4 flex flex-row flex-nowrap justify-between items-center gap-x-2 md:gap-x-4 border-b border-gray-200 overflow-x-auto whitespace-nowrap scrollbar-none">
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden md:block">
-              <ModeToggle
-                mode={fileManagerMode}
-                onModeChange={handleModeChange}
-                isAlwaysSort={isAlwaysSort}
-                isSaving={isSaving}
-              />
-            </div>
+            {effectiveUserType !== "agent" && mediaTypeToggle}
             <GridSizeToggle />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -3030,6 +3033,7 @@ function FileTab1({
           </div>
         </div>
       )}
+      {afterHeaderContent}
       <div className="pb-4">
         <FilePreviewModal
           type="HDR_photos"
@@ -3040,6 +3044,7 @@ function FileTab1({
           serviceUuid={currentService?.uuid ?? ""}
           reviewFilesEnabled={reviewFilesEnabled}
           onSave={onSave}
+          defaultComplimentary={defaultComplimentary}
         />
         {panoramaViewerOpen && (
           <PanoramaViewer
@@ -3276,9 +3281,13 @@ function FileTab1({
         <DownloadModal
           open={showDownloadModal}
           onClose={() => setShowDownloadModal(false)}
-          apiFiles={(currentServiceFiles || []).filter((f) =>
-            Boolean(f.is_agent_approved || f.is_complimentary),
-          )}
+          apiFiles={
+            userType === "admin"
+              ? currentServiceFiles || []
+              : (currentServiceFiles || []).filter((f) =>
+                  Boolean(f.is_agent_approved || f.is_complimentary),
+                )
+          }
         />
 
         {/* S3 Upload Progress Overlay */}
