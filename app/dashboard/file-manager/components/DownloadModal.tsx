@@ -82,6 +82,12 @@ const isPdfUrl = (url?: string | null): boolean => {
   return clean.endsWith('.pdf');
 };
 
+const isVideoEntry = (file: { type?: string; name?: string; url?: string }): boolean => {
+  if ((file.type || '').toLowerCase() === 'video') return true;
+  const clean = (file.url || file.name || '').split('?')[0].split('#')[0].toLowerCase();
+  return /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(clean);
+};
+
 const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, initialScope }) => {
   const { userType } = useAppContext();
   const isAdmin = userType === 'admin';
@@ -336,7 +342,8 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, i
             </div>
           )}
 
-          {/* Global Size Selector */}
+          {/* Global Size Selector (hidden when only videos are shown) */}
+          {!(files.length > 0 && files.every(isVideoEntry)) && (
           <div className="bg-white p-4 rounded-lg shadow-sm border border-[#E4E4E4] mb-4">
             <p className={`text-[14px] font-semibold ${userType}-text mb-1 uppercase tracking-wider`}>Select size for all</p>
             {(['mls', 'large', 'small'] as const).some((k) => (dimensions[k]?.crop_mode ?? 'center_crop') !== 'fit') && (
@@ -401,6 +408,7 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, i
               </Button>
             </div>
           </div>
+          )}
 
           <div className="flex items-center gap-x-2.5 mb-4 px-2">
             <div
@@ -512,6 +520,11 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, i
                   </div>
 
                   {!file.isLocal ? (
+                    isVideoEntry(file) ? (
+                      <p className="text-[#888888] text-[12px] font-medium">
+                        Original Video
+                      </p>
+                    ) : (
                     <div className="flex flex-wrap gap-1.5">
                       <Button
                         onClick={() => handleSizeSelect(file.id, 'original')}
@@ -541,6 +554,7 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, i
                         MLS
                       </Button>
                     </div>
+                    )
                   ) : (
                     <p className="text-[#999999] text-[13px] font-medium italic">Ready to download (Local)</p>
                   )}

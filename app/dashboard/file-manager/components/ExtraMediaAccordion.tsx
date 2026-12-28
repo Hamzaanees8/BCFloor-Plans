@@ -185,7 +185,19 @@ export function ExtraMediaAccordion({
     const token = localStorage.getItem("token") || "";
     setDownloadingMap((prev) => ({ ...prev, [file.uuid]: true }));
     try {
-      await DownloadFile(token, file.uuid);
+      const response = await DownloadFile(token, file.uuid);
+      if (!response.ok) {
+        throw new Error(`Download failed: ${response.statusText}`);
+      }
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = file.name || "download";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
     } catch {
       const url = resolveMediaUrl(file);
       if (url) {
