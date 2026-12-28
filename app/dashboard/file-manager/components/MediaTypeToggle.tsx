@@ -28,8 +28,8 @@ export function MediaTypeToggle({
     primaryType === "photo" ? "video" : "photo";
   const secondaryCount = secondaryType === "photo" ? photoCount : videoCount;
 
-  // Hide the toggle for agents when no bonus media exists for the secondary type
-  if (isAgent && secondaryCount === 0) {
+  // Hide the toggle for all roles when no cross-media exists for the secondary type
+  if (secondaryCount === 0) {
     return null;
   }
 

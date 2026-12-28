@@ -2608,6 +2608,7 @@ const FileManager = () => {
             mediaTypeToggle={mediaTypeToggle}
             defaultComplimentary={false}
             afterHeaderContent={agentBonusBanner}
+            hideUploadBox={activeFilter === "all" && secondaryCount > 0}
           />
         ) : (
           <FileTab1
@@ -2636,6 +2637,7 @@ const FileManager = () => {
             mediaTypeToggle={mediaTypeToggle}
             defaultComplimentary={false}
             afterHeaderContent={agentBonusBanner}
+            hideUploadBox={activeFilter === "all" && secondaryCount > 0}
           />
         );
 
@@ -2648,7 +2650,7 @@ const FileManager = () => {
           mediaDateBoundary={mediaDateBoundary}
           reviewFilesEnabled={reviewFilesEnabled}
           onSave={handleSave}
-          defaultExpanded={secondaryCount > 0 && isAgentRole}
+          defaultExpanded={true}
           forceExpanded={activeFilter === secondaryType}
           isAgent={isAgentRole}
           isServiceCancelled={isServiceCancelled}

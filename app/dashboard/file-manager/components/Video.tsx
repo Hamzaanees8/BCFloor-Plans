@@ -113,6 +113,7 @@ function Video({
   mediaTypeToggle,
   defaultComplimentary = false,
   afterHeaderContent,
+  hideUploadBox = false,
 }: {
   currentService?: Services;
   orderData: Order | null;
@@ -131,6 +132,7 @@ function Video({
   mediaTypeToggle?: React.ReactNode;
   defaultComplimentary?: boolean;
   afterHeaderContent?: React.ReactNode;
+  hideUploadBox?: boolean;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [mediaUploaded, setMediaUploaded] = useState<boolean>(false);
@@ -147,6 +149,7 @@ function Video({
   const {
     selectedVideoFiles,
     setSelectedVideoFiles,
+    setSelectedFiles,
     filesData,
     setFilesData,
     setChangedFileUuids,
@@ -361,13 +364,18 @@ function Video({
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
-    const videoFiles = selected.filter(isVideoFile);
-    if (videoFiles.length > 0) {
+    if (selected.length > 0) {
       if (replacingFile) {
+        const replacement = selected.find(isVideoFile);
+        if (!replacement) {
+          toast.error("Please select a video file to replace this video.");
+          e.target.value = "";
+          return;
+        }
         setSelectedVideoFiles((prev) =>
           prev.map((f) => {
             if (f.file === replacingFile) {
-              return { ...f, file: videoFiles[0] };
+              return { ...f, file: replacement };
             }
             return f;
           }),
@@ -377,7 +385,7 @@ function Video({
         e.target.value = "";
         return;
       }
-      setFiles(naturalSortFiles(videoFiles));
+      setFiles(naturalSortFiles(selected));
     }
     e.target.value = "";
   };
@@ -663,15 +671,8 @@ function Video({
       return;
     }
 
-    const videoFiles = droppedFiles.filter(isVideoFile);
-    const invalidFiles = droppedFiles.filter((file) => !isVideoFile(file));
-
-    if (invalidFiles.length > 0) {
-      toast.error("Only video files are allowed.");
-    }
-
-    if (videoFiles.length > 0) {
-      handleFilesChange(videoFiles);
+    if (droppedFiles.length > 0) {
+      handleFilesChange(droppedFiles);
     }
   };
 
@@ -1537,7 +1538,7 @@ function Video({
                 type="file"
                 multiple
                 hidden
-                accept="video/*,video/quicktime,.mov,.mp4,.webm,.avi"
+                accept="video/*,video/quicktime,.mov,.mp4,.webm,.avi,image/*"
                 onChange={handleFileSelect}
               />
               <input
@@ -1910,6 +1911,7 @@ function Video({
           }}
           files={files}
           setSelectedFiles={setSelectedVideoFiles}
+          setSelectedCrossMediaFiles={setSelectedFiles}
           serviceUuid={currentService?.uuid ?? ""}
           reviewFilesEnabled={reviewFilesEnabled}
           onSave={onSave}
@@ -1932,7 +1934,7 @@ function Video({
             onItemsChange={handleFileItemsChange}
             onDropFiles={handleDropFiles}
             onClickUpload={
-              userType === "agent" || isServiceCancelled
+              userType === "agent" || isServiceCancelled || hideUploadBox
                 ? undefined
                 : handleFileInputClick
             }
@@ -1944,7 +1946,7 @@ function Video({
             selectedAction={selectedAction}
             singleAccordionTitle="all videos"
             hideDashedBorder={true}
-            uploadSubtitle="Video MP4"
+            uploadSubtitle="MP4, MOV, JPG, PNG"
             uploadSizeText="Max 50GB per file"
             modeToggleButton={
               <ModeToggle

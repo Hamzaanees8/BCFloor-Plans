@@ -100,6 +100,7 @@ function FileTab1({
   mediaTypeToggle,
   defaultComplimentary = false,
   afterHeaderContent,
+  hideUploadBox = false,
 }: {
   currentService?: Services;
   orderData: Order | null;
@@ -119,6 +120,7 @@ function FileTab1({
   mediaTypeToggle?: React.ReactNode;
   defaultComplimentary?: boolean;
   afterHeaderContent?: React.ReactNode;
+  hideUploadBox?: boolean;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [sortBy, setSortBy] = useState<"order" | "name" | "date">("order");
@@ -128,6 +130,7 @@ function FileTab1({
   const {
     selectedFiles,
     setSelectedFiles,
+    setSelectedVideoFiles,
     filesData,
     setFilesData,
     changedFileUuids,
@@ -287,21 +290,20 @@ function FileTab1({
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
-    const validFiles = selected.filter(
-      (file) => !file.type.startsWith("video/"),
-    );
-    const hasVideo = selected.some((file) => file.type.startsWith("video/"));
-
-    if (hasVideo) {
-      toast.error("Video files are not allowed here.");
-    }
-
-    if (validFiles.length > 0) {
+    if (selected.length > 0) {
       if (replacingFile) {
+        const replacement = selected.find(
+          (file) => !file.type.startsWith("video/"),
+        );
+        if (!replacement) {
+          toast.error("Please select an image file to replace this photo.");
+          e.target.value = "";
+          return;
+        }
         setSelectedFiles((prev) =>
           prev.map((f) => {
             if (f.file === replacingFile) {
-              return { ...f, file: validFiles[0] };
+              return { ...f, file: replacement };
             }
             return f;
           }),
@@ -311,7 +313,7 @@ function FileTab1({
         e.target.value = "";
         return;
       }
-      setFiles(naturalSortFiles(validFiles));
+      setFiles(naturalSortFiles(selected));
     }
     e.target.value = "";
   };
@@ -581,19 +583,8 @@ function FileTab1({
       return;
     }
 
-    const validFiles = droppedFiles.filter(
-      (file) => !file.type.startsWith("video/"),
-    );
-    const hasVideo = droppedFiles.some((file) =>
-      file.type.startsWith("video/"),
-    );
-
-    if (hasVideo) {
-      toast.error("Video files are not allowed here.");
-    }
-
-    if (validFiles.length > 0) {
-      handleFilesChange(validFiles);
+    if (droppedFiles.length > 0) {
+      handleFilesChange(droppedFiles);
     }
   };
 
@@ -2265,7 +2256,7 @@ function FileTab1({
                   type="file"
                   multiple
                   hidden
-                  accept="image/*,.pdf"
+                  accept="image/*,.pdf,video/*,video/quicktime,.mov,.mp4,.webm,.avi"
                   onChange={handleFileSelect}
                 />
               </div>
@@ -3041,6 +3032,7 @@ function FileTab1({
           onOpenChange={() => setOpen(false)}
           files={files}
           setSelectedFiles={setSelectedFiles}
+          setSelectedCrossMediaFiles={setSelectedVideoFiles}
           serviceUuid={currentService?.uuid ?? ""}
           reviewFilesEnabled={reviewFilesEnabled}
           onSave={onSave}
@@ -3117,7 +3109,7 @@ function FileTab1({
             onItemsChange={handleFileItemsChange}
             onDropFiles={handleDropFiles}
             onClickUpload={
-              effectiveUserType === "agent" || isServiceCancelled
+              effectiveUserType === "agent" || isServiceCancelled || hideUploadBox
                 ? undefined
                 : handleFileInputClick
             }
@@ -3126,7 +3118,7 @@ function FileTab1({
             userTypeOverride={effectiveUserType}
             onSave={onSave}
             savedFilesAction={adminSavedFilesAction}
-            uploadSubtitle="RAW, JPG, PNG, PDF"
+            uploadSubtitle="RAW, JPG, PNG, PDF, MP4, MOV"
             uploadSizeText="Max 100MB per file"
             modeToggleButton={
               <ModeToggle

@@ -440,7 +440,12 @@ interface Props {
   onSave?: () => void;
   floorPlanSuggestions?: string[];
   defaultComplimentary?: boolean;
+  setSelectedCrossMediaFiles?: React.Dispatch<React.SetStateAction<SelectedFiles[]>>;
 }
+
+const isVideoUploadFile = (file: File): boolean =>
+  file.type.startsWith("video/") ||
+  /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(file.name);
 
 export default function FilePreviewModal({
   open,
@@ -453,6 +458,7 @@ export default function FilePreviewModal({
   onSave,
   floorPlanSuggestions,
   defaultComplimentary = false,
+  setSelectedCrossMediaFiles,
 }: Props) {
   const [localItems, setLocalItems] = useState<PreviewItem[]>([]);
   const [groupLabel, setGroupLabel] = useState("");
@@ -520,33 +526,47 @@ export default function FilePreviewModal({
   useEffect(() => {
     if (open) {
       const sorted = naturalSortFiles(files);
-      const items: PreviewItem[] = sorted.map((file, idx) => ({
-        id: `file-${file.name}-${file.size}-${file.lastModified}-${idx}-${Date.now()}`,
-        file,
-        mediaType: "",
-        thumbnailFile: undefined,
-        isComplimentary: defaultComplimentary,
-        isSelected: false,
-      }));
+      const items: PreviewItem[] = sorted.map((file, idx) => {
+        const isFileVideo = isVideoUploadFile(file);
+        const isCrossMediaFile =
+          Boolean(setSelectedCrossMediaFiles) &&
+          ((type === "video" && !isFileVideo) ||
+            (type !== "video" && type !== "floor_plans" && isFileVideo));
+        return {
+          id: `file-${file.name}-${file.size}-${file.lastModified}-${idx}-${Date.now()}`,
+          file,
+          mediaType: "",
+          thumbnailFile: undefined,
+          isComplimentary: defaultComplimentary || isCrossMediaFile,
+          isSelected: false,
+        };
+      });
       setLocalItems(items);
       setGroupLabel("");
       setOpenDropdown(null);
     }
-  }, [files, open, defaultComplimentary]);
+  }, [files, open, defaultComplimentary, setSelectedCrossMediaFiles, type]);
 
   // Requirement 6: Additional uploads handling — sort newly selected batch naturally before appending
   const handleAddMoreFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const newFilesBatch = Array.from(e.target.files);
       const sortedBatch = naturalSortFiles(newFilesBatch);
-      const newItems: PreviewItem[] = sortedBatch.map((file, idx) => ({
-        id: `file-${file.name}-${file.size}-${file.lastModified}-${idx}-${Date.now()}`,
-        file,
-        mediaType: "",
-        thumbnailFile: undefined,
-        isComplimentary: defaultComplimentary,
-        isSelected: false,
-      }));
+      const newItems: PreviewItem[] = sortedBatch.map((file, idx) => {
+        const isFileVideo = isVideoUploadFile(file);
+        const isCrossMediaFile =
+          Boolean(setSelectedCrossMediaFiles) &&
+          ((type === "video" && !isFileVideo) ||
+            (type !== "video" && type !== "floor_plans" && isFileVideo));
+        return {
+          id: `file-${file.name}-${file.size}-${file.lastModified}-${idx}-${Date.now()}`,
+          file,
+          mediaType: "",
+          thumbnailFile: undefined,
+          isComplimentary: defaultComplimentary || isCrossMediaFile,
+          isSelected: false,
+        };
+      });
       setLocalItems((prev) => [...prev, ...newItems]);
       e.target.value = "";
     }
@@ -638,32 +658,79 @@ export default function FilePreviewModal({
       filesData?.files?.filter((f) => f.service?.uuid === serviceUuid).length ||
       0;
 
-    setSelectedFiles((prev) => {
-      const unuploadedServiceFilesCount = prev.filter(
-        (f) => f.service_id === serviceUuid,
-      ).length;
-      const totalExistingForService =
-        existingServiceFilesCount + unuploadedServiceFilesCount;
+    const primaryItems: PreviewItem[] = [];
+    const crossItems: PreviewItem[] = [];
 
-      const filesToAdd = localItems.map((item, index) => ({
-        file: item.file,
-        type: item.mediaType || "",
-        group: item.mediaType || (item.isSelected ? groupLabel : ""),
-        upload: true,
-        service_id: serviceUuid,
-        is_admin_approved: userType === "admin" ? true : !reviewFilesEnabled,
-        // Floor plans and videos are automatically approved by the agent — no manual approval needed.
-        // Photos (HDRStill / HDR_photos) require the agent to explicitly approve them.
-        is_agent_approved:
-          type === "floor_plans" || type === "video" ? true : false,
-        is_show: true,
-        sort_order: totalExistingForService + index + 1,
-        is_complimentary: item.isComplimentary,
-        thumbnailFile: item.thumbnailFile,
-      }));
-
-      return [...prev, ...filesToAdd];
+    localItems.forEach((item) => {
+      const isFileVideo = isVideoUploadFile(item.file);
+      const isCrossMediaFile =
+        Boolean(setSelectedCrossMediaFiles) &&
+        ((type === "video" && !isFileVideo) ||
+          (type !== "video" && type !== "floor_plans" && isFileVideo));
+      if (isCrossMediaFile) {
+        crossItems.push(item);
+      } else {
+        primaryItems.push(item);
+      }
     });
+
+    const buildEntry = (
+      item: PreviewItem,
+      sortOrder: number,
+      isAutoApproved: boolean,
+    ) => ({
+      file: item.file,
+      type: item.mediaType || "",
+      group: item.mediaType || (item.isSelected ? groupLabel : ""),
+      upload: true,
+      service_id: serviceUuid,
+      is_admin_approved: userType === "admin" ? true : !reviewFilesEnabled,
+      is_agent_approved: isAutoApproved,
+      is_show: true,
+      sort_order: sortOrder,
+      is_complimentary: item.isComplimentary,
+      thumbnailFile: item.thumbnailFile,
+    });
+
+    if (primaryItems.length > 0) {
+      setSelectedFiles((prev) => {
+        const unuploadedServiceFilesCount = prev.filter(
+          (f) => f.service_id === serviceUuid,
+        ).length;
+        const totalExistingForService =
+          existingServiceFilesCount + unuploadedServiceFilesCount;
+        const isPrimaryAutoApproved =
+          type === "floor_plans" || type === "video";
+        const filesToAdd = primaryItems.map((item, index) =>
+          buildEntry(
+            item,
+            totalExistingForService + index + 1,
+            isPrimaryAutoApproved,
+          ),
+        );
+        return [...prev, ...filesToAdd];
+      });
+    }
+
+    if (crossItems.length > 0 && setSelectedCrossMediaFiles) {
+      setSelectedCrossMediaFiles((prev) => {
+        const unuploadedServiceFilesCount = prev.filter(
+          (f) => f.service_id === serviceUuid,
+        ).length;
+        const totalExistingForService =
+          existingServiceFilesCount + unuploadedServiceFilesCount;
+        // Cross-media from photo modal is video (auto-approved); from video modal is photo (complimentary or requires approval)
+        const isCrossVideo = type !== "video";
+        const filesToAdd = crossItems.map((item, index) =>
+          buildEntry(
+            item,
+            totalExistingForService + index + 1,
+            isCrossVideo,
+          ),
+        );
+        return [...prev, ...filesToAdd];
+      });
+    }
 
     onOpenChange(false);
     setTimeout(() => {
@@ -676,6 +743,7 @@ export default function FilePreviewModal({
     serviceUuid,
     reviewFilesEnabled,
     setSelectedFiles,
+    setSelectedCrossMediaFiles,
     onOpenChange,
     filesData,
     userType,

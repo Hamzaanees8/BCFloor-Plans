@@ -135,8 +135,8 @@ export function ExtraMediaAccordion({
   const totalCount = savedItems.length + stagedItems.length;
   const expanded = forceExpanded || isExpanded;
 
-  // Hide completely for agents if there is no bonus media
-  if (isAgent && totalCount === 0) {
+  // Hide completely for all roles until bonus media exists
+  if (totalCount === 0) {
     return null;
   }
 
@@ -589,6 +589,64 @@ export function ExtraMediaAccordion({
           </div>
         </div>
       </div>
+
+      {/* Original-style Upload Drop Box at the end of the screen */}
+      {!isAgent && totalCount > 0 && (
+        <div className="w-full flex justify-center mt-6 mb-4">
+          <div
+            onClick={handleOpenPicker}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (isServiceCancelled) {
+                toast.error("Cannot upload files to a cancelled service.");
+                return;
+              }
+              const dropped = Array.from(e.dataTransfer?.files || []);
+              if (dropped.length === 0) return;
+              const valid = dropped.filter((file) => {
+                const looksVideo =
+                  file.type.startsWith("video/") ||
+                  /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(file.name);
+                return isVideo ? looksVideo : !looksVideo;
+              });
+              if (valid.length < dropped.length) {
+                toast.error(
+                  isVideo
+                    ? "Only video files are allowed here."
+                    : "Only photo files are allowed here.",
+                );
+              }
+              if (valid.length > 0) {
+                setPickedFiles(naturalSortFiles(valid));
+                setPreviewOpen(true);
+              }
+            }}
+            className={`w-[370px] h-[220px] border-2 border-dashed rounded-[6px] flex flex-col items-center justify-center cursor-pointer transition-all duration-200 border-[#8E8E8E] bg-[#EEEEEE] hover:bg-gray-100 ${
+              isSaving || isServiceCancelled
+                ? "opacity-60 cursor-not-allowed pointer-events-none"
+                : ""
+            }`}
+          >
+            <div className="text-4xl border-2 flex justify-center items-center w-[72px] h-[72px] rounded-[6px] transition-colors border-[#8E8E8E]">
+              <Plus color="#8E8E8E" size={42} strokeWidth={1} />
+            </div>
+            <p className="mt-2 text-[#8E8E8E] font-medium">
+              Drag &amp; Drop Files
+            </p>
+            <p className="text-[#8E8E8E] text-sm">
+              {isVideo ? "MP4, MOV, JPG, PNG" : "RAW, JPG, PNG, PDF, MP4, MOV"}
+            </p>
+            <p className="text-xs text-gray-400 mt-1">
+              {isVideo ? "Max 50GB per file" : "Max 100MB per file"}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Upload Preview Modal (always defaults to Complimentary) */}
       <FilePreviewModal
