@@ -2523,6 +2523,11 @@ const FileManager = () => {
         }
         return true;
       });
+      const savedBonusFiles = savedServiceFiles.filter((f) =>
+        secondaryType === "video"
+          ? (f.type || "").toLowerCase() === "video"
+          : (f.type || "").toLowerCase() !== "video",
+      );
       const savedPhotoCount = savedServiceFiles.filter(
         (f) => (f.type || "").toLowerCase() !== "video",
       ).length;
@@ -2595,6 +2600,22 @@ const FileManager = () => {
           </div>
         ) : null;
 
+      const accordionComponent = (
+        <ExtraMediaAccordion
+          mediaType={secondaryType}
+          currentService={activeService}
+          currentBookedService={currentBookedService}
+          orderData={orderData}
+          mediaDateBoundary={mediaDateBoundary}
+          reviewFilesEnabled={reviewFilesEnabled}
+          onSave={handleSave}
+          defaultExpanded={true}
+          forceExpanded={activeFilter === secondaryType}
+          isAgent={isAgentRole}
+          isServiceCancelled={isServiceCancelled}
+        />
+      );
+
       const primaryComponent =
         primaryType === "video" ? (
           <Video
@@ -2619,6 +2640,12 @@ const FileManager = () => {
             defaultComplimentary={false}
             afterHeaderContent={agentBonusBanner}
             hideUploadBox={activeFilter === "all" && secondaryCount > 0}
+            customBodyContent={
+              activeFilter === secondaryType ? accordionComponent : undefined
+            }
+            downloadFilesOverride={
+              activeFilter === secondaryType ? savedBonusFiles : undefined
+            }
           />
         ) : (
           <FileTab1
@@ -2648,37 +2675,17 @@ const FileManager = () => {
             defaultComplimentary={false}
             afterHeaderContent={agentBonusBanner}
             hideUploadBox={activeFilter === "all" && secondaryCount > 0}
+            customBodyContent={
+              activeFilter === secondaryType ? accordionComponent : undefined
+            }
+            downloadFilesOverride={
+              activeFilter === secondaryType ? savedBonusFiles : undefined
+            }
           />
         );
 
-      const accordionComponent = (
-        <ExtraMediaAccordion
-          mediaType={secondaryType}
-          currentService={activeService}
-          currentBookedService={currentBookedService}
-          orderData={orderData}
-          mediaDateBoundary={mediaDateBoundary}
-          reviewFilesEnabled={reviewFilesEnabled}
-          onSave={handleSave}
-          defaultExpanded={true}
-          forceExpanded={activeFilter === secondaryType}
-          isAgent={isAgentRole}
-          isServiceCancelled={isServiceCancelled}
-          showServiceHeader={activeFilter === secondaryType}
-          mediaTypeToggle={mediaTypeToggle}
-          afterHeaderContent={agentBonusBanner}
-          isScrolled={isScrolled}
-          stickyOffset={stickyOffset}
-        />
-      );
-
-      // Filtered to bonus/secondary media only: exact same service header + banner + simple accordion grid
-      if (activeFilter === secondaryType) {
-        return accordionComponent;
-      }
-
-      // Filtered to primary media only
-      if (activeFilter === primaryType) {
+      // Filtered to primary or secondary media only: keep the exact real service header & action buttons
+      if (activeFilter === primaryType || activeFilter === secondaryType) {
         return primaryComponent;
       }
 

@@ -137,6 +137,8 @@ function Video({
   defaultComplimentary = false,
   afterHeaderContent,
   hideUploadBox = false,
+  customBodyContent,
+  downloadFilesOverride,
 }: {
   currentService?: Services;
   orderData: Order | null;
@@ -156,6 +158,8 @@ function Video({
   defaultComplimentary?: boolean;
   afterHeaderContent?: React.ReactNode;
   hideUploadBox?: boolean;
+  customBodyContent?: React.ReactNode;
+  downloadFilesOverride?: Files[];
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [mediaUploaded, setMediaUploaded] = useState<boolean>(false);
@@ -1941,6 +1945,9 @@ function Video({
           defaultComplimentary={defaultComplimentary}
         />
 
+        {customBodyContent ? (
+          customBodyContent
+        ) : (
         <div className="mt-4 flex flex-col items-center justify-center">
           {userType === "vendor" && reviewFilesEnabled && (
             <div className="w-[80%] max-w-[800px] mb-6 p-4 border border-blue-200 bg-blue-50 rounded-[8px] flex items-start gap-3 font-alexandria shadow-sm self-center">
@@ -1981,6 +1988,7 @@ function Video({
             }
           />
         </div>
+        )}
         <PhotoPreviewModal
           open={imagePopupOpen}
           onClose={() => {
@@ -2108,8 +2116,12 @@ function Video({
       <DownloadModal
         open={showDownloadModal}
         onClose={() => setShowDownloadModal(false)}
-        localFiles={filesForService}
-        apiFiles={currentServiceFiles || []}
+        localFiles={downloadFilesOverride !== undefined ? undefined : filesForService}
+        apiFiles={
+          downloadFilesOverride !== undefined
+            ? downloadFilesOverride
+            : currentServiceFiles || []
+        }
       />
       <ConfirmationDialog
         open={!!fileToDeleteUuid}

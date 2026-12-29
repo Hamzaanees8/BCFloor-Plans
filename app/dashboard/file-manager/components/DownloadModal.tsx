@@ -7,7 +7,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { X } from 'lucide-react';
+import { Film, X } from 'lucide-react';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useGlobalDownload } from '@/context/GlobalDownloadContext';
 import { GetMediaSettings, PhotoCropMode } from '@/app/dashboard/global-settings/global-settings';
@@ -86,6 +86,61 @@ const isVideoEntry = (file: { type?: string; name?: string; url?: string }): boo
   if ((file.type || '').toLowerCase() === 'video') return true;
   const clean = (file.url || file.name || '').split('?')[0].split('#')[0].toLowerCase();
   return /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(clean);
+};
+
+const isVideoUrl = (url?: string | null): boolean => {
+  if (!url) return false;
+  const clean = url.split('?')[0].split('#')[0].toLowerCase();
+  return /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(clean);
+};
+
+const DownloadVideoThumb: React.FC<{
+  thumbUrl?: string | null;
+  videoUrl?: string | null;
+  alt: string;
+}> = ({ thumbUrl, videoUrl, alt }) => {
+  const [imgError, setImgError] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+
+  const hasValidThumb =
+    Boolean(thumbUrl && thumbUrl.trim() !== '') &&
+    !isVideoUrl(thumbUrl) &&
+    !isPdfUrl(thumbUrl) &&
+    !imgError;
+
+  if (hasValidThumb) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src={thumbUrl as string}
+        alt={alt}
+        onError={() => setImgError(true)}
+        className="w-full h-full object-contain"
+      />
+    );
+  }
+
+  return (
+    <div className="relative w-full h-full bg-gradient-to-br from-slate-700 via-slate-800 to-slate-900 flex items-center justify-center">
+      {(!videoReady || videoError || !videoUrl) && (
+        <Film className="w-6 h-6 text-white/45" />
+      )}
+      {videoUrl && !videoError && (
+        <video
+          src={`${videoUrl}#t=0.1`}
+          preload="metadata"
+          muted
+          playsInline
+          onLoadedData={() => setVideoReady(true)}
+          onError={() => setVideoError(true)}
+          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+            videoReady ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+    </div>
+  );
 };
 
 const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, initialScope }) => {
@@ -488,16 +543,27 @@ const DownloadModal: React.FC<Props> = ({ open, onClose, localFiles, apiFiles, i
                             PDF
                           </div>
                         )
+                      ) : isVideoEntry(file) ? (
+                        <DownloadVideoThumb
+                          thumbUrl={
+                            (file.thumbnail_url && !isVideoUrl(file.thumbnail_url) && !isPdfUrl(file.thumbnail_url))
+                              ? file.thumbnail_url
+                              : (file.variant_urls?.thumb && !isVideoUrl(file.variant_urls.thumb) && !isPdfUrl(file.variant_urls.thumb))
+                                ? file.variant_urls.thumb
+                                : null
+                          }
+                          videoUrl={
+                            file.isLocal
+                              ? file.url
+                              : (file.url || `${process.env.NEXT_PUBLIC_FILES_API_URL}/${apiFiles.find(af => af.uuid === file.uuid)?.file_path}`)
+                          }
+                          alt={file.name}
+                        />
                       ) : (file.type === 'photo' || Boolean(rasterThumb)) ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
                           src={file.isLocal ? file.url : (rasterThumb || file.url || `${process.env.NEXT_PUBLIC_FILES_API_URL}/${apiFiles.find(af => af.uuid === file.uuid)?.file_path}`)}
                           alt={file.name}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : file.type === 'video' ? (
-                        <video
-                          src={file.isLocal ? file.url : (file.url || `${process.env.NEXT_PUBLIC_FILES_API_URL}/${apiFiles.find(af => af.uuid === file.uuid)?.file_path}`)}
                           className="w-full h-full object-contain"
                         />
                       ) : (

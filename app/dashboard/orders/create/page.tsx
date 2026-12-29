@@ -130,14 +130,11 @@ const OrderForm = () => {
     setIsSplitInvoice,
     setSelectedSlots,
     setSelectedOptions,
-    setDiscountCode,
     setCustomPrices,
     setCustomServiceNames,
     selectedSlots,
     isSubmitted,
     setIsSubmitted,
-    setAppliedCodeDiscount,
-    setAppliedQuantityDiscounts,
     setInitComplete,
     setFloorplanAreas,
     setFloorplanNotes,
@@ -152,6 +149,7 @@ const OrderForm = () => {
     tempPropertyData,
     setTempPropertyData,
     selectedCurrentListing,
+    setSelectedCurrentListing,
     setLastPopulatedAgentId,
     resetOrderData,
     isBookNowMode,
@@ -444,28 +442,13 @@ const OrderForm = () => {
     } else {
       router.push("/dashboard/listings");
     }
-    setSelectedAgentId(null);
-    setSelectedListingId(null);
-    setDiscountCode("");
-    setSelectedServices([]);
-    setSelectedOptions({});
-    setCustomPrices({});
-    setCustomServiceNames({});
-    setAgentNotes([]);
-    setCoAgents([]);
-    setAppliedCodeDiscount(null);
-    setAppliedQuantityDiscounts([]);
-    setIsSplitInvoice(false);
-    setSelectedSlots([]);
-    setIsSubmitted(false);
-    setCustomPrices({});
-    setCustomServiceNames({});
-    setSelectedOptions({});
+    resetOrderData();
   };
   useEffect(() => {
     if (currentUser) {
       setSelectedAgentId(currentUser.agent?.uuid || "");
       setSelectedListingId(currentUser.property?.uuid || "");
+      setSelectedCurrentListing((currentUser.property as any) || null);
       if (currentUser.property) {
         const prop = currentUser.property as any;
         setTempPropertyData({
@@ -477,6 +460,16 @@ const OrderForm = () => {
           square_footage: prop.square_footage
             ? Number(prop.square_footage)
             : undefined,
+          lot_size: prop.lot_size || undefined,
+          year_constructed:
+            prop.year_constructed !== undefined &&
+            prop.year_constructed !== null
+              ? Number(prop.year_constructed)
+              : undefined,
+          parking_spots:
+            prop.parking_spots !== undefined && prop.parking_spots !== null
+              ? Number(prop.parking_spots)
+              : undefined,
           bedrooms:
             prop.bedrooms !== undefined && prop.bedrooms !== null
               ? Number(prop.bedrooms)
@@ -552,7 +545,9 @@ const OrderForm = () => {
             payment_status: s.payment_status,
             is_completed: s.is_completed,
             status: (s as any).status,
-            cancelled_by_label: isSvcCancelled ? svcCancelledByLabel : undefined,
+            cancelled_by_label: isSvcCancelled
+              ? svcCancelledByLabel
+              : undefined,
             cancellation_fee: isSvcCancelled && svcFee > 0 ? svcFee : undefined,
             cancellation_reason: isSvcCancelled
               ? (s as any).cancellation_reason || orderCancellationReason
@@ -610,30 +605,30 @@ const OrderForm = () => {
               String((slot as any).status || "").toLowerCase() !== "cancelled",
           )
           .flatMap((slot: OrderSlot) => {
-          const matchedService = (currentUser.services || []).find(
-            (s: OrderService) => s.service?.id === slot.service_id,
-          );
+            const matchedService = (currentUser.services || []).find(
+              (s: OrderService) => s.service?.id === slot.service_id,
+            );
 
-          const chunks = splitSlotInto15MinChunks(
-            slot.start_time,
-            slot.end_time,
-          );
+            const chunks = splitSlotInto15MinChunks(
+              slot.start_time,
+              slot.end_time,
+            );
 
-          return chunks.map((chunk) => ({
-            ...slot,
-            start_time: chunk.start_time,
-            end_time: chunk.end_time,
-            vendor_id: slot.vendor?.uuid || slot.vendor_id || "",
-            service_id:
-              matchedService?.service?.uuid || String(slot.service_id),
-            show_all_vendors: Number(slot.show_all_vendors),
-            schedule_override: Number(slot.schedule_override),
-            recommend_time: Number(slot.recommend_time),
-            est_time: slot.est_time ? Number(slot.est_time) : null,
-            distance: slot.distance ? Number(slot.distance) : null,
-            km_price: slot.km_price ? Number(slot.km_price) : null,
-          }));
-        }),
+            return chunks.map((chunk) => ({
+              ...slot,
+              start_time: chunk.start_time,
+              end_time: chunk.end_time,
+              vendor_id: slot.vendor?.uuid || slot.vendor_id || "",
+              service_id:
+                matchedService?.service?.uuid || String(slot.service_id),
+              show_all_vendors: Number(slot.show_all_vendors),
+              schedule_override: Number(slot.schedule_override),
+              recommend_time: Number(slot.recommend_time),
+              est_time: slot.est_time ? Number(slot.est_time) : null,
+              distance: slot.distance ? Number(slot.distance) : null,
+              km_price: slot.km_price ? Number(slot.km_price) : null,
+            }));
+          }),
       );
 
       setAgentNotes(() => {
@@ -698,6 +693,7 @@ const OrderForm = () => {
     currentUser,
     setSelectedAgentId,
     setSelectedListingId,
+    setSelectedCurrentListing,
     setTempPropertyData,
     setSelectedServices,
     setAgentNotes,
@@ -744,7 +740,8 @@ const OrderForm = () => {
 
       const servicesToSchedule = isEdit
         ? selectedServices.filter(
-            (s) => String((s as any).status || "").toLowerCase() !== "cancelled",
+            (s) =>
+              String((s as any).status || "").toLowerCase() !== "cancelled",
           )
         : selectedServices.filter(
             (s) =>
@@ -992,7 +989,8 @@ const OrderForm = () => {
     } else if (active === "schedule") {
       const servicesToSchedule = isEdit
         ? selectedServices.filter(
-            (s) => String((s as any).status || "").toLowerCase() !== "cancelled",
+            (s) =>
+              String((s as any).status || "").toLowerCase() !== "cancelled",
           )
         : selectedServices.filter(
             (s) =>
@@ -1133,9 +1131,7 @@ const OrderForm = () => {
                 backgroundColor: isValid()
                   ? roleSettings.pageTabColor
                   : "#BBBBBB",
-                borderColor: isValid()
-                  ? roleSettings.pageTabColor
-                  : "#BBBBBB",
+                borderColor: isValid() ? roleSettings.pageTabColor : "#BBBBBB",
               }}
             >
               Next

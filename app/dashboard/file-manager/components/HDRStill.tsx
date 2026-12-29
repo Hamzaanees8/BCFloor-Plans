@@ -101,6 +101,8 @@ function FileTab1({
   defaultComplimentary = false,
   afterHeaderContent,
   hideUploadBox = false,
+  customBodyContent,
+  downloadFilesOverride,
 }: {
   currentService?: Services;
   orderData: Order | null;
@@ -121,6 +123,8 @@ function FileTab1({
   defaultComplimentary?: boolean;
   afterHeaderContent?: React.ReactNode;
   hideUploadBox?: boolean;
+  customBodyContent?: React.ReactNode;
+  downloadFilesOverride?: Files[];
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [sortBy, setSortBy] = useState<"order" | "name" | "date">("order");
@@ -3046,6 +3050,9 @@ function FileTab1({
           />
         )}
 
+        {customBodyContent ? (
+          customBodyContent
+        ) : (
         <div className="flex flex-col items-center justify-center">
           {userType === "vendor" && reviewFilesEnabled && (
             <div className="w-[80%] max-w-[800px] mb-6 p-4 border border-blue-200 bg-blue-50 rounded-[8px] flex items-start gap-3 font-alexandria shadow-sm self-center">
@@ -3134,6 +3141,7 @@ function FileTab1({
             selectedSubHeader={selectedSubHeader}
           />
         </div>
+        )}
 
         <PhotoPreviewModal
           open={imagePopupOpen}
@@ -3274,11 +3282,13 @@ function FileTab1({
           open={showDownloadModal}
           onClose={() => setShowDownloadModal(false)}
           apiFiles={
-            userType === "admin"
-              ? currentServiceFiles || []
-              : (currentServiceFiles || []).filter((f) =>
-                  Boolean(f.is_agent_approved || f.is_complimentary),
-                )
+            downloadFilesOverride !== undefined
+              ? downloadFilesOverride
+              : userType === "admin"
+                ? currentServiceFiles || []
+                : (currentServiceFiles || []).filter((f) =>
+                    Boolean(f.is_agent_approved || f.is_complimentary),
+                  )
           }
         />
 

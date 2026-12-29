@@ -200,7 +200,18 @@ const Services = ({ showAll }: { showAll: boolean }) => {
                     )
                 );
             }
-            toast.success('Service cancelled successfully');
+            const remainingActiveCount = selectedServices.filter(
+                (s) =>
+                    s.service_uuid !== cancelTargetService.uuid &&
+                    String(s.status || '').toLowerCase() !== 'cancelled'
+            ).length;
+            if (remainingActiveCount === 0) {
+                toast.info(
+                    'Last service cancelled — order is now Cancelled. Add a new service and save to reopen it as Processing.'
+                );
+            } else {
+                toast.success('Service cancelled successfully');
+            }
             setShowCancelServiceDialog(false);
             return true;
         } catch (err) {
