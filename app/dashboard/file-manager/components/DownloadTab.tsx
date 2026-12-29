@@ -296,15 +296,14 @@ const DownloadTab: React.FC<DownloadTabProps> = ({
         return;
       }
 
-      if (!isStaff && !file.is_admin_approved && !file.is_complimentary) {
+      if (!isStaff && !file.is_admin_approved) {
         return;
       }
 
       if (
         !isStaff &&
         targetSection.bookingEntry &&
-        targetSection.bookingEntry.is_completed === false &&
-        !file.is_complimentary
+        targetSection.bookingEntry.is_completed === false
       ) {
         return;
       }

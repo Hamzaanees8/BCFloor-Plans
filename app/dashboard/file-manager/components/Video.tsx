@@ -9,7 +9,7 @@ import CopyableFileName from "./CopyableFileName";
 import FilePreviewModal from "./FilePreviewModal";
 import SendToClientButton from "./SendToClientButton";
 import { naturalSortFiles } from "../utils/naturalSort";
-import { Check, PlayCircle, Loader2, Eye, EyeOff, Trash2 } from "lucide-react";
+import { Check, PlayCircle, Loader2, Eye, EyeOff, Trash2, Film } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
@@ -44,6 +44,12 @@ import { GridSizeToggle } from "./dual-mode/GridSizeToggle";
 import { MediaDateBoundary } from "./FileManager";
 import ConfirmationDialog from "@/components/ConfirmationDialog";
 import { api } from "@/lib/api";
+const isVideoUrl = (url?: string): boolean => {
+  if (!url) return false;
+  const clean = url.split("?")[0].split("#")[0].toLowerCase();
+  return /\.(mov|mp4|webm|avi|mkv|m4v|wmv)$/i.test(clean);
+};
+
 const VideoThumbnailDisplay = ({
   thumbUrl,
   videoUrl,
@@ -65,9 +71,15 @@ const VideoThumbnailDisplay = ({
   letterboxClass?: string;
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoError, setVideoError] = useState(false);
 
-  const hasValidThumb = thumbUrl && thumbUrl.trim() !== "" && !imgError;
-  const commonClass = `absolute inset-0 w-full h-full ${letterboxClass} ${!isAdminApproved && reviewFilesEnabled && userType === "admin" ? "opacity-70" : ""} ${isDragging ? "opacity-0" : "opacity-100"} ${isHidden ? "grayscale opacity-60" : ""}`;
+  const hasValidThumb =
+    Boolean(thumbUrl && thumbUrl.trim() !== "") &&
+    !isVideoUrl(thumbUrl) &&
+    !imgError;
+  const stateClasses = `${!isAdminApproved && reviewFilesEnabled && userType === "admin" ? "opacity-70" : ""} ${isDragging ? "opacity-0" : "opacity-100"} ${isHidden ? "grayscale opacity-60" : ""}`;
+  const commonClass = `absolute inset-0 w-full h-full ${letterboxClass} ${stateClasses}`;
 
   if (hasValidThumb) {
     return (
@@ -82,13 +94,24 @@ const VideoThumbnailDisplay = ({
   }
 
   return (
-    <video
-      src={videoUrl ? `${videoUrl}#t=0.1` : undefined}
-      preload="metadata"
-      muted
-      playsInline
-      className={commonClass}
-    />
+    <div className="absolute inset-0 w-full h-full bg-gradient-to-br from-slate-700 via-slate-800 to-slate-900 flex items-center justify-center">
+      {(!videoReady || videoError || !videoUrl) && (
+        <Film className="w-9 h-9 text-white/40" />
+      )}
+      {videoUrl && !videoError && (
+        <video
+          src={`${videoUrl}#t=0.1`}
+          preload="metadata"
+          muted
+          playsInline
+          onLoadedData={() => setVideoReady(true)}
+          onError={() => setVideoError(true)}
+          className={`absolute inset-0 w-full h-full ${letterboxClass} transition-opacity duration-300 ${
+            videoReady ? stateClasses : "opacity-0"
+          }`}
+        />
+      )}
+    </div>
   );
 };
 

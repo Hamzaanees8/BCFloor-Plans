@@ -2506,13 +2506,23 @@ const FileManager = () => {
         return fileDate >= from && fileDate < to;
       };
 
-      const savedServiceFiles = (filesData?.files ?? []).filter(
-        (f) =>
-          f?.service?.uuid === activeService?.uuid &&
-          !f.is_hidden &&
-          !f.is_deleted &&
-          isInBoundary(f),
-      );
+      const savedServiceFiles = (filesData?.files ?? []).filter((f) => {
+        if (
+          f?.service?.uuid !== activeService?.uuid ||
+          f.is_hidden ||
+          f.is_deleted ||
+          !isInBoundary(f)
+        ) {
+          return false;
+        }
+        // Match HDRStill.tsx / Video.tsx agent visibility gate:
+        // hide media (including bonus/complimentary) until service is sent to client (is_completed)
+        if (isAgentRole) {
+          if (!currentBookedService?.is_completed) return false;
+          if (f.is_show === false || f.is_admin_approved !== true) return false;
+        }
+        return true;
+      });
       const savedPhotoCount = savedServiceFiles.filter(
         (f) => (f.type || "").toLowerCase() !== "video",
       ).length;
