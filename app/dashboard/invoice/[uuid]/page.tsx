@@ -2,11 +2,12 @@
 import React, { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { GetInvoice, MarkPaid, UpdateInvoice, DownloadInvoice } from '../invoice_api'
+import { ResyncInvoiceToQb } from '@/app/dashboard/global-settings/qb-sync-logs'
 import { useWhiteLabel } from '@/app/context/Whitelabel'
 import { useAppContext } from '@/app/context/AppContext'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
-import { Download, Loader2, Edit2, Save, X, CreditCard, RotateCcw, Trash2 } from 'lucide-react'
+import { Download, Loader2, Edit2, Save, X, CreditCard, RotateCcw, Trash2, RefreshCcw } from 'lucide-react'
 import InvoiceDocument from '../components/InvoiceDocument'
 import RefundModal from '../components/RefundModal'
 import RefundReceiptModal from '../components/RefundReceiptModal'
@@ -36,6 +37,7 @@ const InvoicePreviewPage = () => {
     const [selectedRefundPayment, setSelectedRefundPayment] = useState<any>(null)
     const [isReceiptOpen, setIsReceiptOpen] = useState(false)
     const [downloading, setDownloading] = useState(false)
+    const [resyncingQb, setResyncingQb] = useState(false)
 
     useEffect(() => {
         const stored = localStorage.getItem(STORAGE_KEY_PAYMENT);
@@ -71,6 +73,28 @@ const InvoicePreviewPage = () => {
             })
             .catch(() => toast.error('Failed to load invoice'))
             .finally(() => setLoading(false))
+    }
+
+    const handleResyncQb = async () => {
+        if (!invoice?.uuid) return;
+        setResyncingQb(true);
+        try {
+            const res = await ResyncInvoiceToQb(invoice.uuid);
+            if (res.success) {
+                toast.success(res.message || 'Invoice synced with QuickBooks successfully.');
+                setInvoice((prev: any) => prev ? {
+                    ...prev,
+                    quickbooks_invoice_id: res.data?.quickbooks_invoice_id ?? prev.quickbooks_invoice_id,
+                    quickbooks_synced_at: res.data?.quickbooks_synced_at ?? prev.quickbooks_synced_at,
+                } : prev);
+            } else {
+                toast.error(res.message || 'QuickBooks sync failed.');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.message || 'Failed to sync invoice with QuickBooks.');
+        } finally {
+            setResyncingQb(false);
+        }
     }
 
     const handleDownload = async () => {
@@ -383,6 +407,11 @@ const InvoicePreviewPage = () => {
                     <h1 className="text-[16px] md:text-[24px] font-[400]" style={{ color: roleSettings.pageTabColor }}>
                         Invoice #{invoice.invoice_number || invoice.id}
                     </h1>
+                    {invoice.quickbooks_invoice_id && (
+                        <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-green-100 text-green-800 uppercase border border-green-300 whitespace-nowrap">
+                            QB Synced #{invoice.quickbooks_invoice_id}
+                        </span>
+                    )}
                 </div>
                 <div className="flex gap-3">
                     {isEditing ? (
@@ -425,6 +454,19 @@ const InvoicePreviewPage = () => {
                                     disabled={saving}
                                 >
                                     {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <RotateCcw className="mr-2 h-4 w-4" />} Refund
+                                </Button>
+                            )}
+                            {role === 'admin' &&
+                                (['paid', 'partially_paid', 'partial_paid', 'partially_refunded', 'partial_refunded'].includes((invoice.status || '').toLowerCase()) ||
+                                    parseFloat(invoice.paid_amount || '0') > 0) && (
+                                <Button
+                                    variant="outline"
+                                    className="bg-emerald-600 text-white hover:bg-emerald-700 border-none h-[35px] md:h-[44px] px-6 rounded-[6px] font-semibold text-xs md:text-sm"
+                                    onClick={handleResyncQb}
+                                    disabled={resyncingQb}
+                                >
+                                    <RefreshCcw className={`mr-2 h-4 w-4 ${resyncingQb ? 'animate-spin' : ''}`} />
+                                    {invoice.quickbooks_invoice_id ? 'Re-sync QB' : 'Sync to QB'}
                                 </Button>
                             )}
                             {role === 'admin' &&

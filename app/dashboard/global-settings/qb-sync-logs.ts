@@ -19,12 +19,13 @@ export interface QbSyncLogDetail extends QbSyncLog {
     response?: any;
 }
 
-export const GetQbSyncLogs = async (params?: { status?: string; entity_type?: string; limit?: number }) => {
+export const GetQbSyncLogs = async (params?: { status?: string; entity_type?: string; limit?: number; search?: string }) => {
     try {
         const queryParams = new URLSearchParams();
         if (params?.status && params.status !== 'all') queryParams.append('status', params.status);
         if (params?.entity_type) queryParams.append('entity_type', params.entity_type);
         if (params?.limit) queryParams.append('limit', params.limit.toString());
+        if (params?.search && params.search.trim() !== '') queryParams.append('search', params.search.trim());
         
         const queryString = queryParams.toString();
         const url = queryString ? `/quickbooks/sync/logs?${queryString}` : '/quickbooks/sync/logs';
@@ -53,6 +54,16 @@ export const RetryQbSyncLog = async (uuid: string) => {
         return response.data;
     } catch (error) {
         console.error(`Error retrying QB sync log ${uuid}:`, error);
+        throw error;
+    }
+};
+
+export const ResyncInvoiceToQb = async (uuid: string) => {
+    try {
+        const response = await api.post(`/quickbooks/invoices/${uuid}/resync`);
+        return response.data;
+    } catch (error) {
+        console.error(`Error resyncing invoice ${uuid} to QB:`, error);
         throw error;
     }
 };
