@@ -202,7 +202,9 @@ export default function ProtectedAdminRoute({ children }: { children: React.Reac
         pathname.startsWith("/dashboard/matterport") ||
         pathname.startsWith("/dashboard/billing") ||
         pathname.startsWith("/dashboard/listings/create") ||
-        (pathname.startsWith("/dashboard/vendor-billing") && pathname.replace(/\/$/, "") !== "/dashboard/vendor-billing")
+        (pathname.startsWith("/dashboard/vendor-billing") &&
+          pathname.replace(/\/$/, "") !== "/dashboard/vendor-billing" &&
+          !pathname.startsWith("/dashboard/vendor-billing/my-invoices"))
       )
     ) {
       if (pathname.startsWith("/dashboard/matterport")) {

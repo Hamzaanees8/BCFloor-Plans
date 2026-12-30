@@ -13,6 +13,7 @@
 
 import {
   batchResolveTravelPairs,
+  isSamePropertyAddress,
   makeTravelPairKey,
 } from "./travelTimeEngine";
 
@@ -149,6 +150,99 @@ export async function batchCalculateTravelCosts(
       failedLegs,
     };
   }
+}
+
+export function resolveVendorTravelMode(
+  vendorTravelPayMode: string | null | undefined,
+  orgOnlyBetweenAppointments: boolean = true,
+): boolean {
+  if (vendorTravelPayMode === "include_home") return false;
+  if (vendorTravelPayMode === "between_appointments") return true;
+  return orgOnlyBetweenAppointments;
+}
+
+export interface DailyTravelStop {
+  id: string | number;
+  address: string;
+  date?: string;
+  startTime?: string;
+}
+
+export interface DailyTravelLeg extends TravelLeg {
+  stopIndex: number;
+  stop: DailyTravelStop;
+  isFromHome: boolean;
+}
+
+/**
+ * Build day-wise chained travel legs for vendor billing.
+ * - between_appointments: Stop 1 is excluded ($0), Stop 2+ = prev -> current
+ * - include_home: Stop 1 = Home -> Stop 1, Stop 2+ = prev -> current
+ * NEVER includes a Last Booking -> Home return leg.
+ */
+export function buildDailyTravelLegs(
+  stops: DailyTravelStop[],
+  options: {
+    startLocationAddress?: string;
+    isBetweenAppointments: boolean;
+  },
+): {
+  legs: DailyTravelLeg[];
+  skippedFirstStops: DailyTravelStop[];
+  samePropertyStops: { stop: DailyTravelStop; prevStop: DailyTravelStop }[];
+} {
+  const dateGroups: Record<string, DailyTravelStop[]> = {};
+  stops.forEach((s) => {
+    const key = s.date || "unknown-date";
+    if (!dateGroups[key]) dateGroups[key] = [];
+    dateGroups[key].push(s);
+  });
+
+  const legs: DailyTravelLeg[] = [];
+  const skippedFirstStops: DailyTravelStop[] = [];
+  const samePropertyStops: { stop: DailyTravelStop; prevStop: DailyTravelStop }[] = [];
+  let legIdx = 0;
+
+  Object.entries(dateGroups).forEach(([, dayStops]) => {
+    const sorted = [...dayStops].sort((a, b) =>
+      (a.startTime || "08:00").localeCompare(b.startTime || "08:00"),
+    );
+
+    sorted.forEach((stop, idx) => {
+      if (idx === 0) {
+        if (options.isBetweenAppointments || !options.startLocationAddress) {
+          skippedFirstStops.push(stop);
+          return;
+        }
+        legs.push({
+          from: options.startLocationAddress,
+          to: stop.address,
+          legIndex: legIdx++,
+          stopIndex: idx,
+          stop,
+          isFromHome: true,
+        });
+        return;
+      }
+
+      const prevStop = sorted[idx - 1];
+      if (isSamePropertyAddress(prevStop.address, stop.address)) {
+        samePropertyStops.push({ stop, prevStop });
+        return;
+      }
+
+      legs.push({
+        from: prevStop.address,
+        to: stop.address,
+        legIndex: legIdx++,
+        stopIndex: idx,
+        stop,
+        isFromHome: false,
+      });
+    });
+  });
+
+  return { legs, skippedFirstStops, samePropertyStops };
 }
 
 /**

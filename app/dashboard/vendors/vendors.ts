@@ -536,6 +536,56 @@ export const connectStripe = async (
   }
 };
 
+export interface StripeStatusResponse {
+  success: boolean;
+  status: "not_connected" | "incomplete" | "connected" | "mismatch" | "unknown";
+  stripe_account_id?: string | null;
+  transfers_active?: boolean;
+  payouts_enabled?: boolean;
+  charges_enabled?: boolean;
+  details_submitted?: boolean;
+  message?: string;
+}
+
+export const getStripeStatus = async (
+  vendorId?: string
+): Promise<StripeStatusResponse> => {
+  try {
+    const response = await api.get(`/vendor/stripe/status`, {
+      params: vendorId ? { vendor_id: vendorId } : undefined,
+    });
+    return response.data;
+  } catch (error: any) {
+    console.error("Stripe status error:", error);
+    return {
+      success: false,
+      status: "unknown",
+      message: error?.response?.data?.message || error.message || "Failed to check Stripe status",
+    };
+  }
+};
+
+export const disconnectStripe = async (
+  vendorId: string
+): Promise<StripeConnectResponse> => {
+  try {
+    const response = await api.post(`/vendor/stripe/disconnect`, {
+      vendor_id: vendorId,
+    });
+
+    return {
+      success: true,
+      message: response.data?.message || "Stripe account disconnected",
+    };
+  } catch (error: any) {
+    console.error("Stripe disconnect error:", error);
+    return {
+      success: false,
+      error: error?.response?.data?.message || error.message || "Failed to disconnect Stripe",
+    };
+  }
+};
+
 export async function DeleteVendorBreak(uuid: string) {
   const response = await api.delete(`/vendor-breaks/${uuid}`);
 

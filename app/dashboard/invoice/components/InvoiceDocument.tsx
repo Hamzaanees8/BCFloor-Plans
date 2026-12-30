@@ -500,12 +500,17 @@ const InvoiceDocument = ({
                   <label className="text-[10px] font-semibold text-gray-500 block mb-0.5">Tax Type</label>
                   <Input
                     value={displayData.tax_type ?? "GST"}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      const rate = parseFloat(displayData.tax_rate) || 0;
+                      const taxAmt = parseFloat(displayData.tax_amount) || 0;
+                      const key = (nextType || "TAX").trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
                       setEditData({
                         ...editData,
-                        tax_type: e.target.value,
-                      })
-                    }
+                        tax_type: nextType,
+                        tax_details: rate > 0 ? { [key]: { rate, amount: taxAmt } } : {},
+                      });
+                    }}
                     className="h-7 text-xs bg-white"
                     placeholder="e.g. GST, HST"
                   />
@@ -526,11 +531,16 @@ const InvoiceDocument = ({
                         0
                       );
                       const taxAmount = subtotal * (rate / 100);
+                      const taxTypeKey = (displayData.tax_type || "GST")
+                        .trim()
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9_]/g, "_");
                       setEditData({
                         ...editData,
                         tax_rate: e.target.value,
                         subtotal: subtotal.toFixed(2),
                         tax_amount: taxAmount.toFixed(2),
+                        tax_details: rate > 0 ? { [taxTypeKey]: { rate, amount: Number(taxAmount.toFixed(2)) } } : {},
                         total: (subtotal + taxAmount).toFixed(2),
                       });
                     }}
@@ -674,11 +684,12 @@ const InvoiceDocument = ({
                 const gstEnabled = item.gst_enabled !== undefined ? Boolean(item.gst_enabled) : true;
                 const pstEnabled = item.pst_enabled !== undefined ? Boolean(item.pst_enabled) : false;
                 const itemOrderService = item.order_service || item.orderService;
-                const isItemPaid =
-                  Number(item.amount) > 0 &&
-                  (item.item_status === "paid" ||
-                    item.is_paid ||
-                    String(itemOrderService?.payment_status || "").toUpperCase() === "PAID");
+                const isItemPaid = isVendorInvoice
+                  ? false
+                  : Number(item.amount) > 0 &&
+                    (item.item_status === "paid" ||
+                      item.is_paid ||
+                      String(itemOrderService?.payment_status || "").toUpperCase() === "PAID");
 
                 return (
                   <tr
@@ -810,7 +821,7 @@ const InvoiceDocument = ({
                                       e.target.value,
                                     )
                                   }
-                                  className="w-20 text-right h-7 text-xs font-black"
+                                  className="w-28 text-right h-7 text-xs font-black"
                                 />
                               </div>
                             )}
@@ -931,7 +942,7 @@ const InvoiceDocument = ({
                             onChange={(e) =>
                               updateItem(idx, "unit_price", e.target.value)
                             }
-                            className="w-20 mx-auto text-right h-8 font-semibold text-xs"
+                            className="w-28 mx-auto text-right h-8 font-semibold text-xs"
                           />
                         </td>
                         <td className="hidden md:table-cell py-3 md:py-4 text-center">
@@ -1091,33 +1102,24 @@ const InvoiceDocument = ({
             </span>
             <span className="font-bold text-gray-900">
               $
-              {parseFloat(
-                isEditing ? editData.subtotal : invoice.subtotal || "0",
-              ).toFixed(2)}
+              {(() => {
+                const baseSubtotal = parseFloat(
+                  String(isEditing ? editData.subtotal : invoice.subtotal || "0"),
+                ) || 0;
+                const travelAmt = parseFloat(
+                  String(
+                    isEditing
+                      ? (editData.travel_amount ??
+                          editData.items?.find((i: any) => i.type === "travel")
+                            ?.amount ??
+                          0)
+                      : (invoice.travel_amount ?? 0),
+                  ),
+                ) || 0;
+                return (baseSubtotal + travelAmt).toFixed(2);
+              })()}
             </span>
           </div>
-
-          {/* Travel Compensation row — shown when travel_amount > 0 */}
-          {(() => {
-            const travelAmt = parseFloat(
-              isEditing
-                ? (editData.travel_amount ??
-                    editData.items?.find((i: any) => i.type === "travel")
-                      ?.amount ??
-                    0)
-                : (invoice.travel_amount ?? 0),
-            );
-            return travelAmt > 0 ? (
-              <div className="flex justify-between text-xs md:text-sm">
-                <span className="text-gray-500 font-medium uppercase tracking-wider text-[10px] md:text-xs">
-                  Travel:
-                </span>
-                <span className="font-bold text-gray-900">
-                  ${travelAmt.toFixed(2)}
-                </span>
-              </div>
-            ) : null;
-          })()}
 
           {/* Tax Breakdown */}
           {(() => {

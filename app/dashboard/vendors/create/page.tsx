@@ -35,6 +35,8 @@ import {
 import {
   // connectGoogleCalendar,
   connectStripe,
+  disconnectStripe,
+  getStripeStatus,
   Create,
   Edit,
   GetOne,
@@ -292,6 +294,11 @@ const VendorForm = () => {
   const [servicesData, setServicesData] = useState<Services[]>([]);
   const [map_coordinates, setmap_coordinates] = useState<LatLng[]>([]);
   const [isStripeLoading, setIsStripeLoading] = useState(false);
+  const [isStripeDisconnecting, setIsStripeDisconnecting] = useState(false);
+  const [stripeAccountStatus, setStripeAccountStatus] = useState<
+    "not_connected" | "incomplete" | "connected" | "mismatch" | "unknown" | null
+  >(null);
+  const [stripeStatusMessage, setStripeStatusMessage] = useState<string>("");
   // const [isCalendarLoading, setIsCalendarLoading] = useState(false);
   const [portfolioImages, setPortfolioImages] = useState<File[]>([]);
   const [portfolioImagesUrls, setPortfolioImagesUrl] = useState<
@@ -432,6 +439,11 @@ const VendorForm = () => {
           );
           setOrgRestrictHomeCommute(ps.restrict_home_commute ?? true);
           if (!userId && userType !== "vendor") {
+            const orgDefaultTravelMode =
+              ps.only_pay_travel_between_appointments === false
+                ? "include_home"
+                : "between_appointments";
+            setTravelPayMode((prev) => (prev === "inherit" ? orgDefaultTravelMode : prev));
             setWorkHours((prev) => ({
               ...prev,
               commuteTime: prev.commuteTime ?? parsedDefaultBtb,
@@ -514,6 +526,11 @@ const VendorForm = () => {
           );
           setOrgRestrictHomeCommute(ps.restrict_home_commute ?? true);
           if (!userId && userType !== "vendor") {
+            const orgDefaultTravelMode =
+              ps.only_pay_travel_between_appointments === false
+                ? "include_home"
+                : "between_appointments";
+            setTravelPayMode((prev) => (prev === "inherit" ? orgDefaultTravelMode : prev));
             setWorkHours((prev) => ({
               ...prev,
               commuteTime: prev.commuteTime ?? parsedDefaultBtb,
@@ -1451,8 +1468,19 @@ const VendorForm = () => {
         return;
       }
 
-      const returnUrl = typeof window !== "undefined" ? window.location.href : undefined;
-      const result = await connectStripe(vendorIdToUse, returnUrl);
+      let returnUrl: string | undefined;
+      let refreshUrl: string | undefined;
+      if (typeof window !== "undefined") {
+        const base = new URL(window.location.href);
+        base.searchParams.delete("stripe");
+        const successUrl = new URL(base.toString());
+        successUrl.searchParams.set("stripe", "success");
+        const retryUrl = new URL(base.toString());
+        retryUrl.searchParams.set("stripe", "refresh");
+        returnUrl = successUrl.toString();
+        refreshUrl = retryUrl.toString();
+      }
+      const result = await connectStripe(vendorIdToUse, returnUrl, refreshUrl);
       if (result.success && result.url) {
         toast.success("Redirecting to Stripe...");
         window.location.href = result.url;
@@ -1464,6 +1492,70 @@ const VendorForm = () => {
       toast.error("Failed to connect Stripe");
     } finally {
       setIsStripeLoading(false);
+    }
+  };
+
+  const handleDisconnectStripe = async (
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    e.preventDefault();
+    if (!confirm("Are you sure you want to disconnect Stripe?")) return;
+    setIsStripeDisconnecting(true);
+    try {
+      let vendorIdToUse: string = "";
+
+      if (userType === "admin") {
+        vendorIdToUse = currentUser?.uuid || userId || "";
+      } else if (userType === "vendor") {
+        const userInfo = localStorage.getItem("userInfo");
+        if (userInfo) {
+          try {
+            const parsedInfo = JSON.parse(userInfo);
+            vendorIdToUse = parsedInfo.uuid;
+          } catch (err) {
+            console.error("Failed to parse userInfo:", err);
+          }
+        }
+        if (!vendorIdToUse && currentUser?.uuid) {
+          vendorIdToUse = currentUser.uuid;
+        }
+      }
+
+      if (!vendorIdToUse) {
+        toast.error("Unable to determine vendor ID");
+        return;
+      }
+
+      const result = await disconnectStripe(vendorIdToUse);
+      if (result.success) {
+        setCurrentUser((prev) =>
+          prev ? { ...prev, stripe_account_id: undefined } : prev
+        );
+        setStripeAccountStatus("not_connected");
+        setStripeStatusMessage("No Stripe account connected.");
+        if (userType === "vendor") {
+          const userInfo = localStorage.getItem("userInfo");
+          if (userInfo) {
+            try {
+              const parsedInfo = JSON.parse(userInfo);
+              if (parsedInfo.uuid === vendorIdToUse) {
+                parsedInfo.stripe_account_id = null;
+                localStorage.setItem("userInfo", JSON.stringify(parsedInfo));
+              }
+            } catch (err) {
+              console.error("Failed to update userInfo:", err);
+            }
+          }
+        }
+        toast.success(result.message || "Stripe account disconnected.");
+      } else {
+        toast.error(result.error || "Failed to disconnect Stripe");
+      }
+    } catch (error) {
+      console.error("Stripe disconnect error:", error);
+      toast.error("Failed to disconnect Stripe");
+    } finally {
+      setIsStripeDisconnecting(false);
     }
   };
   // const handleConnectCalendar = async (
@@ -1488,10 +1580,42 @@ const VendorForm = () => {
   const googleError = searchParams.get("google_calendar_error");
 
   useEffect(() => {
+    const vendorUuidForStripe = currentUser?.uuid || userId || idToUse;
+    if (!vendorUuidForStripe) return;
+
+    let cancelled = false;
+    getStripeStatus(vendorUuidForStripe).then((res) => {
+      if (cancelled) return;
+      if (res?.status) {
+        setStripeAccountStatus(res.status);
+        setStripeStatusMessage(res.message || "");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uuid, currentUser?.stripe_account_id, userId, idToUse, stripeStatus]);
+
+  useEffect(() => {
     if (stripeStatus === "success") {
-      toast.success("Stripe connected successfully!");
+      const vendorUuidForStripe = currentUser?.uuid || userId || idToUse;
+      if (vendorUuidForStripe) {
+        getStripeStatus(vendorUuidForStripe).then((res) => {
+          if (res?.status === "connected") {
+            toast.success("Stripe connected and ready for payouts!");
+          } else if (res?.status === "incomplete") {
+            toast.warning("Stripe onboarding is incomplete. Please finish setup.");
+          } else {
+            toast.info("Returned from Stripe onboarding.");
+          }
+          if (res?.status) {
+            setStripeAccountStatus(res.status);
+            setStripeStatusMessage(res.message || "");
+          }
+        });
+      }
     } else if (stripeStatus === "refresh") {
-      toast.info("Stripe onboarding link expired. Please reconnect.");
+      toast.info("Stripe onboarding link expired. Please continue setup.");
     }
   }, [stripeStatus]);
 
@@ -2778,51 +2902,119 @@ const VendorForm = () => {
                                 </div>
                               </>
                             )}
-                            {(idToUse || currentUser?.uuid || userId) && (
-                              <button
-                                onClick={(e) => {
-                                  handleConnectStripe(e);
-                                }}
-                                disabled={
-                                  isStripeLoading ||
-                                  !!currentUser?.stripe_account_id
-                                }
-                                className={`px-6 py-3 w-auto ${currentUser?.stripe_account_id
-                                  ? "bg-[#6BAE41] hover:bg-[#6BAE41]/80"
-                                  : "bg-[#4290E9] hover:bg-[#4290E9]/80"
-                                  } text-white font-medium rounded-lg shadow-md transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2`}
-                              >
-                                {isStripeLoading ? (
-                                  <>
-                                    <svg
-                                      className="animate-spin h-5 w-5 text-white"
-                                      xmlns="http://www.w3.org/2000/svg"
-                                      fill="none"
-                                      viewBox="0 0 24 24"
-                                    >
-                                      <circle
-                                        className="opacity-25"
-                                        cx="12"
-                                        cy="12"
-                                        r="10"
-                                        stroke="currentColor"
-                                        strokeWidth="4"
-                                      ></circle>
-                                      <path
-                                        className="opacity-75"
-                                        fill="currentColor"
-                                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                      ></path>
-                                    </svg>
-                                    Connecting...
-                                  </>
-                                ) : currentUser?.stripe_account_id ? (
-                                  "Stripe Connected"
-                                ) : (
-                                  "Connect with Stripe"
-                                )}
-                              </button>
-                            )}
+                            {(idToUse || currentUser?.uuid || userId) && (() => {
+                              const hasStripeAccount = !!currentUser?.stripe_account_id;
+                              const resolvedStripeStatus = !hasStripeAccount
+                                ? "not_connected"
+                                : stripeAccountStatus || "incomplete";
+                              const isConnectedReady = resolvedStripeStatus === "connected";
+                              const isMismatch = resolvedStripeStatus === "mismatch";
+                              const isIncomplete = resolvedStripeStatus === "incomplete";
+
+                              return (
+                                <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                  <div className="flex flex-col gap-1">
+                                    <p className="text-sm font-medium text-[#424242]">
+                                      Stripe Payouts
+                                    </p>
+                                    <p className="text-xs text-[#7D7D7D]">
+                                      {stripeStatusMessage ||
+                                        (isConnectedReady
+                                          ? "Your Stripe account is connected and ready for payouts."
+                                          : isMismatch
+                                            ? "This Stripe account does not belong to this organization. Please disconnect and reconnect."
+                                            : isIncomplete
+                                              ? "Stripe onboarding is incomplete. Please finish setup to receive payouts."
+                                              : "Connect your Stripe account to receive payouts.")}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-3">
+                                    {hasStripeAccount ? (
+                                      <>
+                                        {isConnectedReady ? (
+                                          <span className="text-sm font-medium text-green-600 flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-md border border-gray-200">
+                                            <span className="w-2 h-2 rounded-full bg-green-500"></span>
+                                            Connected
+                                          </span>
+                                        ) : isMismatch ? (
+                                          <span className="text-sm font-medium text-red-600 flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-md border border-red-200">
+                                            <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                                            Wrong Org Account
+                                          </span>
+                                        ) : (
+                                          <span className="text-sm font-medium text-amber-600 flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-md border border-amber-200">
+                                            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                                            Incomplete
+                                          </span>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            handleConnectStripe(e);
+                                          }}
+                                          disabled={isStripeLoading || isStripeDisconnecting}
+                                          className="px-4 py-2 text-sm text-[#4290E9] hover:text-[#4290E9]/80 bg-white hover:bg-blue-50 border border-gray-300 hover:border-blue-300 rounded-md transition-colors font-medium disabled:opacity-50 flex items-center gap-1.5"
+                                        >
+                                          {isStripeLoading
+                                            ? "Opening..."
+                                            : isIncomplete
+                                              ? "Complete Setup"
+                                              : "Reconnect"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            handleDisconnectStripe(e);
+                                          }}
+                                          disabled={isStripeLoading || isStripeDisconnecting}
+                                          className="px-4 py-2 text-sm text-red-600 hover:text-red-700 bg-white hover:bg-red-50 border border-gray-300 hover:border-red-300 rounded-md transition-colors font-medium disabled:opacity-50 flex items-center gap-1.5"
+                                        >
+                                          {isStripeDisconnecting ? "Disconnecting..." : "Disconnect"}
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          handleConnectStripe(e);
+                                        }}
+                                        disabled={isStripeLoading}
+                                        className={`px-4 py-2 text-sm w-auto ${userType}-bg hover-${userType}-bg text-white font-medium rounded-md shadow-sm transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2`}
+                                      >
+                                        {isStripeLoading ? (
+                                          <>
+                                            <svg
+                                              className="animate-spin h-4 w-4 text-white"
+                                              xmlns="http://www.w3.org/2000/svg"
+                                              fill="none"
+                                              viewBox="0 0 24 24"
+                                            >
+                                              <circle
+                                                className="opacity-25"
+                                                cx="12"
+                                                cy="12"
+                                                r="10"
+                                                stroke="currentColor"
+                                                strokeWidth="4"
+                                              ></circle>
+                                              <path
+                                                className="opacity-75"
+                                                fill="currentColor"
+                                                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                              ></path>
+                                            </svg>
+                                            Connecting...
+                                          </>
+                                        ) : (
+                                          "Connect with Stripe"
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -2931,7 +3123,7 @@ const VendorForm = () => {
                               </SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="inherit">
-                                  Inherit from Organization (Default: Between Appointments Only)
+                                  Inherit from Organization Setting
                                 </SelectItem>
                                 <SelectItem value="between_appointments">
                                   Between Appointments Only (Exclude Home Commute)

@@ -20,7 +20,7 @@ import {
 import ConfirmationDialog from "@/components/ConfirmationDialog";
 import { useAppContext } from "@/app/context/AppContext";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
-import { ChevronDown, ChevronUp, Loader2, Search, X, Pencil, Download, CreditCard, DollarSign, CheckCircle2, Trash2, Edit3 } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, Search, X, Pencil, Download, CreditCard, DollarSign, CheckCircle2, Trash2, Edit3, RefreshCw } from "lucide-react";
 import ActionNotificationPrompt from "@/components/ActionNotificationPrompt";
 import RuntimeEmailEditorModal from "@/components/RuntimeEmailEditorModal";
 import { RecipientRole } from "@/app/dashboard/global-settings/templates";
@@ -32,7 +32,17 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GetOne, GetVendorEarnings, GetMyEarnings } from "../vendors/vendors";
 import { useRouter } from "next/navigation";
-import { batchCalculateTravelCosts } from "@/lib/batchTravelCalculator";
+import {
+  batchCalculateTravelCosts,
+  buildDailyTravelLegs,
+  resolveVendorTravelMode,
+} from "@/lib/batchTravelCalculator";
+import {
+  buildFullAddress,
+  buildVendorHomeAddress,
+  clearTravelTimeCache,
+  isSamePropertyAddress,
+} from "@/lib/travelTimeEngine";
 import { vendorBillingService, VendorInvoice, PendingItem } from "./VendorBillingService";
 import {
   Dialog,
@@ -47,7 +57,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import MobileVendorEarnings from "@/components/mobile/vendor/MobileVendorEarnings";
 import MobileAdminVendorBilling from "@/components/mobile/vendor-billing/MobileAdminVendorBilling";
 import { useUser } from "@/context/UserContext";
-import { GetOrganizations } from "@/app/dashboard/global-settings/global-settings";
+import {
+  GetOrganizations,
+  GetTourSettings,
+} from "@/app/dashboard/global-settings/global-settings";
 import { SearchableSelect } from "@/app/dashboard/orders/components/SearchableSelect";
 import EditInvoiceModal from "./components/EditInvoiceModal";
 
@@ -265,6 +278,7 @@ const Page = () => {
     }
   }, []);
   const [loading, setLoading] = useState<boolean>(true);
+  const [payingInvoiceUuid, setPayingInvoiceUuid] = useState<string | null>(null);
   const [orderData, setOrderData] = useState<Order[]>([]);
   const [globalServices, setGlobalServices] = useState<any[]>([]);
   const { userType } = useAppContext();
@@ -294,11 +308,17 @@ const Page = () => {
   const [travelCosts, setTravelCosts] = useState<Map<string, TravelCost>>(
     new Map(),
   );
+  const [completedTravelTotals, setCompletedTravelTotals] = useState<
+    Map<string | number, { cost: number; km: number }>
+  >(new Map());
   const [vendorLocationData, setVendorLocationData] = useState<
     Map<string | number, VendorLocationData>
   >(new Map());
   const [loadingTravelCosts, setLoadingTravelCosts] = useState<
     Set<string | number>
+  >(new Set());
+  const [recalculatingOrderIds, setRecalculatingOrderIds] = useState<
+    Set<number>
   >(new Set());
   const [vendorPricesMap, setVendorPricesMap] = useState<
     Map<string, Record<number, number>>
@@ -330,9 +350,21 @@ const Page = () => {
     Map<string | number, Map<string, PendingItem>>
   >(new Map());
   const [searchQuery, setSearchQuery] = useState("");
+  const [orgOnlyBetweenAppointments, setOrgOnlyBetweenAppointments] = useState<boolean>(true);
   const { isSuperAdmin } = useUser();
   const [organizations, setOrganizations] = useState<any[]>([]);
   const [orgFilter, setOrgFilter] = useState<string>("all");
+
+  useEffect(() => {
+    GetTourSettings()
+      .then((res) => {
+        const ps = res?.data?.portal_settings;
+        if (ps && typeof ps.only_pay_travel_between_appointments === "boolean") {
+          setOrgOnlyBetweenAppointments(ps.only_pay_travel_between_appointments);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -506,15 +538,50 @@ const Page = () => {
       setIsEditModalOpen(false);
       setEditingInvoice(null);
 
-      // Refresh invoices for current vendor
-      const vKey = invoiceToDelete.vendor?.uuid || String(invoiceToDelete.vendor_id || "");
+      // 1. Immediately remove deleted invoice across ALL keys in vendorInvoicesMap (numeric id, string id, uuid)
+      const deletedUuid = invoiceToDelete.uuid;
+      const deletedVendorId = (invoiceToDelete as any).vendor_id;
+      const vKey = invoiceToDelete.vendor?.uuid || String(deletedVendorId || "");
+      // Invalidate cached travel so the next expand/recalculate reflects released services
+      if (deletedVendorId != null) {
+        calculatedVendorIds.current.delete(deletedVendorId);
+        calculatedVendorIds.current.delete(Number(deletedVendorId));
+      }
+      if (vKey) {
+        calculatedVendorIds.current.delete(vKey);
+      }
+
+      setVendorInvoicesMap((prev) => {
+        const next = new Map(prev);
+        for (const [key, invList] of next.entries()) {
+          if (invList.some((inv) => inv.uuid === deletedUuid)) {
+            next.set(
+              key,
+              invList.filter((inv) => inv.uuid !== deletedUuid),
+            );
+          }
+        }
+        return next;
+      });
+
+      // 2. Refresh invoices for current vendor across all matching keys
       if (vKey) {
         vendorBillingService
           .getVendorInvoices(vKey, token)
           .then((invs) => {
-            setVendorInvoicesMap((prev) =>
-              new Map(prev).set(vKey, invs)
-            );
+            setVendorInvoicesMap((prev) => {
+              const next = new Map(prev);
+              for (const key of next.keys()) {
+                if (
+                  key === vKey ||
+                  (deletedVendorId != null && String(key) === String(deletedVendorId))
+                ) {
+                  next.set(key, invs);
+                }
+              }
+              next.set(vKey, invs);
+              return next;
+            });
           })
           .catch(() => {});
       }
@@ -891,13 +958,18 @@ const Page = () => {
     vendorId: string | number,
     vendorUuid: string,
     orders: VendorOrder[],
+    forceRecalculate: boolean = false,
   ) => {
-    // CACHING: Only calculate once per accordion open session
+    // CACHING: Only calculate once per accordion open session unless forced
     if (
-      calculatedVendorIds.current.has(vendorId) ||
+      (!forceRecalculate && calculatedVendorIds.current.has(vendorId)) ||
       loadingTravelCosts.has(vendorId)
     )
       return;
+    if (forceRecalculate) {
+      calculatedVendorIds.current.delete(vendorId);
+      clearTravelTimeCache();
+    }
     setLoadingTravelCosts((prev) => new Set(prev).add(vendorId));
 
     try {
@@ -914,13 +986,11 @@ const Page = () => {
           orderSlotMap.set(ord.id, slot);
       });
 
-      const startLocation = vendor?.addresses?.find(
-        (a: { type: string }) => a.type === "start_location",
-      );
+      const startLocationAddress = buildVendorHomeAddress(vendor);
 
       const newTravelCosts = new Map(travelCosts);
 
-      if (!startLocation) {
+      if (!startLocationAddress) {
         toast.error(
           "⚠️ Vendor start location not found. Cannot calculate travel.",
         );
@@ -946,14 +1016,6 @@ const Page = () => {
         return;
       }
 
-      const rawCountry = startLocation.country || "";
-      const normalizedCountry =
-        rawCountry.trim().toUpperCase() === "CA"
-          ? "Canada"
-          : rawCountry.trim().toUpperCase() === "US"
-            ? "USA"
-            : rawCountry;
-      const startLocationAddress = `${startLocation.address_line_1}, ${startLocation.city}, ${normalizedCountry}`;
       const paymentPerKm = Number(vendor?.settings?.payment_per_km ?? 0);
 
       setVendorLocationData((prev) =>
@@ -972,6 +1034,7 @@ const Page = () => {
         propertyLocation: string;
         date?: string;
         startTime?: string;
+        isCompleted: boolean;
       }[] = [];
 
       orders.forEach((order) => {
@@ -1002,6 +1065,7 @@ const Page = () => {
           const slotWithAddr = allSlots.find((s) => s.order?.property_address);
           let propertyAddress = slotWithAddr?.order?.property_address || "";
           let propertyLocation = slotWithAddr?.order?.property_location || "";
+          const rawOrder = orderData.find((o: Order) => o.id === order.orderId);
 
           if (!propertyAddress) {
             const vs = orderSlotMap.get(order.orderId);
@@ -1009,9 +1073,6 @@ const Page = () => {
             propertyLocation = (vs as any)?.order?.property_location || "";
           }
           if (!propertyAddress) {
-            const rawOrder = orderData.find(
-              (o: Order) => o.id === order.orderId,
-            );
             propertyAddress =
               rawOrder?.property_address ||
               rawOrder?.property?.property_address ||
@@ -1022,6 +1083,15 @@ const Page = () => {
               rawOrder?.property?.property_location ||
               "";
           }
+          const fullPropertyAddress = buildFullAddress({
+            address: propertyAddress,
+            location: propertyLocation,
+            city: (rawOrder?.property as any)?.city,
+            province:
+              (rawOrder?.property as any)?.province ||
+              (rawOrder?.property as any)?.state,
+            country: (rawOrder?.property as any)?.country,
+          });
 
           // NOT travel-required → zero-fill, no API needed
           if (!svc.is_travel_required) {
@@ -1033,24 +1103,25 @@ const Page = () => {
               estimatedTime: 0,
               travelCost: 0,
               fromAddress: startLocationAddress,
-              toAddress: `${propertyAddress}, ${propertyLocation}`,
+              toAddress: fullPropertyAddress,
             });
             return;
           }
 
           // UNPAID + TRAVEL REQUIRED → queue for the single batch
           const firstSlot = allSlots[0] || (orderSlotMap.get(order.orderId) as any);
-          const rawOrd = orderData.find((o: Order) => o.id === order.orderId);
+          const rawOrd = rawOrder;
           const slotDate = firstSlot?.date || (rawOrd as any)?.date || (rawOrd as any)?.created_at?.split("T")[0] || "";
           const slotStartTime = firstSlot?.start_time || "08:00";
 
           travelQueue.push({
             orderId: order.orderId,
             serviceUuid: svc.uuid ?? "",
-            propertyAddress,
+            propertyAddress: fullPropertyAddress,
             propertyLocation,
             date: slotDate,
             startTime: slotStartTime,
+            isCompleted: svc.is_completed === true || svc.is_completed === 1,
           });
         });
       });
@@ -1091,204 +1162,172 @@ const Page = () => {
       }
 
       // ── Determine Travel Reimbursement Mode ───────────────────────
-      const travelPayMode = vendor?.settings?.travel_pay_mode || "inherit";
-      const isBetweenAppointments = travelPayMode === "include_home" ? false : true;
+      // Vendor override takes priority; otherwise inherit organization default.
+      // Shared day-wise chain: NO last-booking-to-home return leg.
+      const isBetweenAppointments = resolveVendorTravelMode(
+        vendor?.settings?.travel_pay_mode,
+        orgOnlyBetweenAppointments,
+      );
 
-      if (isBetweenAppointments) {
-        // Group services by date
-        const dateGroups: Record<string, typeof withAddr> = {};
-        withAddr.forEach((u) => {
-          const d = u.date || "unknown-date";
-          if (!dateGroups[d]) dateGroups[d] = [];
-          dateGroups[d].push(u);
+      const { legs, skippedFirstStops, samePropertyStops } = buildDailyTravelLegs(
+        withAddr.map((u) => ({
+          id: `${u.orderId}-${u.serviceUuid}`,
+          address: u.propertyAddress,
+          date: u.date || "",
+          startTime: u.startTime || "08:00",
+        })),
+        {
+          startLocationAddress,
+          isBetweenAppointments,
+        },
+      );
+
+      const queueById = new Map(
+        withAddr.map((u) => [`${u.orderId}-${u.serviceUuid}`, u]),
+      );
+
+      skippedFirstStops.forEach((stop) => {
+        const item = queueById.get(String(stop.id));
+        if (!item) return;
+        newTravelCosts.set(`${item.orderId}-${item.serviceUuid}`, {
+          orderId: item.orderId,
+          serviceUuid: item.serviceUuid,
+          date: item.date || "",
+          distance: 0,
+          estimatedTime: 0,
+          travelCost: 0,
+          fromAddress: "Home (Commute not paid)",
+          toAddress: item.propertyAddress,
+          error: false,
         });
+      });
 
-        const tripLegs: {
-          from: string;
-          to: string;
-          legIndex: number;
-          orderId: number;
-          serviceUuid: string;
-          fromDisplay: string;
-          toDisplay: string;
-        }[] = [];
-        let legIdx = 0;
+      samePropertyStops.forEach(({ stop, prevStop }) => {
+        const item = queueById.get(String(stop.id));
+        if (!item) return;
+        newTravelCosts.set(`${item.orderId}-${item.serviceUuid}`, {
+          orderId: item.orderId,
+          serviceUuid: item.serviceUuid,
+          date: item.date || "",
+          distance: 0,
+          estimatedTime: 0,
+          travelCost: 0,
+          fromAddress: prevStop.address,
+          toAddress: item.propertyAddress,
+          error: false,
+        });
+      });
 
-        Object.entries(dateGroups).forEach(([, items]) => {
-          // Sort items chronologically by startTime
-          const sorted = [...items].sort((a, b) =>
-            (a.startTime || "").localeCompare(b.startTime || ""),
-          );
+      if (legs.length === 0) {
+        setTravelCosts(newTravelCosts);
+        calculatedVendorIds.current.add(vendorId);
+        return;
+      }
 
-          sorted.forEach((item, idx) => {
-            const toAddr = `${item.propertyAddress}, ${item.propertyLocation}`;
-            if (idx === 0) {
-              // First appointment of the day: $0.00 travel cost (commute not paid)
-              newTravelCosts.set(`${item.orderId}-${item.serviceUuid}`, {
-                orderId: item.orderId,
-                serviceUuid: item.serviceUuid,
-                date: item.date || "",
-                distance: 0,
-                estimatedTime: 0,
-                travelCost: 0,
-                fromAddress: "Home (Commute not paid)",
-                toAddress: toAddr,
-                error: false,
-              });
-            } else {
-              const prevItem = sorted[idx - 1];
-              const fromAddr = `${prevItem.propertyAddress}, ${prevItem.propertyLocation}`;
-              if (
-                prevItem.propertyAddress.trim().toLowerCase() ===
-                item.propertyAddress.trim().toLowerCase()
-              ) {
-                // Same location -> 0 distance
-                newTravelCosts.set(`${item.orderId}-${item.serviceUuid}`, {
-                  orderId: item.orderId,
-                  serviceUuid: item.serviceUuid,
-                  date: item.date || "",
-                  distance: 0,
-                  estimatedTime: 0,
-                  travelCost: 0,
-                  fromAddress: fromAddr,
-                  toAddress: toAddr,
-                  error: false,
-                });
-              } else {
-                tripLegs.push({
-                  from: prevItem.propertyAddress,
-                  to: item.propertyAddress,
-                  legIndex: legIdx++,
-                  orderId: item.orderId,
-                  serviceUuid: item.serviceUuid,
-                  fromDisplay: fromAddr,
-                  toDisplay: toAddr,
-                });
-              }
-            }
+      console.log(
+        `📍 [Vendor Billing] Batch calculating ${legs.length} daily legs for vendor ${vendorId} (betweenAppointments=${isBetweenAppointments})`,
+      );
+
+      const batchResult = await batchCalculateTravelCosts(legs);
+
+      let failedCount = 0;
+      legs.forEach((leg) => {
+        const item = queueById.get(String(leg.stop.id));
+        if (!item) return;
+        const legResult = batchResult.legs.find(
+          (l) => l.legIndex === leg.legIndex,
+        );
+        if (legResult && legResult.status === "OK") {
+          const dist = parseFloat(legResult.distance.toFixed(2));
+          const travelCost = parseFloat((dist * paymentPerKm).toFixed(2));
+          newTravelCosts.set(`${item.orderId}-${item.serviceUuid}`, {
+            orderId: item.orderId,
+            serviceUuid: item.serviceUuid,
+            date: item.date || "",
+            distance: dist,
+            estimatedTime: Math.round(legResult.duration),
+            travelCost,
+            fromAddress: leg.from,
+            toAddress: leg.to,
           });
-        });
-
-        if (tripLegs.length === 0) {
-          setTravelCosts(newTravelCosts);
-          calculatedVendorIds.current.add(vendorId);
-          return;
+        } else {
+          failedCount++;
+          newTravelCosts.set(`${item.orderId}-${item.serviceUuid}`, {
+            orderId: item.orderId,
+            serviceUuid: item.serviceUuid,
+            date: item.date || "",
+            distance: 0,
+            estimatedTime: 0,
+            travelCost: 0,
+            fromAddress: leg.from,
+            toAddress: leg.to,
+            error: true,
+            errorType: "ROUTE_UNROUTABLE",
+            errorMessage:
+              "Travel calculation could not be completed. Click Recalculate to retry.",
+          });
         }
+      });
 
-        console.log(
-          `📍 [Vendor Billing] Batch calculating ${tripLegs.length} inter-appointment legs for vendor ${vendorId}`,
+      if (failedCount > 0) {
+        toast.warning(
+          `Travel calculation could not be completed for ${failedCount} stop(s). Click Recalculate to retry.`,
         );
-
-        const batchResult = await batchCalculateTravelCosts(tripLegs);
-
-        tripLegs.forEach((leg) => {
-          const legResult = batchResult.legs.find(
-            (l) => l.legIndex === leg.legIndex,
-          );
-          if (legResult && legResult.status === "OK") {
-            const dist = parseFloat(legResult.distance.toFixed(2));
-            const travelCost = parseFloat((dist * paymentPerKm).toFixed(2));
-            newTravelCosts.set(`${leg.orderId}-${leg.serviceUuid}`, {
-              orderId: leg.orderId,
-              serviceUuid: leg.serviceUuid,
-              date: "",
-              distance: dist,
-              estimatedTime: Math.round(legResult.duration),
-              travelCost,
-              fromAddress: leg.fromDisplay,
-              toAddress: leg.toDisplay,
-            });
-          } else {
-            newTravelCosts.set(`${leg.orderId}-${leg.serviceUuid}`, {
-              orderId: leg.orderId,
-              serviceUuid: leg.serviceUuid,
-              date: "",
-              distance: 0,
-              estimatedTime: 0,
-              travelCost: 0,
-              fromAddress: leg.fromDisplay,
-              toAddress: leg.toDisplay,
-              error: true,
-              errorType: "ROUTE_UNROUTABLE",
-              errorMessage:
-                "Address not found or route unroutable on Google Maps",
-            });
-          }
-        });
-      } else {
-        // ── Legacy: 1-origin x N destinations (Home -> each property) ─
-        const uniqueAddresses: string[] = [];
-        withAddr.forEach((u) => {
-          if (!uniqueAddresses.includes(u.propertyAddress))
-            uniqueAddresses.push(u.propertyAddress);
-        });
-
-        const tripLegs = uniqueAddresses.map((addr, idx) => ({
-          from: startLocationAddress,
-          to: addr,
-          legIndex: idx,
-        }));
-
-        console.log(
-          `📍 [Vendor Billing] 1 API call → 1 origin x ${uniqueAddresses.length} destinations (${withAddr.length} services)`,
-        );
-
-        const batchResult = await batchCalculateTravelCosts(tripLegs);
-
-        const addrMap = new Map<
-          string,
-          { distance: number; estimatedTime: number; ok: boolean }
-        >();
-        uniqueAddresses.forEach((addr, idx) => {
-          const leg = batchResult.legs.find((l) => l.legIndex === idx);
-          if (!leg) {
-            addrMap.set(addr, { distance: 0, estimatedTime: 0, ok: false });
-            return;
-          }
-          addrMap.set(addr, {
-            distance: parseFloat(leg.distance.toFixed(2)),
-            estimatedTime: Math.round(leg.duration),
-            ok: true,
-          });
-        });
-
-        withAddr.forEach((u) => {
-          const result = addrMap.get(u.propertyAddress);
-          const toAddr = `${u.propertyAddress}, ${u.propertyLocation}`;
-          if (result?.ok) {
-            const travelCost = parseFloat(
-              (result.distance * paymentPerKm).toFixed(2),
-            );
-            newTravelCosts.set(`${u.orderId}-${u.serviceUuid}`, {
-              orderId: u.orderId,
-              serviceUuid: u.serviceUuid,
-              date: u.date || "",
-              distance: result.distance,
-              estimatedTime: result.estimatedTime,
-              travelCost,
-              fromAddress: startLocationAddress,
-              toAddress: toAddr,
-            });
-          } else {
-            newTravelCosts.set(`${u.orderId}-${u.serviceUuid}`, {
-              orderId: u.orderId,
-              serviceUuid: u.serviceUuid,
-              date: u.date || "",
-              distance: 0,
-              estimatedTime: 0,
-              travelCost: 0,
-              fromAddress: startLocationAddress,
-              toAddress: toAddr,
-              error: true,
-              errorType: "ROUTE_UNROUTABLE",
-              errorMessage:
-                "Address not found or route unroutable on Google Maps",
-            });
-          }
-        });
       }
 
       setTravelCosts(newTravelCosts);
+
+      // Compute exact completed-only travel total using the same day-wise chain
+      // as Review & Map Billing (pending/[vendorUuid]) so both pages always match.
+      const completedByOrder = new Map<
+        number,
+        { id: number; address: string; date: string; startTime: string }
+      >();
+      withAddr
+        .filter((u) => u.isCompleted)
+        .forEach((u) => {
+          if (!completedByOrder.has(u.orderId)) {
+            completedByOrder.set(u.orderId, {
+              id: u.orderId,
+              address: u.propertyAddress,
+              date: u.date || "",
+              startTime: u.startTime || "08:00",
+            });
+          }
+        });
+
+      if (completedByOrder.size > 0) {
+        const { legs: completedLegs } = buildDailyTravelLegs(
+          Array.from(completedByOrder.values()),
+          {
+            startLocationAddress,
+            isBetweenAppointments,
+          },
+        );
+        if (completedLegs.length > 0) {
+          const completedBatch = await batchCalculateTravelCosts(completedLegs);
+          const completedKm = parseFloat(completedBatch.totalDistance.toFixed(2));
+          const completedCost = parseFloat((completedKm * paymentPerKm).toFixed(2));
+          setCompletedTravelTotals((prev) => {
+            const next = new Map(prev);
+            next.set(vendorId, { cost: completedCost, km: completedKm });
+            return next;
+          });
+        } else {
+          setCompletedTravelTotals((prev) => {
+            const next = new Map(prev);
+            next.set(vendorId, { cost: 0, km: 0 });
+            return next;
+          });
+        }
+      } else {
+        setCompletedTravelTotals((prev) => {
+          const next = new Map(prev);
+          next.set(vendorId, { cost: 0, km: 0 });
+          return next;
+        });
+      }
+
       calculatedVendorIds.current.add(vendorId);
     } catch (error) {
       console.error("Error fetching vendor location:", error);
@@ -1297,6 +1336,323 @@ const Page = () => {
         const s = new Set(prev);
         s.delete(vendorId);
         return s;
+      });
+    }
+  };
+
+  const recalculateOrderTravelAndCost = async (
+    vendorId: string | number,
+    vendorUuid: string,
+    allVendorOrders: VendorOrder[],
+    targetOrderId: number,
+  ) => {
+    if (recalculatingOrderIds.has(targetOrderId)) return;
+    setRecalculatingOrderIds((prev) => new Set(prev).add(targetOrderId));
+
+    try {
+      const targetOrder = allVendorOrders.find(
+        (o) => o.orderId === targetOrderId,
+      );
+      if (!targetOrder) return;
+
+      const vendorData = await GetOne(vendorUuid);
+      if (!vendorData?.data) return;
+      const vendor = vendorData.data;
+
+      const startLocationAddress = buildVendorHomeAddress(vendor);
+      const paymentPerKm = Number(vendor?.settings?.payment_per_km ?? 0);
+
+      // Build orderSlotMap for fallback address resolution
+      const orderSlotMap = new Map();
+      (vendor?.order_slots || []).forEach((slot: Record<string, unknown>) => {
+        const ord = slot.order as { id?: number } | undefined;
+        if (ord?.id && !orderSlotMap.has(ord.id))
+          orderSlotMap.set(ord.id, slot);
+      });
+
+      const resolveStopInfo = (order: VendorOrder, svc: ServiceForVendor) => {
+        const allSlots = svc.slots || [];
+        const slotWithAddr = allSlots.find((s) => s.order?.property_address);
+        let propertyAddress = slotWithAddr?.order?.property_address || "";
+        let propertyLocation = slotWithAddr?.order?.property_location || "";
+        const rawOrder = orderData.find((o: Order) => o.id === order.orderId);
+        if (!propertyAddress) {
+          const vs = orderSlotMap.get(order.orderId);
+          propertyAddress = (vs as any)?.order?.property_address || "";
+          propertyLocation = (vs as any)?.order?.property_location || "";
+        }
+        if (!propertyAddress) {
+          propertyAddress =
+            rawOrder?.property_address ||
+            rawOrder?.property?.property_address ||
+            rawOrder?.property?.address ||
+            "";
+          propertyLocation =
+            rawOrder?.property_location ||
+            rawOrder?.property?.property_location ||
+            "";
+        }
+        const fullPropertyAddress = buildFullAddress({
+          address: propertyAddress,
+          location: propertyLocation,
+          city: (rawOrder?.property as any)?.city,
+          province:
+            (rawOrder?.property as any)?.province ||
+            (rawOrder?.property as any)?.state,
+          country: (rawOrder?.property as any)?.country,
+        });
+        const firstSlot = allSlots[0] || (orderSlotMap.get(order.orderId) as any);
+        const slotDate =
+          firstSlot?.date ||
+          (rawOrder as any)?.date ||
+          (rawOrder as any)?.created_at?.split("T")[0] ||
+          "";
+        const slotStartTime = firstSlot?.start_time || "08:00";
+        return { fullPropertyAddress, slotDate, slotStartTime };
+      };
+
+      // Find the date(s) of the target order so we chain accurately within that day only
+      const targetDates = new Set<string>();
+      targetOrder.services.forEach((svc) => {
+        const { slotDate } = resolveStopInfo(targetOrder, svc);
+        targetDates.add(slotDate);
+      });
+
+      const dayQueue: {
+        orderId: number;
+        serviceUuid: string;
+        propertyAddress: string;
+        date: string;
+        startTime: string;
+      }[] = [];
+
+      const updatedEntries = new Map<string, TravelCost>();
+
+      allVendorOrders.forEach((order) => {
+        order.services.forEach((svc) => {
+          const isPaid =
+            svc.vendor_payment != null ||
+            svc.vendor_paid === true ||
+            svc.vendor_paid === 1;
+          const { fullPropertyAddress, slotDate, slotStartTime } =
+            resolveStopInfo(order, svc);
+
+          if (!targetDates.has(slotDate)) return;
+
+          if (isPaid) {
+            if (order.orderId === targetOrderId) {
+              updatedEntries.set(`${order.orderId}-${svc.uuid ?? ""}`, {
+                orderId: order.orderId,
+                serviceUuid: svc.uuid ?? "",
+                date: slotDate,
+                distance: 0,
+                estimatedTime: 0,
+                travelCost: 0,
+                fromAddress: startLocationAddress,
+                toAddress: "",
+                error: false,
+              });
+            }
+            return;
+          }
+
+          if (!svc.is_travel_required) {
+            if (order.orderId === targetOrderId) {
+              updatedEntries.set(`${order.orderId}-${svc.uuid ?? ""}`, {
+                orderId: order.orderId,
+                serviceUuid: svc.uuid ?? "",
+                date: slotDate,
+                distance: 0,
+                estimatedTime: 0,
+                travelCost: 0,
+                fromAddress: startLocationAddress,
+                toAddress: fullPropertyAddress,
+              });
+            }
+            return;
+          }
+
+          if (!fullPropertyAddress.trim()) {
+            if (order.orderId === targetOrderId) {
+              updatedEntries.set(`${order.orderId}-${svc.uuid ?? ""}`, {
+                orderId: order.orderId,
+                serviceUuid: svc.uuid ?? "",
+                date: slotDate,
+                distance: 0,
+                estimatedTime: 0,
+                travelCost: 0,
+                fromAddress: startLocationAddress,
+                toAddress: "",
+                error: true,
+                errorType: "PROPERTY_NOT_FOUND",
+                errorMessage: "Property address not found or incorrect",
+              });
+            }
+            return;
+          }
+
+          dayQueue.push({
+            orderId: order.orderId,
+            serviceUuid: svc.uuid ?? "",
+            propertyAddress: fullPropertyAddress,
+            date: slotDate,
+            startTime: slotStartTime,
+          });
+        });
+      });
+
+      const isBetweenAppointments = resolveVendorTravelMode(
+        vendor?.settings?.travel_pay_mode,
+        orgOnlyBetweenAppointments,
+      );
+
+      const { legs, skippedFirstStops, samePropertyStops } = buildDailyTravelLegs(
+        dayQueue.map((u) => ({
+          id: `${u.orderId}-${u.serviceUuid}`,
+          address: u.propertyAddress,
+          date: u.date,
+          startTime: u.startTime,
+        })),
+        {
+          startLocationAddress,
+          isBetweenAppointments,
+        },
+      );
+
+      const queueById = new Map(
+        dayQueue.map((u) => [`${u.orderId}-${u.serviceUuid}`, u]),
+      );
+
+      skippedFirstStops.forEach((stop) => {
+        const item = queueById.get(String(stop.id));
+        if (!item || item.orderId !== targetOrderId) return;
+        updatedEntries.set(`${item.orderId}-${item.serviceUuid}`, {
+          orderId: item.orderId,
+          serviceUuid: item.serviceUuid,
+          date: item.date,
+          distance: 0,
+          estimatedTime: 0,
+          travelCost: 0,
+          fromAddress: "Home (Commute not paid)",
+          toAddress: item.propertyAddress,
+          error: false,
+        });
+      });
+
+      samePropertyStops.forEach(({ stop, prevStop }) => {
+        const item = queueById.get(String(stop.id));
+        if (!item || item.orderId !== targetOrderId) return;
+        updatedEntries.set(`${item.orderId}-${item.serviceUuid}`, {
+          orderId: item.orderId,
+          serviceUuid: item.serviceUuid,
+          date: item.date,
+          distance: 0,
+          estimatedTime: 0,
+          travelCost: 0,
+          fromAddress: prevStop.address,
+          toAddress: item.propertyAddress,
+          error: false,
+        });
+      });
+
+      // Only query Google Maps for the clicked order's legs
+      const targetLegs = legs.filter((leg) => {
+        const item = queueById.get(String(leg.stop.id));
+        return item && item.orderId === targetOrderId;
+      });
+
+      if (targetLegs.length > 0) {
+        clearTravelTimeCache();
+        const batchResult = await batchCalculateTravelCosts(targetLegs);
+        let orderFailedCount = 0;
+
+        targetLegs.forEach((leg) => {
+          const item = queueById.get(String(leg.stop.id));
+          if (!item) return;
+          const legResult = batchResult.legs.find(
+            (l) => l.legIndex === leg.legIndex,
+          );
+          if (legResult && legResult.status === "OK") {
+            const dist = parseFloat(legResult.distance.toFixed(2));
+            const travelCost = parseFloat((dist * paymentPerKm).toFixed(2));
+            updatedEntries.set(`${item.orderId}-${item.serviceUuid}`, {
+              orderId: item.orderId,
+              serviceUuid: item.serviceUuid,
+              date: item.date,
+              distance: dist,
+              estimatedTime: Math.round(legResult.duration),
+              travelCost,
+              fromAddress: leg.from,
+              toAddress: leg.to,
+            });
+          } else {
+            orderFailedCount++;
+            updatedEntries.set(`${item.orderId}-${item.serviceUuid}`, {
+              orderId: item.orderId,
+              serviceUuid: item.serviceUuid,
+              date: item.date,
+              distance: 0,
+              estimatedTime: 0,
+              travelCost: 0,
+              fromAddress: leg.from,
+              toAddress: leg.to,
+              error: true,
+              errorType: "ROUTE_UNROUTABLE",
+              errorMessage:
+                "Travel calculation could not be completed. Click Recalculate to retry.",
+            });
+          }
+        });
+
+        if (orderFailedCount > 0) {
+          toast.warning(
+            `Order #${targetOrderId}: travel calculation could not be completed. Please retry.`,
+          );
+        } else {
+          toast.success(`Order #${targetOrderId} travel & cost recalculated.`);
+        }
+      } else {
+        toast.success(`Order #${targetOrderId} recalculated.`);
+      }
+
+      // Merge only this order's updated travel entries
+      setTravelCosts((prev) => {
+        const next = new Map(prev);
+        updatedEntries.forEach((val, key) => next.set(key, val));
+        return next;
+      });
+
+      // Also refresh backend pay amount for this order's services only
+      if (userType !== "vendor") {
+        const token = localStorage.getItem("token") || "";
+        const pendingRes = await vendorBillingService.getPendingItems(
+          vendorUuid,
+          token,
+          { include_all: 1 },
+        );
+        const targetServiceUuids = new Set(
+          targetOrder.services.map((s) => s.uuid).filter(Boolean),
+        );
+        setVendorPendingItemsMap((prev) => {
+          const next = new Map(prev);
+          const existing = new Map(next.get(vendorId) || []);
+          (pendingRes?.items || []).forEach((item) => {
+            if (item.service?.uuid && targetServiceUuids.has(item.service.uuid)) {
+              existing.set(item.service.uuid, item);
+            }
+          });
+          next.set(vendorId, existing);
+          return next;
+        });
+      }
+    } catch (error) {
+      console.error(`Error recalculating order #${targetOrderId}:`, error);
+      toast.error(`Failed to recalculate Order #${targetOrderId}.`);
+    } finally {
+      setRecalculatingOrderIds((prev) => {
+        const next = new Set(prev);
+        next.delete(targetOrderId);
+        return next;
       });
     }
   };
@@ -1311,19 +1667,8 @@ const Page = () => {
     if (backendMsg && typeof backendMsg === "string") {
       const lower = backendMsg.toLowerCase();
       if (
-        error?.response?.data?.code === "STRIPE_NOT_CONFIGURED" ||
-        lower.includes("payment setup") ||
-        lower.includes("organization")
-      ) {
-        return backendMsg;
-      }
-      if (
-        lower.includes("connected account") ||
-        lower.includes("connect account") ||
-        lower.includes("stripe_connect") ||
-        lower.includes("destination account") ||
-        lower.includes("no connected") ||
-        lower.includes("account")
+        lower.includes("no connected stripe account") ||
+        lower.includes("has no connected stripe account")
       ) {
         return "Payment Failed: Vendor does not have a connected Stripe account. Please ask the vendor to connect their Stripe account under Vendor Settings.";
       }
@@ -1331,14 +1676,6 @@ const Page = () => {
     }
 
     const rawMsg = error?.message || "";
-    if (
-      rawMsg.includes("500") ||
-      rawMsg.includes("Request failed") ||
-      rawMsg.toLowerCase().includes("connect")
-    ) {
-      return "Payment Failed: Vendor does not have a connected Stripe account. Please ask the vendor to connect their Stripe account under Vendor Settings.";
-    }
-
     return (
       rawMsg || "Payment failed. Please verify vendor Stripe configuration."
     );
@@ -1354,7 +1691,7 @@ const Page = () => {
     const token = localStorage.getItem("token") || "";
     if (!token) return;
 
-    setLoading(true);
+    setPayingInvoiceUuid(invoiceUuid);
     try {
       // Step 1: Trigger payment API
       const payResult = await vendorBillingService.payInvoice(
@@ -1468,7 +1805,7 @@ const Page = () => {
       logBillingError("handlePayInvoice", error, { invoiceUuid, vendorUuid });
       toast.error(formatPaymentErrorMessage(error));
     } finally {
-      setLoading(false);
+      setPayingInvoiceUuid(null);
     }
   };
 
@@ -2183,23 +2520,34 @@ const Page = () => {
                                               .toFixed(2)}
                                           </p>
                                         )}
-                                        {(vendorTotalEarnings.has(vg.vendorId) ||
-                                          (vendorInvoicesMap.get(vg.vendorId) ?? []).some(
-                                            (inv) => inv.status === "paid"
-                                          )) && (
+                                        {(vendorInvoicesMap.get(vg.vendorId) ?? []).some(
+                                          (inv) => inv.status === "paid",
+                                        ) && (
                                           <p className="text-xs text-green-700">
                                             Verified Vendor Earnings (This Month): $
-                                            {(
-                                              (vendorTotalEarnings.get(vg.vendorId) ?? 0) > 0
-                                                ? Number(vendorTotalEarnings.get(vg.vendorId))
-                                                : (vendorInvoicesMap.get(vg.vendorId) || [])
-                                                    .filter((i) => i.status === "paid")
-                                                    .reduce(
-                                                      (sum, i) =>
-                                                        sum + Number(i.total_amount || 0),
-                                                      0
-                                                    )
-                                            ).toFixed(2)}
+                                            {(() => {
+                                              const now = new Date();
+                                              const currentMonth = now.getMonth();
+                                              const currentYear = now.getFullYear();
+                                              return (vendorInvoicesMap.get(vg.vendorId) || [])
+                                                .filter((i) => {
+                                                  if (i.status !== "paid") return false;
+                                                  const dt = new Date(
+                                                    i.paid_at || i.updated_at || i.created_at,
+                                                  );
+                                                  return (
+                                                    !isNaN(dt.getTime()) &&
+                                                    dt.getMonth() === currentMonth &&
+                                                    dt.getFullYear() === currentYear
+                                                  );
+                                                })
+                                                .reduce(
+                                                  (sum, i) =>
+                                                    sum + Number(i.total_amount || 0),
+                                                  0,
+                                                )
+                                                .toFixed(2);
+                                            })()}
                                           </p>
                                         )}
                                       </div>
@@ -2259,12 +2607,9 @@ const Page = () => {
                                                       <th className="px-4 py-3 text-center">
                                                         Status
                                                       </th>
-                                                      {userType !==
-                                                        "vendor" && (
-                                                        <th className="px-4 py-3 text-center">
-                                                          Actions
-                                                        </th>
-                                                      )}
+                                                      <th className="px-4 py-3 text-center">
+                                                        Actions
+                                                      </th>
                                                     </tr>
                                                   </thead>
                                                   <tbody className="divide-y divide-gray-200 bg-white">
@@ -2328,52 +2673,58 @@ const Page = () => {
                                                               )}
                                                             </span>
                                                           </td>
-                                                          {userType !==
-                                                            "vendor" && (
-                                                            <td className="px-4 py-3 text-center">
-                                                              <div className="flex items-center justify-center gap-2">
-                                                                <button
-                                                                  onClick={(
-                                                                    e,
-                                                                  ) => {
-                                                                    e.stopPropagation();
-                                                                    const token =
-                                                                      localStorage.getItem(
-                                                                        "token",
-                                                                      ) || "";
-                                                                    vendorBillingService
-                                                                      .getAdminInvoiceDetails(
-                                                                        inv.uuid,
-                                                                        token,
-                                                                      )
-                                                                      .then(
-                                                                        (
+                                                          <td className="px-4 py-3 text-center">
+                                                            <div className="flex items-center justify-center gap-2">
+                                                              <button
+                                                                onClick={(
+                                                                  e,
+                                                                ) => {
+                                                                  e.stopPropagation();
+                                                                  const token =
+                                                                    localStorage.getItem(
+                                                                      "token",
+                                                                    ) || "";
+                                                                  const detailsReq =
+                                                                    userType === "vendor"
+                                                                      ? vendorBillingService.getInvoiceDetails(
+                                                                          inv.uuid,
+                                                                          token,
+                                                                        )
+                                                                      : vendorBillingService.getAdminInvoiceDetails(
+                                                                          inv.uuid,
+                                                                          token,
+                                                                        );
+                                                                  detailsReq
+                                                                    .then(
+                                                                      (
+                                                                        details,
+                                                                      ) => {
+                                                                        setViewingInvoice(
                                                                           details,
-                                                                        ) => {
-                                                                          setViewingInvoice(
-                                                                            details,
-                                                                          );
-                                                                          setIsViewModalOpen(
-                                                                            true,
-                                                                          );
-                                                                        },
-                                                                      )
-                                                                      .catch(
-                                                                        () => {
-                                                                          setViewingInvoice(
-                                                                            inv,
-                                                                          );
-                                                                          setIsViewModalOpen(
-                                                                            true,
-                                                                          );
-                                                                        },
-                                                                      );
-                                                                  }}
-                                                                  className="px-2.5 py-1 text-xs border border-gray-300 rounded font-medium hover:bg-gray-100 transition cursor-pointer"
-                                                                >
-                                                                  View
-                                                                </button>
-                                                                {inv.status !==
+                                                                        );
+                                                                        setIsViewModalOpen(
+                                                                          true,
+                                                                        );
+                                                                      },
+                                                                    )
+                                                                    .catch(
+                                                                      () => {
+                                                                        setViewingInvoice(
+                                                                          inv,
+                                                                        );
+                                                                        setIsViewModalOpen(
+                                                                          true,
+                                                                        );
+                                                                      },
+                                                                    );
+                                                                }}
+                                                                className="px-2.5 py-1 text-xs border border-gray-300 rounded font-medium hover:bg-gray-100 transition cursor-pointer"
+                                                              >
+                                                                View
+                                                              </button>
+                                                              {userType !==
+                                                                "vendor" &&
+                                                                inv.status !==
                                                                   "paid" && (
                                                                   <>
                                                                     <button
@@ -2439,10 +2790,19 @@ const Page = () => {
                                                                             ),
                                                                         );
                                                                       }}
-                                                                      className="px-2.5 py-1 text-xs text-white bg-emerald-600 hover:bg-emerald-700 rounded font-medium transition cursor-pointer shadow-sm flex items-center gap-1"
-                                                                      title="Pay via Stripe"
+                                                                      disabled={payingInvoiceUuid === inv.uuid}
+                                                                      className="px-2.5 py-1 text-xs text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed rounded font-medium transition cursor-pointer shadow-sm flex items-center gap-1"
+                                                                      title="Pay Vendor"
                                                                     >
-                                                                      <CreditCard className="w-3.5 h-3.5" /> Stripe
+                                                                      {payingInvoiceUuid === inv.uuid ? (
+                                                                        <>
+                                                                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Paying...
+                                                                        </>
+                                                                      ) : (
+                                                                        <>
+                                                                          <CreditCard className="w-3.5 h-3.5" /> Pay Vendor
+                                                                        </>
+                                                                      )}
                                                                     </button>
                                                                     <button
                                                                       onClick={(
@@ -2472,7 +2832,6 @@ const Page = () => {
                                                                 )}
                                                               </div>
                                                             </td>
-                                                          )}
                                                         </tr>
                                                       ),
                                                     )}
@@ -2579,19 +2938,21 @@ const Page = () => {
                                     const filteredOrders = vg.orders
                                       .map((order) => {
                                         if (showAll) return order;
-                                        const unpaidSvcs =
+                                        const uninvoicedSvcs =
                                           order.services.filter((svc) => {
                                             const isPaid =
                                               svc.vendor_payment != null ||
                                               svc.vendor_paid === true ||
                                               svc.vendor_paid === 1;
-                                            return !isPaid;
+                                            const isInvoiced =
+                                              svc.vendor_invoice_id != null;
+                                            return !isPaid && !isInvoiced;
                                           });
-                                        if (unpaidSvcs.length === 0)
+                                        if (uninvoicedSvcs.length === 0)
                                           return null;
                                         return {
                                           ...order,
-                                          services: unpaidSvcs,
+                                          services: uninvoicedSvcs,
                                         };
                                       })
                                       .filter(
@@ -2609,44 +2970,296 @@ const Page = () => {
                                         ordPage * 10,
                                       );
 
+                                    const vendorPendingLookupSummary =
+                                      vendorPendingItemsMap.get(vg.vendorId);
+                                    const countedServiceUuids = new Set<string>();
+                                    let completedServicesTotal = 0;
+                                    let uncompletedServicesTotal = 0;
+                                    let completedTravelTotal = 0;
+                                    let uncompletedTravelTotal = 0;
+                                    let completedTravelKm = 0;
+                                    let uncompletedTravelKm = 0;
+                                    let failedTravelCount = 0;
+
+                                    vg.orders.forEach((ord) => {
+                                      const orderHasCompletedUnpaidSvc = ord.services.some((s) => {
+                                        const isPaid =
+                                          s.vendor_payment != null ||
+                                          s.vendor_paid === true ||
+                                          s.vendor_paid === 1;
+                                        const isInvoiced = s.vendor_invoice_id != null;
+                                        const isCompleted =
+                                          s.is_completed === true ||
+                                          s.is_completed === 1;
+                                        return !isPaid && !isInvoiced && isCompleted;
+                                      });
+
+                                      ord.services.forEach((svc) => {
+                                        const isPaidSvc =
+                                          svc.vendor_payment != null ||
+                                          svc.vendor_paid === true ||
+                                          svc.vendor_paid === 1;
+                                        const isInvoicedSvc = svc.vendor_invoice_id != null;
+                                        if (isPaidSvc || isInvoicedSvc) return;
+                                        if (svc.uuid) countedServiceUuids.add(svc.uuid);
+                                        const isCompletedSvc =
+                                          svc.is_completed === true ||
+                                          svc.is_completed === 1;
+                                        const pItem = svc.uuid
+                                          ? vendorPendingLookupSummary?.get(svc.uuid)
+                                          : undefined;
+                                        const svcAmt =
+                                          pItem?.vendor_pay_amount !== undefined
+                                            ? Number(pItem.vendor_pay_amount)
+                                            : Number(svc.amount ?? 0);
+                                        if (isCompletedSvc) {
+                                          completedServicesTotal += svcAmt;
+                                        } else {
+                                          uncompletedServicesTotal += svcAmt;
+                                        }
+
+                                        const tc = travelCosts.get(
+                                          `${ord.orderId}-${svc.uuid ?? ""}`,
+                                        );
+                                        if (tc) {
+                                          const tcAmt = Number(tc.travelCost || 0);
+                                          const tcKm = Number(tc.distance || 0);
+                                          if (orderHasCompletedUnpaidSvc) {
+                                            completedTravelTotal += tcAmt;
+                                            completedTravelKm += tcKm;
+                                          } else {
+                                            uncompletedTravelTotal += tcAmt;
+                                            uncompletedTravelKm += tcKm;
+                                          }
+                                          if (tc.error) failedTravelCount++;
+                                        }
+                                      });
+                                    });
+
+                                    // Include any uninvoiced order_services from backend that lacked a slot
+                                    // (or were skipped due to duplicate service_id on the same order)
+                                    if (vendorPendingLookupSummary) {
+                                      vendorPendingLookupSummary.forEach((pItem, svcUuid) => {
+                                        if (countedServiceUuids.has(svcUuid)) return;
+                                        const svcMeta = pItem.service as any;
+                                        if (
+                                          svcMeta?.vendor_paid === true ||
+                                          svcMeta?.vendor_paid === 1 ||
+                                          svcMeta?.vendor_invoice_id != null
+                                        ) {
+                                          return;
+                                        }
+                                        const svcAmt = Number(pItem.vendor_pay_amount ?? 0);
+                                        if (svcAmt <= 0) return;
+                                        const isCompletedSvc =
+                                          svcMeta?.is_completed === true ||
+                                          svcMeta?.is_completed === 1;
+                                        if (isCompletedSvc) {
+                                          completedServicesTotal += svcAmt;
+                                        } else {
+                                          uncompletedServicesTotal += svcAmt;
+                                        }
+                                      });
+                                    }
+                                    const rawExpectedTravelTotal =
+                                      completedTravelTotal + uncompletedTravelTotal;
+                                    const rawExpectedTravelKm =
+                                      completedTravelKm + uncompletedTravelKm;
+                                    const hasCompletedUninvoicedSvc =
+                                      completedServicesTotal > 0;
+                                    const exactCompletedTravel =
+                                      completedTravelTotals.get(vg.vendorId);
+                                    if (!hasCompletedUninvoicedSvc) {
+                                      completedTravelTotal = 0;
+                                      completedTravelKm = 0;
+                                    } else if (exactCompletedTravel) {
+                                      completedTravelTotal = exactCompletedTravel.cost;
+                                      completedTravelKm = exactCompletedTravel.km;
+                                      uncompletedTravelTotal = Math.max(
+                                        0,
+                                        parseFloat(
+                                          (rawExpectedTravelTotal - completedTravelTotal).toFixed(2),
+                                        ),
+                                      );
+                                      uncompletedTravelKm = Math.max(
+                                        0,
+                                        parseFloat(
+                                          (rawExpectedTravelKm - completedTravelKm).toFixed(2),
+                                        ),
+                                      );
+                                    }
+                                    const expectedServicesTotal =
+                                      completedServicesTotal + uncompletedServicesTotal;
+                                    const expectedTravelTotal =
+                                      completedTravelTotal + uncompletedTravelTotal;
+                                    const expectedTravelKm =
+                                      completedTravelKm + uncompletedTravelKm;
+                                    const completedGrandTotal =
+                                      completedServicesTotal + completedTravelTotal;
+                                    const uncompletedGrandTotal =
+                                      uncompletedServicesTotal + uncompletedTravelTotal;
+                                    const expectedGrandTotal =
+                                      expectedServicesTotal + expectedTravelTotal;
+
                                     return (
                                       <div>
-                                        <div className="flex items-center justify-between mb-4">
-                                          <h4 className="text-sm font-bold text-gray-700 uppercase tracking-wide">
-                                            Orders & Services{" "}
-                                            {showAll
-                                              ? "(All)"
-                                              : "(Unpaid Only)"}
-                                          </h4>
-                                          <Button
-                                            size="sm"
-                                            onClick={() => {
-                                              setShowAllServicesVendors(
-                                                (prev) => {
-                                                  const next = new Set(prev);
-                                                  if (next.has(vg.vendorId))
-                                                    next.delete(vg.vendorId);
-                                                  else next.add(vg.vendorId);
-                                                  return next;
-                                                },
-                                              );
-                                              setVendorOrderPageMap((prev) =>
-                                                new Map(prev).set(
+                                        {/* Compact Expected Unpaid Summary */}
+                                        <div className="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                          <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 shadow-sm">
+                                            <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">
+                                              Expected Service Total
+                                            </p>
+                                            <p className="text-lg font-bold text-gray-900 mt-0.5">
+                                              ${expectedServicesTotal.toFixed(2)}
+                                            </p>
+                                            <div className="mt-1.5 pt-1.5 border-t border-gray-100 space-y-0.5 text-[11px]">
+                                              <div className="flex items-center justify-between text-teal-700">
+                                                <span>Completed</span>
+                                                <span className="font-medium">${completedServicesTotal.toFixed(2)}</span>
+                                              </div>
+                                              <div className="flex items-center justify-between text-gray-500">
+                                                <span>Uncompleted</span>
+                                                <span className="font-medium">${uncompletedServicesTotal.toFixed(2)}</span>
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <div className="bg-white border border-orange-200 rounded-lg px-4 py-3 shadow-sm">
+                                            <p className="text-[11px] font-medium text-orange-600 uppercase tracking-wide">
+                                              Expected Travel Total ({expectedTravelKm.toFixed(2)} km)
+                                            </p>
+                                            <p className="text-lg font-bold text-orange-700 mt-0.5">
+                                              ${expectedTravelTotal.toFixed(2)}
+                                            </p>
+                                            <div className="mt-1.5 pt-1.5 border-t border-orange-100 space-y-0.5 text-[11px]">
+                                              <div className="flex items-center justify-between text-teal-700">
+                                                <span>Completed ({completedTravelKm.toFixed(2)} km)</span>
+                                                <span className="font-medium">${completedTravelTotal.toFixed(2)}</span>
+                                              </div>
+                                              <div className="flex items-center justify-between text-gray-500">
+                                                <span>Uncompleted ({uncompletedTravelKm.toFixed(2)} km)</span>
+                                                <span className="font-medium">${uncompletedTravelTotal.toFixed(2)}</span>
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <div className="bg-white border border-blue-200 rounded-lg px-4 py-3 shadow-sm flex flex-col justify-between gap-2">
+                                            <div className="flex items-start justify-between gap-2">
+                                              <div>
+                                                <p className="text-[11px] font-medium text-blue-600 uppercase tracking-wide">
+                                                  Expected Total
+                                                </p>
+                                                <p className="text-lg font-bold text-blue-800 mt-0.5">
+                                                  ${expectedGrandTotal.toFixed(2)}
+                                                </p>
+                                              </div>
+                                              <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                disabled={loadingTravelCosts.has(vg.vendorId)}
+                                                onClick={() =>
+                                                  fetchVendorLocationAndCalculateTravelCosts(
+                                                    vg.vendorId,
+                                                    vg.vendor.uuid,
+                                                    vg.orders,
+                                                    true,
+                                                  )
+                                                }
+                                                className="h-8 px-2.5 text-xs gap-1.5 cursor-pointer shrink-0"
+                                                title="Recalculate travel for this vendor"
+                                              >
+                                                <RefreshCw
+                                                  className={`h-3.5 w-3.5 ${
+                                                    loadingTravelCosts.has(vg.vendorId)
+                                                      ? "animate-spin"
+                                                      : ""
+                                                  }`}
+                                                />
+                                              Recalculate
+                                              </Button>
+                                            </div>
+                                            <div className="mt-1 pt-1.5 border-t border-blue-100 space-y-0.5 text-[11px]">
+                                              <div className="flex items-center justify-between text-teal-700">
+                                                <span>Completed</span>
+                                                <span className="font-medium">${completedGrandTotal.toFixed(2)}</span>
+                                              </div>
+                                              <div className="flex items-center justify-between text-gray-500">
+                                                <span>Uncompleted</span>
+                                                <span className="font-medium">${uncompletedGrandTotal.toFixed(2)}</span>
+                                              </div>
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        {failedTravelCount > 0 && !loadingTravelCosts.has(vg.vendorId) && (
+                                          <div className="mb-4 px-4 py-2.5 bg-red-50 border border-red-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-red-700">
+                                            <span>
+                                              Travel calculation could not be completed for{" "}
+                                              <strong>{failedTravelCount}</strong> stop(s). Click Recalculate to retry.
+                                            </span>
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              onClick={() =>
+                                                fetchVendorLocationAndCalculateTravelCosts(
                                                   vg.vendorId,
-                                                  1,
-                                                ),
-                                              );
-                                            }}
-                                            className="text-xs h-8 text-white font-medium px-3 rounded-md hover:brightness-110 shadow-sm border-none transition-all cursor-pointer"
-                                            style={{
-                                              backgroundColor:
-                                                roleSettings.pageTabColor,
-                                            }}
+                                                  vg.vendor.uuid,
+                                                  vg.orders,
+                                                  true,
+                                                )
+                                              }
+                                              className="h-7 px-2.5 text-xs border-red-300 text-red-700 hover:bg-red-100 gap-1 cursor-pointer"
+                                            >
+                                              <RefreshCw className="h-3 w-3" />
+                                              Retry
+                                            </Button>
+                                          </div>
+                                        )}
+
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                                          <div>
+                                            <h4 className="text-sm font-bold text-gray-700 uppercase tracking-wide">
+                                              Orders & Services{" "}
+                                              {showAll
+                                                ? "(All: Uninvoiced, Invoiced & Paid)"
+                                                : "(Uninvoiced & Unpaid Only)"}
+                                            </h4>
+                                            <p className="text-xs text-gray-500 mt-0.5">
+                                              {showAll
+                                                ? "Showing all services including ones already added to an invoice or paid."
+                                                : "Showing only services that have not been invoiced or paid yet."}
+                                            </p>
+                                          </div>
+                                          <label
+                                            htmlFor={`show-all-services-${vg.vendorId}`}
+                                            className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-md px-3 py-2 cursor-pointer select-none hover:bg-gray-50 shrink-0"
                                           >
-                                            {showAll
-                                              ? "Show Unpaid Only"
-                                              : "Show All Services"}
-                                          </Button>
+                                            <input
+                                              id={`show-all-services-${vg.vendorId}`}
+                                              type="checkbox"
+                                              checked={showAll}
+                                              onChange={() => {
+                                                setShowAllServicesVendors(
+                                                  (prev) => {
+                                                    const next = new Set(prev);
+                                                    if (next.has(vg.vendorId))
+                                                      next.delete(vg.vendorId);
+                                                    else next.add(vg.vendorId);
+                                                    return next;
+                                                  },
+                                                );
+                                                setVendorOrderPageMap((prev) =>
+                                                  new Map(prev).set(
+                                                    vg.vendorId,
+                                                    1,
+                                                  ),
+                                                );
+                                              }}
+                                              className="h-4 w-4 rounded border-gray-300 cursor-pointer accent-current"
+                                              style={{ accentColor: roleSettings.pageTabColor }}
+                                            />
+                                            <span>Include invoiced &amp; paid services</span>
+                                          </label>
                                         </div>
 
                                         {loadingTravelCosts.has(vg.vendorId) ? (
@@ -2662,7 +3275,7 @@ const Page = () => {
                                           <p className="text-sm text-gray-400 italic py-2">
                                             {showAll
                                               ? "No orders found."
-                                              : "No unpaid orders. All services are paid! Click 'Show All Services' to view paid orders."}
+                                              : "No uninvoiced services remaining. Check \"Include invoiced & paid services\" to view invoiced or paid orders."}
                                           </p>
                                         ) : (
                                           <>
@@ -2742,6 +3355,36 @@ const Page = () => {
                                                         </span>
                                                       </div>
                                                       <div className="flex items-center gap-2 text-gray-400">
+                                                        <Button
+                                                          type="button"
+                                                          variant="ghost"
+                                                          size="sm"
+                                                          disabled={
+                                                            loadingTravelCosts.has(vg.vendorId) ||
+                                                            recalculatingOrderIds.has(order.orderId)
+                                                          }
+                                                          onClick={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            recalculateOrderTravelAndCost(
+                                                              vg.vendorId,
+                                                              vg.vendor.uuid,
+                                                              vg.orders,
+                                                              order.orderId,
+                                                            );
+                                                          }}
+                                                          className="h-7 px-2 text-xs text-gray-500 hover:text-gray-800 gap-1 cursor-pointer"
+                                                          title={`Recalculate Order #${order.orderId} travel & cost`}
+                                                        >
+                                                          <RefreshCw
+                                                            className={`h-3.5 w-3.5 ${
+                                                              recalculatingOrderIds.has(order.orderId)
+                                                                ? "animate-spin"
+                                                                : ""
+                                                            }`}
+                                                          />
+                                                          <span className="hidden sm:inline">Recalculate</span>
+                                                        </Button>
                                                         <span className="group-open:hidden">
                                                           <ChevronDown className="h-4 w-4" />
                                                         </span>
@@ -3015,12 +3658,22 @@ const Page = () => {
                                                                           Travel
                                                                         </span>
                                                                         <span className="text-gray-400 italic">
-                                                                          Travel
-                                                                          not
-                                                                          required
-                                                                          for
-                                                                          this
-                                                                          service
+                                                                          {isPaid
+                                                                            ? "Already paid"
+                                                                            : !svc.is_travel_required
+                                                                              ? "Travel not required for this service"
+                                                                              : svcTravel.fromAddress ===
+                                                                                  "Home (Commute not paid)"
+                                                                                ? "First stop of the day (home commute excluded)"
+                                                                                : svcTravel.distance === 0 &&
+                                                                                    svcTravel.fromAddress &&
+                                                                                    svcTravel.toAddress &&
+                                                                                    isSamePropertyAddress(
+                                                                                      svcTravel.fromAddress,
+                                                                                      svcTravel.toAddress,
+                                                                                    )
+                                                                                  ? "Same property as previous stop"
+                                                                                  : "No travel cost ($0.00)"}
                                                                         </span>
                                                                       </>
                                                                     )}
@@ -3367,9 +4020,18 @@ const Page = () => {
                               );
                               setIsViewModalOpen(false);
                             }}
-                            className="h-8 px-3 text-xs font-semibold gap-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-[6px] shadow-sm transition-all cursor-pointer"
+                            disabled={payingInvoiceUuid === viewingInvoice.uuid}
+                            className="h-8 px-3 text-xs font-semibold gap-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-[6px] shadow-sm transition-all cursor-pointer"
                           >
-                            <CreditCard className="w-3.5 h-3.5 inline-block" /> Stripe
+                            {payingInvoiceUuid === viewingInvoice.uuid ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin inline-block" /> Paying...
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="w-3.5 h-3.5 inline-block" /> Pay Vendor
+                              </>
+                            )}
                           </Button>
                           <Button
                             variant="outline"

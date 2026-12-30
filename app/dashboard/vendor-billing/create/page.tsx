@@ -11,7 +11,14 @@ import { useWhiteLabel } from "@/app/context/Whitelabel";
 import { useAppContext } from "@/app/context/AppContext";
 import { CreateInvoice } from "../../invoice/invoice_api";
 import InvoiceDocument from "../../invoice/components/InvoiceDocument";
-import { batchCalculateTravelCosts, buildTripChainLegs, calculateTravelCostFromBatch } from "@/lib/batchTravelCalculator";
+import {
+    batchCalculateTravelCosts,
+    buildDailyTravelLegs,
+    calculateTravelCostFromBatch,
+    resolveVendorTravelMode,
+} from "@/lib/batchTravelCalculator";
+import { buildFullAddress, buildVendorHomeAddress } from "@/lib/travelTimeEngine";
+import { GetTourSettings } from "@/app/dashboard/global-settings/global-settings";
 import { getTaxRateByLocation } from "@/lib/taxCalculator";
 
 
@@ -79,11 +86,14 @@ const CreateVendorInvoicePage = () => {
         const token = localStorage.getItem("token") || "";
 
         try {
-            // Fetch ALL orders and vendor details (for settings)
-            const [ordersRes, vendorDetailsRes] = await Promise.all([
+            // Fetch ALL orders, vendor details, and org portal settings
+            const [ordersRes, vendorDetailsRes, tourSettingsRes] = await Promise.all([
                 Get(token),
-                GetOne(uuid)
+                GetOne(uuid),
+                GetTourSettings().catch(() => null),
             ]);
+            const orgOnlyBetweenAppointments =
+                tourSettingsRes?.data?.portal_settings?.only_pay_travel_between_appointments ?? true;
 
             const orders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
             const vendorDetails = vendorDetailsRes?.data;
@@ -148,8 +158,7 @@ const CreateVendorInvoicePage = () => {
             setVendorTaxInfo(taxInfo);
             
             const paymentPerKm = Number(vendorDetails?.settings?.payment_per_km ?? 0);
-            const startLocation = vendorDetails?.addresses?.find((a: any) => a.type === 'start_location');
-            const startLocationAddress = startLocation ? `${startLocation.address_line_1}, ${startLocation.city}, ${startLocation.country}` : "";
+            const startLocationAddress = buildVendorHomeAddress(vendorDetails);
 
             // Build vendor price map
             const vendorPriceLookup: Record<string, number> = {};
@@ -176,10 +185,16 @@ const CreateVendorInvoicePage = () => {
                 // Group slots by service
                 const serviceIds = Array.from(new Set(vendorSlots.map((s: any) => s.service_id)));
                 
+                const isCompletedUnpaid = (s: any) =>
+                    (s.is_completed === true || s.is_completed === 1) &&
+                    !s.vendor_payment &&
+                    s.vendor_paid !== true &&
+                    s.vendor_paid !== 1;
+
                 serviceIds.forEach((sid) => {
                     const svcRecord = order.services?.find((s: any) => 
                         (String(s.service_id) === String(sid) || s.service?.id === Number(sid)) &&
-                        !s.vendor_payment
+                        isCompletedUnpaid(s)
                     );
                     
                     if (!svcRecord) return;
@@ -210,83 +225,89 @@ const CreateVendorInvoicePage = () => {
                     });
                 });
 
-                // If any of the services in this order for this vendor are unpaid, include for travel
-                const hasUnpaidServiceForVendor = order.services?.some((s: any) => 
+                // Only include travel for orders that have completed & unpaid services for this vendor
+                const hasCompletedUnpaidServiceForVendor = order.services?.some((s: any) => 
                     vendorSlots.some((slot: any) => String(slot.service_id) === String(s.service_id)) && 
-                    !s.vendor_payment
+                    isCompletedUnpaid(s)
                 );
 
-                if (vendorSlots.length > 0 && hasUnpaidServiceForVendor) {
+                if (vendorSlots.length > 0 && hasCompletedUnpaidServiceForVendor) {
+                    const fullOrderAddress = buildFullAddress({
+                        address:
+                            order.property_address ||
+                            order.property?.property_address ||
+                            order.property?.address ||
+                            "",
+                        location:
+                            order.property_location ||
+                            order.property?.property_location ||
+                            "",
+                        city: order.property?.city,
+                        province:
+                            order.property?.province || order.property?.state,
+                        country: order.property?.country,
+                    });
                     ordersToCalculateTravel.push({
                         id: order.id,
-                        address: order.property_address,
+                        address: fullOrderAddress,
                         location: order.property_location,
                         slots: vendorSlots,
                         hasTravelRequiredService: order.services?.some((s: any) => 
                             vendorSlots.some((slot: any) => String(slot.service_id) === String(s.service_id)) && 
                             (s.service?.is_travel_required || s.is_travel_required) &&
-                            !s.vendor_payment
+                            isCompletedUnpaid(s)
                         )
                     });
                 }
             });
 
-            // Calculate Travel Costs - BATCHED VERSION (1 API call instead of N)
+            // Calculate Travel Costs using shared day-wise chain (NO last-booking-to-home leg)
             const travelItems: any[] = [];
             let totalTravelCost = 0;
             let totalKm = 0;
             const travelFailures: string[] = [];
 
-            if (startLocationAddress && paymentPerKm > 0 && ordersToCalculateTravel.length > 0) {
-                // Group by date
-                const ordersByDate = new Map<string, any[]>();
-                ordersToCalculateTravel.forEach(o => {
-                    const date = o.slots[0].date;
-                    if (!ordersByDate.has(date)) ordersByDate.set(date, []);
-                    ordersByDate.get(date)?.push(o);
+            if (paymentPerKm > 0 && ordersToCalculateTravel.length > 0) {
+                const isBetweenAppointments = resolveVendorTravelMode(
+                    vendorDetails?.settings?.travel_pay_mode,
+                    orgOnlyBetweenAppointments,
+                );
+
+                const travelStops = ordersToCalculateTravel
+                    .filter((o) => o.hasTravelRequiredService && o.address)
+                    .map((o) => ({
+                        id: o.id,
+                        address: o.address,
+                        date: o.slots[0]?.date || "",
+                        startTime: o.slots[0]?.start_time || "08:00",
+                    }));
+
+                const { legs: tripLegs } = buildDailyTravelLegs(travelStops, {
+                    startLocationAddress,
+                    isBetweenAppointments,
                 });
 
-                for (const [date, dailyOrders] of Array.from(ordersByDate.entries())) {
-                    dailyOrders.sort((a, b) => (a.slots[0].start_time || "").localeCompare(b.slots[0].start_time || ""));
-                    
-                    // Get orders with travel required
-                    const travelOrders = dailyOrders.filter(o => o.hasTravelRequiredService);
-                    if (travelOrders.length === 0) continue;
-
-                    // Log route sequence for audit trail
-                    const routeSequence = travelOrders.map(o => `#${o.id}`).join(" → ");
-                    console.log(`🚗 Travel route for ${date}:`, `Start → ${routeSequence} → Start`);
-
-                    // Build trip chain: [Vendor, Job1, Job2, Job3]
-                    const orderAddresses = travelOrders.map(o => o.address);
-                    const tripLegs = buildTripChainLegs(startLocationAddress, orderAddresses);
-
-                    console.log(`📍 Batching ${tripLegs.length} legs in 1 Google Maps API call...`);
-
+                if (tripLegs.length > 0) {
+                    console.log(`📍 [Create Invoice] Batching ${tripLegs.length} daily legs (betweenAppointments=${isBetweenAppointments})...`);
                     try {
-                        // SINGLE BATCH CALL for all legs on this day!
                         const batchResult = await batchCalculateTravelCosts(tripLegs);
-
                         if (batchResult.status === "OK" || batchResult.status === "PARTIAL_FAILURE") {
                             const costInfo = calculateTravelCostFromBatch(batchResult, paymentPerKm);
-                            totalKm += costInfo.distance;
-                            totalTravelCost += costInfo.cost;
+                            totalKm = costInfo.distance;
+                            totalTravelCost = costInfo.cost;
 
                             if (batchResult.failedLegs.length > 0) {
                                 const failedAddrs = batchResult.failedLegs
-                                    .map(fl => `${fl.from.substring(0, 30)}... to ${fl.to.substring(0, 30)}...`)
+                                    .map((fl) => `${fl.from.substring(0, 30)}... to ${fl.to.substring(0, 30)}...`)
                                     .join("; ");
-                                travelFailures.push(`${date}: ${failedAddrs}`);
-                                console.warn(`⚠️ ${batchResult.failedLegs.length} legs failed on ${date}`);
+                                travelFailures.push(failedAddrs);
                             }
                         } else {
-                            // Total failure for this day
-                            console.error(`❌ Travel calculation failed completely for ${date}`);
-                            travelFailures.push(`${date}: All legs failed - ${batchResult.failedLegs[0]?.status || 'unknown error'}`);
+                            travelFailures.push(`All legs failed - ${batchResult.failedLegs[0]?.status || "unknown error"}`);
                         }
                     } catch (e) {
-                        console.error(`❌ Exception calculating travel for ${date}:`, e);
-                        travelFailures.push(`${date}: Exception occurred`);
+                        console.error("❌ Exception calculating travel:", e);
+                        travelFailures.push("Exception occurred");
                     }
                 }
 
@@ -300,13 +321,14 @@ const CreateVendorInvoicePage = () => {
                         quantity: 1,
                         unit_price: totalTravelCost.toFixed(2),
                         amount: totalTravelCost.toFixed(2),
+                        type: 'travel',
                         hasWarnings: travelFailures.length > 0,
                         warnings: travelFailures
                     });
                 }
 
                 if (travelFailures.length > 0) {
-                    toast.warning(`Travel calculation: ${travelFailures.length} issues detected. Please review.`);
+                    toast.warning(`Travel calculation could not be completed for ${travelFailures.length} issue(s). Please retry.`);
                 }
             }
 
