@@ -10,6 +10,7 @@ import {
 import { Printer, Download, Loader2, Edit2, Save, X, RotateCcw, CreditCard, Check, RefreshCw, Calendar, Trash2 } from 'lucide-react'
 import InvoiceDocument from './InvoiceDocument'
 import { UpdateInvoice, DownloadInvoice } from '../invoice_api'
+import { ResyncInvoiceToQb } from '@/app/dashboard/global-settings/qb-sync-logs'
 import RefundModal from './RefundModal'
 import DeleteInvoiceModal from './DeleteInvoiceModal'
 import {
@@ -46,6 +47,7 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
     const [isRefundModalOpen, setIsRefundModalOpen] = useState(false)
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
     const [downloading, setDownloading] = useState(false)
+    const [resyncingQb, setResyncingQb] = useState(false)
     const [pendingFeeModal, setPendingFeeModal] = useState<{
         pendingFees: PendingFeeInvoiceItem[];
         message?: string;
@@ -386,6 +388,28 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
         setIsRefundModalOpen(true)
     }
 
+    const handleResyncQb = async () => {
+        if (!invoice?.uuid) return;
+        setResyncingQb(true);
+        try {
+            const res = await ResyncInvoiceToQb(invoice.uuid);
+            if (res.success) {
+                toast.success(res.message || 'Invoice synced with QuickBooks successfully.');
+                setInvoice((prev: any) => prev ? {
+                    ...prev,
+                    quickbooks_invoice_id: res.data?.quickbooks_invoice_id ?? prev.quickbooks_invoice_id,
+                    quickbooks_synced_at: res.data?.quickbooks_synced_at ?? prev.quickbooks_synced_at,
+                } : prev);
+            } else {
+                toast.error(res.message || 'QuickBooks sync failed.');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.message || 'Failed to sync invoice with QuickBooks.');
+        } finally {
+            setResyncingQb(false);
+        }
+    }
+
     const recalulateTotals = (items: any[], taxRate: number) => {
         const subtotal = items.reduce((acc, item) => acc + (parseFloat(item.quantity) * parseFloat(item.unit_price) || 0), 0)
         const taxAmount = subtotal * (taxRate / 100)
@@ -478,6 +502,11 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                                     </span>
                                 )
                             )}
+                            {invoice && !loading && invoice.quickbooks_invoice_id && (
+                                <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-green-100 text-green-800 uppercase border border-green-300 whitespace-nowrap">
+                                    QB Synced #{invoice.quickbooks_invoice_id}
+                                </span>
+                            )}
                         </DialogTitle>
                     </div>
                     <div className="flex gap-2 flex-wrap items-center justify-end w-full">
@@ -548,6 +577,20 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                                                 className="text-red-600 border-red-500 hover:bg-red-600 hover:text-white hover:border-red-600 flex items-center gap-1 font-semibold shadow-sm"
                                             >
                                                 <Trash2 className="h-4 w-4 mr-1" /> Delete
+                                            </Button>
+                                        )}
+                                        {role === 'admin' &&
+                                            (['paid', 'partially_paid', 'partial_paid', 'partially_refunded', 'partial_refunded'].includes((invoice.status || '').toLowerCase()) ||
+                                                parseFloat(invoice.paid_amount || '0') > 0) && (
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={handleResyncQb}
+                                                disabled={resyncingQb}
+                                                className="border-emerald-600 text-emerald-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 flex items-center gap-1.5 shadow-sm"
+                                            >
+                                                <RefreshCw className={`h-4 w-4 ${resyncingQb ? 'animate-spin' : ''}`} />
+                                                {invoice.quickbooks_invoice_id ? 'Re-sync QB' : 'Sync to QB'}
                                             </Button>
                                         )}
                                         <Button variant="outline" size="sm" disabled={downloading} onClick={handleDownload} className="border-gray-300 text-gray-700 hover:bg-gray-700 hover:text-white hover:border-gray-700 flex items-center gap-2 shadow-sm">

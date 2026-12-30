@@ -54,16 +54,69 @@ const DEFAULT_THROTTLE: AnnouncementSettings = {
     timezone: 'America/Vancouver',
 };
 
+const FALLBACK_TAGS: { tag: string; label: string; group: string }[] = [
+    { tag: '{{first_name}}', label: 'First Name', group: 'Recipient' },
+    { tag: '{{last_name}}', label: 'Last Name', group: 'Recipient' },
+    { tag: '{{full_name}}', label: 'Full Name', group: 'Recipient' },
+    { tag: '{{email}}', label: 'Email Address', group: 'Recipient' },
+    { tag: '{{company_name}}', label: 'Company / Brokerage', group: 'Recipient' },
+    { tag: '{{organization_name}}', label: 'Organization Name', group: 'Portal' },
+    { tag: '{{portal_login_url}}', label: 'Portal Login URL', group: 'Links' },
+    { tag: '{{setup_password_url}}', label: '1-Click Setup Password URL', group: 'Links' },
+    { tag: '{{support_email}}', label: 'Support Email', group: 'Portal' },
+    {
+        tag: '{{#if requires_password_setup}}Click here to set your password: {{setup_password_url}}{{else}}Sign in with your existing password at {{portal_login_url}}{{/if}}',
+        label: 'Conditional: Setup vs Existing Password',
+        group: 'Logic',
+    },
+];
+
+const FALLBACK_TEMPLATES: Record<AnnouncementAudience, { subject: string; content: string }> = {
+    agents: {
+        subject: 'Welcome to the New {{organization_name}} Portal!',
+        content: `<h2 style="margin:0 0 12px 0;font-size:22px;color:#111827;">Hi {{first_name}}, our new booking portal is live!</h2>
+<p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#374151;">We&rsquo;re excited to welcome you to the upgraded <strong>{{organization_name}}</strong> platform! Your account, branding, and upcoming bookings are ready to go &mdash; faster ordering, cleaner tour delivery, and easier invoice tracking all in one place.</p>
+<p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#374151;">{{#if requires_password_setup}}To access your account for the first time, click below to create your password:<br><br><a href="{{setup_password_url}}" style="display:inline-block;padding:12px 22px;background:#2563EB;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">Set Your Password &amp; Sign In</a>{{else}}Sign in right away using your <strong>existing password</strong> and email (<strong>{{email}}</strong>):<br><br><a href="{{portal_login_url}}" style="display:inline-block;padding:12px 22px;background:#2563EB;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">Open the New Portal</a>{{/if}}</p>
+<div style="margin:18px 0;padding:14px 16px;background:#F3F4F6;border-radius:8px;font-size:14px;line-height:1.6;color:#374151;">
+  <strong>What&rsquo;s waiting for you:</strong>
+  <ul style="margin:8px 0 0 18px;padding:0;">
+    <li>Book new shoots in seconds with live availability.</li>
+    <li>Track your upcoming and in-flight orders effortlessly.</li>
+    <li>Download media and manage invoices directly from your dashboard.</li>
+  </ul>
+</div>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#4B5563;">Need a hand getting started? Just reply to this email or reach us at <a href="mailto:{{support_email}}">{{support_email}}</a>.</p>
+<p style="margin:16px 0 0 0;font-size:14px;color:#111827;">Warm regards,<br><strong>{{organization_name}}</strong></p>`,
+    },
+    vendors: {
+        subject: 'Welcome to the New {{organization_name}} Vendor Portal!',
+        content: `<h2 style="margin:0 0 12px 0;font-size:22px;color:#111827;">Hi {{first_name}}, we&rsquo;re live on our new portal!</h2>
+<p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#374151;">We have officially upgraded <strong>{{organization_name}}</strong> to our brand-new scheduling &amp; delivery platform. Your upcoming assignments, work hours, and profile have been moved over so you can hit the ground running.</p>
+<p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#374151;">{{#if requires_password_setup}}To access your account for the first time, please set your password using the secure 1-click link below:<br><br><a href="{{setup_password_url}}" style="display:inline-block;padding:12px 22px;background:#2563EB;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">Set Your Password &amp; Sign In</a>{{else}}You can sign in right away using your <strong>existing password</strong> and email (<strong>{{email}}</strong>):<br><br><a href="{{portal_login_url}}" style="display:inline-block;padding:12px 22px;background:#2563EB;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">Sign In to Vendor Portal</a>{{/if}}</p>
+<div style="margin:18px 0;padding:14px 16px;background:#F3F4F6;border-radius:8px;font-size:14px;line-height:1.6;color:#374151;">
+  <strong>Quick Day-1 Checklist:</strong>
+  <ul style="margin:8px 0 0 18px;padding:0;">
+    <li>Connect your Google Calendar so future bookings stay in sync.</li>
+    <li>Double-check your working hours and service area.</li>
+    <li>Review your upcoming assigned shoots.</li>
+  </ul>
+</div>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#4B5563;">If you have any trouble logging in, simply reply to this email or contact us at <a href="mailto:{{support_email}}">{{support_email}}</a>.</p>
+<p style="margin:16px 0 0 0;font-size:14px;color:#111827;">Thanks for being part of the team,<br><strong>{{organization_name}}</strong></p>`,
+    },
+};
+
 export default function LaunchAnnouncementTab({ orgId }: LaunchAnnouncementTabProps) {
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [meta, setMeta] = useState<AnnouncementTemplatesResponse | null>(null);
     const [audience, setAudience] = useState<AnnouncementAudience>('agents');
     const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
 
-    // Editable drafts keyed by audience
+    // Editable drafts keyed by audience (initialized with polished defaults so editor is never blank)
     const [drafts, setDrafts] = useState<Record<AnnouncementAudience, { subject: string; content: string }>>({
-        agents: { subject: '', content: '' },
-        vendors: { subject: '', content: '' },
+        agents: { ...FALLBACK_TEMPLATES.agents },
+        vendors: { ...FALLBACK_TEMPLATES.vendors },
     });
     const [editorKey, setEditorKey] = useState(0);
     const [textToInsert, setTextToInsert] = useState('');
@@ -98,37 +151,48 @@ export default function LaunchAnnouncementTab({ orgId }: LaunchAnnouncementTabPr
 
     const loadAll = useCallback(async () => {
         setLoading(true);
+        setLoadError(null);
         try {
-            const [tplRes, campRes] = await Promise.all([
+            const [tplResult, campResult] = await Promise.allSettled([
                 AnnouncementApi.getTemplates(orgId),
                 AnnouncementApi.listCampaigns(orgId),
             ]);
-            setMeta(tplRes);
-            setDrafts({
-                agents: {
-                    subject: tplRes.templates.agents.subject,
-                    content: tplRes.templates.agents.content,
-                },
-                vendors: {
-                    subject: tplRes.templates.vendors.subject,
-                    content: tplRes.templates.vendors.content,
-                },
-            });
-            setSettings({
-                ...DEFAULT_THROTTLE,
-                ...tplRes.default_settings,
-                portal_base_url: tplRes.organization.portal_url,
-            });
-            if (!replyTo && tplRes.organization.email) {
-                setReplyTo(tplRes.organization.email);
+
+            if (tplResult.status === 'fulfilled') {
+                const tplRes = tplResult.value;
+                setMeta(tplRes);
+                setDrafts({
+                    agents: {
+                        subject: tplRes.templates.agents.subject?.trim() || FALLBACK_TEMPLATES.agents.subject,
+                        content: tplRes.templates.agents.content?.trim() || FALLBACK_TEMPLATES.agents.content,
+                    },
+                    vendors: {
+                        subject: tplRes.templates.vendors.subject?.trim() || FALLBACK_TEMPLATES.vendors.subject,
+                        content: tplRes.templates.vendors.content?.trim() || FALLBACK_TEMPLATES.vendors.content,
+                    },
+                });
+                setSettings({
+                    ...DEFAULT_THROTTLE,
+                    ...tplRes.default_settings,
+                    portal_base_url: tplRes.organization.portal_url,
+                });
+                if (!replyTo && tplRes.organization.email) {
+                    setReplyTo(tplRes.organization.email);
+                }
+                setEditorKey((k) => k + 1);
+            } else {
+                const errMsg = tplResult.reason?.message || 'Failed to load launch announcement templates from server.';
+                setLoadError(errMsg);
+                toast.error(errMsg);
             }
-            setEditorKey((k) => k + 1);
-            setCampaigns(campRes);
-            if (!selectedCampaignUuid && campRes.length > 0) {
-                setSelectedCampaignUuid(campRes[0].uuid);
+
+            if (campResult.status === 'fulfilled') {
+                const campRes = campResult.value;
+                setCampaigns(campRes);
+                if (!selectedCampaignUuid && campRes.length > 0) {
+                    setSelectedCampaignUuid(campRes[0].uuid);
+                }
             }
-        } catch (err: any) {
-            toast.error(err.message || 'Failed to load launch announcement settings');
         } finally {
             setLoading(false);
         }
@@ -374,6 +438,21 @@ export default function LaunchAnnouncementTab({ orgId }: LaunchAnnouncementTabPr
 
     return (
         <div className="space-y-6">
+            {loadError && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                    <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                            <div className="font-semibold">Could not load saved template data from API — showing built-in defaults</div>
+                            <div className="text-[11px] text-amber-800">{loadError}</div>
+                        </div>
+                    </div>
+                    <Button variant="outline" size="sm" className="h-7 text-xs bg-white border-amber-300" onClick={loadAll}>
+                        <RefreshCw className="w-3 h-3 mr-1" /> Retry
+                    </Button>
+                </div>
+            )}
+
             {/* Section 1: Editable Template & Live Preview */}
             <div className="rounded-lg border bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
@@ -427,7 +506,7 @@ export default function LaunchAnnouncementTab({ orgId }: LaunchAnnouncementTabPr
                             placeholder="Welcome to the New BC Floor Plans Portal!"
                         />
                     </div>
-                    <div className="lg:col-span-4 flex items-center justify-end gap-2">
+                    <div className="lg:col-span-4 flex flex-wrap items-center justify-end gap-2">
                         <Button
                             variant={viewMode === 'edit' ? 'default' : 'outline'}
                             size="sm"
@@ -443,6 +522,23 @@ export default function LaunchAnnouncementTab({ orgId }: LaunchAnnouncementTabPr
                             onClick={handleOpenPreview}
                         >
                             <Eye className="w-3.5 h-3.5 mr-1.5" /> Live Preview
+                        </Button>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-9 text-xs"
+                            title={`Restore default ${audience} welcome template`}
+                            onClick={() => {
+                                if (!window.confirm(`Reset the ${audience} welcome email to the built-in default template?`)) return;
+                                setDrafts((prev) => ({
+                                    ...prev,
+                                    [audience]: { ...FALLBACK_TEMPLATES[audience] },
+                                }));
+                                setEditorKey((k) => k + 1);
+                                toast.info('Default template restored. Click Save to persist it.');
+                            }}
+                        >
+                            <RotateCcw className="w-3.5 h-3.5 mr-1.5" /> Reset
                         </Button>
                         <Button
                             variant="outline"
@@ -489,7 +585,7 @@ export default function LaunchAnnouncementTab({ orgId }: LaunchAnnouncementTabPr
                                 Click inside the editor, then click any tag below to insert it.
                             </p>
                             <div className="space-y-1.5">
-                                {(meta?.available_tags || []).map((t) => (
+                                {(meta?.available_tags?.length ? meta.available_tags : FALLBACK_TAGS).map((t) => (
                                     <button
                                         key={t.label}
                                         type="button"

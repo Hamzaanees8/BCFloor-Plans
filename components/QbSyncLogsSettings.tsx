@@ -2,14 +2,15 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { DataTable } from "@/components/DataTable";
 import { ColumnDef } from "@tanstack/react-table";
-import { RefreshCcw, Eye, RotateCcw } from "lucide-react";
+import { RefreshCcw, Eye, RotateCcw, Copy, Check, Loader2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAppContext } from "@/app/context/AppContext";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
-import { GetQbSyncLogs, QbSyncLog, RetryQbSyncLog } from "@/app/dashboard/global-settings/qb-sync-logs";
+import { GetQbSyncLog, GetQbSyncLogs, QbSyncLog, QbSyncLogDetail, RetryQbSyncLog } from "@/app/dashboard/global-settings/qb-sync-logs";
 import { DateTime } from "luxon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import {
     Select,
     SelectContent,
@@ -33,14 +34,21 @@ const QbSyncLogsSettings = () => {
     const [logs, setLogs] = useState<QbSyncLog[]>([]);
     const [loading, setLoading] = useState(true);
     const [statusFilter, setStatusFilter] = useState("all");
-    const [selectedLog, setSelectedLog] = useState<QbSyncLog | null>(null);
+    const [searchInput, setSearchInput] = useState("");
+    const [searchQuery, setSearchQuery] = useState("");
+    const [selectedLog, setSelectedLog] = useState<QbSyncLogDetail | null>(null);
     const [openDetails, setOpenDetails] = useState(false);
+    const [loadingDetail, setLoadingDetail] = useState(false);
+    const [copiedField, setCopiedField] = useState<'payload' | 'response' | null>(null);
     const [retrying, setRetrying] = useState<string | null>(null);
 
     const fetchLogs = useCallback(async () => {
         setLoading(true);
         try {
-            const res = await GetQbSyncLogs({ status: statusFilter === "all" ? undefined : statusFilter });
+            const res = await GetQbSyncLogs({
+                status: statusFilter === "all" ? undefined : statusFilter,
+                search: searchQuery.trim() || undefined,
+            });
             if (res.success && res.data) {
                 setLogs(res.data);
             } else {
@@ -52,25 +60,62 @@ const QbSyncLogsSettings = () => {
         } finally {
             setLoading(false);
         }
-    }, [statusFilter]);
+    }, [statusFilter, searchQuery]);
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setSearchQuery(searchInput);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [searchInput]);
 
     useEffect(() => {
         fetchLogs();
     }, [fetchLogs]);
 
-    const handleRetry = async (uuid: string) => {
+    const handleViewDetails = async (log: QbSyncLog) => {
+        setSelectedLog(log);
+        setOpenDetails(true);
+        setLoadingDetail(true);
+        setCopiedField(null);
+        try {
+            const res = await GetQbSyncLog(log.uuid);
+            if (res.success && res.data) {
+                setSelectedLog(res.data);
+            }
+        } catch (err) {
+            console.error(err);
+            toast.error("Failed to load full sync log details");
+        } finally {
+            setLoadingDetail(false);
+        }
+    };
+
+    const handleCopyJson = async (data: unknown, field: 'payload' | 'response') => {
+        try {
+            await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+            setCopiedField(field);
+            toast.success(field === 'payload' ? "Payload copied to clipboard" : "Response copied to clipboard");
+            setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 2000);
+        } catch (err) {
+            console.error(err);
+            toast.error("Failed to copy to clipboard");
+        }
+    };
+
+    const handleRetry = async (uuid: string, isResync = false) => {
         setRetrying(uuid);
         try {
             const res = await RetryQbSyncLog(uuid);
             if (res.success) {
-                toast.success("Retry initiated successfully");
+                toast.success(isResync ? "Re-sync completed successfully" : "Retry completed successfully");
                 fetchLogs();
             } else {
-                toast.error(res.message || "Failed to retry sync");
+                toast.error(res.message || (isResync ? "Failed to re-sync" : "Failed to retry sync"));
             }
         } catch (err) {
             console.error(err);
-            toast.error("Error occurred while retrying");
+            toast.error(isResync ? "Error occurred while re-syncing" : "Error occurred while retrying");
         } finally {
             setRetrying(null);
         }
@@ -157,10 +202,7 @@ const QbSyncLogsSettings = () => {
                             variant="ghost"
                             size="sm"
                             className="flex items-center gap-1 text-[#4290E9] hover:text-[#4290E9] hover:bg-blue-50 px-2"
-                            onClick={() => {
-                                setSelectedLog(log);
-                                setOpenDetails(true);
-                            }}
+                            onClick={() => handleViewDetails(log)}
                         >
                             <Eye className="w-4 h-4" />
                             View
@@ -171,11 +213,24 @@ const QbSyncLogsSettings = () => {
                                 variant="ghost"
                                 size="sm"
                                 className="flex items-center gap-1 text-orange-500 hover:text-orange-600 hover:bg-orange-50 px-2"
-                                onClick={() => handleRetry(log.uuid)}
+                                onClick={() => handleRetry(log.uuid, false)}
                                 disabled={retrying === log.uuid}
                             >
                                 <RotateCcw className={`w-4 h-4 ${retrying === log.uuid ? 'animate-spin' : ''}`} />
                                 Retry
+                            </Button>
+                        )}
+                        {log.status === 'success' && log.entity_type === 'invoice' && log.action !== 'refund' && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="flex items-center gap-1 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 px-2"
+                                onClick={() => handleRetry(log.uuid, true)}
+                                disabled={retrying === log.uuid}
+                            >
+                                <RefreshCcw className={`w-4 h-4 ${retrying === log.uuid ? 'animate-spin' : ''}`} />
+                                Re-sync
                             </Button>
                         )}
                     </div>
@@ -186,11 +241,11 @@ const QbSyncLogsSettings = () => {
 
     return (
         <div className="w-full flex-col flex rounded-lg">
-            <div className="flex items-center justify-between w-full pb-4 px-4 py-4" style={{ backgroundColor: `color-mix(in srgb, ${roleSettings.pageBg}, black 10%)` }}>
-                <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 w-full pb-4 px-4 py-4" style={{ backgroundColor: `color-mix(in srgb, ${roleSettings.pageBg}, black 10%)` }}>
+                <div className="flex flex-wrap items-center gap-3">
                     <p className={`text-[18px] font-semibold uppercase ${userType === "admin" ? "text-[#4290E9]" : "text-[#6BAE41]"}`}>QB SYNC LOGS</p>
                     <Select value={statusFilter} onValueChange={setStatusFilter}>
-                        <SelectTrigger className="w-[180px] bg-white border-none h-8 text-[#555]">
+                        <SelectTrigger className="w-[150px] bg-white border-none h-8 text-[#555]">
                             <SelectValue placeholder="Filter by status" />
                         </SelectTrigger>
                         <SelectContent>
@@ -200,6 +255,33 @@ const QbSyncLogsSettings = () => {
                             <SelectItem value="pending">Pending</SelectItem>
                         </SelectContent>
                     </Select>
+                    <div className="relative flex items-center">
+                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 pointer-events-none" />
+                        <Input
+                            value={searchInput}
+                            onChange={(e) => setSearchInput(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    setSearchQuery(searchInput);
+                                }
+                            }}
+                            placeholder="Search by Doc# or Entity ID..."
+                            className="w-[240px] bg-white border-none h-8 pl-8 pr-7 text-sm text-[#555]"
+                        />
+                        {searchInput && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSearchInput("");
+                                    setSearchQuery("");
+                                }}
+                                className="absolute right-2 text-gray-400 hover:text-gray-600"
+                                aria-label="Clear search"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        )}
+                    </div>
                 </div>
                 <div
                     onClick={fetchLogs}
@@ -221,7 +303,7 @@ const QbSyncLogsSettings = () => {
             </div>
 
             <Dialog open={openDetails} onOpenChange={setOpenDetails}>
-                <DialogContent className="sm:max-w-[500px]">
+                <DialogContent className="sm:max-w-[700px] max-h-[85vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle>Sync Log Details</DialogTitle>
                     </DialogHeader>
@@ -233,6 +315,20 @@ const QbSyncLogsSettings = () => {
                                 
                                 <div className="font-semibold text-gray-500">Entity ID:</div>
                                 <div className="break-all">{selectedLog.entity_id || "N/A"}</div>
+
+                                {selectedLog.qb_doc_number && (
+                                    <>
+                                        <div className="font-semibold text-gray-500">QB Doc #:</div>
+                                        <div className="break-all">{selectedLog.qb_doc_number}</div>
+                                    </>
+                                )}
+
+                                {selectedLog.qb_entity_id && (
+                                    <>
+                                        <div className="font-semibold text-gray-500">QB Entity ID:</div>
+                                        <div className="break-all">{selectedLog.qb_entity_id}</div>
+                                    </>
+                                )}
                                 
                                 <div className="font-semibold text-gray-500">Action:</div>
                                 <div>{selectedLog.action || "N/A"}</div>
@@ -253,6 +349,77 @@ const QbSyncLogsSettings = () => {
                                     <div className="text-sm bg-red-50 text-red-600 p-3 rounded border border-red-100 max-h-[150px] overflow-y-auto whitespace-pre-wrap break-words">
                                         {selectedLog.error_message}
                                     </div>
+                                </div>
+                            )}
+
+                            <div className="flex flex-col gap-1 mt-2">
+                                <div className="flex items-center justify-between">
+                                    <div className="font-semibold text-sm text-gray-500">QB Request Payload:</div>
+                                    {!loadingDetail && selectedLog.payload && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 px-2 text-xs gap-1"
+                                            onClick={() => handleCopyJson(selectedLog.payload, 'payload')}
+                                        >
+                                            {copiedField === 'payload' ? (
+                                                <>
+                                                    <Check className="w-3.5 h-3.5 text-green-600" />
+                                                    Copied
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Copy className="w-3.5 h-3.5" />
+                                                    Copy JSON
+                                                </>
+                                            )}
+                                        </Button>
+                                    )}
+                                </div>
+                                {loadingDetail ? (
+                                    <div className="flex items-center gap-2 text-sm text-gray-500 bg-gray-50 p-3 rounded border border-gray-200">
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        Loading payload...
+                                    </div>
+                                ) : selectedLog.payload ? (
+                                    <pre className="text-xs font-mono bg-slate-900 text-slate-100 p-3 rounded max-h-[260px] overflow-auto whitespace-pre-wrap break-all">
+                                        {JSON.stringify(selectedLog.payload, null, 2)}
+                                    </pre>
+                                ) : (
+                                    <div className="text-sm text-gray-500 bg-gray-50 p-3 rounded border border-gray-200 italic">
+                                        No payload recorded for this log entry.
+                                    </div>
+                                )}
+                            </div>
+
+                            {!loadingDetail && selectedLog.response && (
+                                <div className="flex flex-col gap-1 mt-2">
+                                    <div className="flex items-center justify-between">
+                                        <div className="font-semibold text-sm text-gray-500">QB Response:</div>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 px-2 text-xs gap-1"
+                                            onClick={() => handleCopyJson(selectedLog.response, 'response')}
+                                        >
+                                            {copiedField === 'response' ? (
+                                                <>
+                                                    <Check className="w-3.5 h-3.5 text-green-600" />
+                                                    Copied
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Copy className="w-3.5 h-3.5" />
+                                                    Copy JSON
+                                                </>
+                                            )}
+                                        </Button>
+                                    </div>
+                                    <pre className="text-xs font-mono bg-slate-900 text-slate-100 p-3 rounded max-h-[200px] overflow-auto whitespace-pre-wrap break-all">
+                                        {JSON.stringify(selectedLog.response, null, 2)}
+                                    </pre>
                                 </div>
                             )}
                         </div>
