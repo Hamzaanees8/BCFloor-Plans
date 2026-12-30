@@ -617,7 +617,12 @@ const VendorForm = () => {
 
       // Settings
       if (currentUser.settings) {
-        setPaymentPerKm(currentUser.settings.payment_per_km || 0);
+        const rawPaymentPerKm = currentUser.settings.payment_per_km;
+        setPaymentPerKm(
+          rawPaymentPerKm !== null && rawPaymentPerKm !== undefined && Number(rawPaymentPerKm) > 0
+            ? rawPaymentPerKm
+            : ""
+        );
         setEnableServiceArea(!!currentUser.settings.enable_service_area);
         setForceServiceArea(!!currentUser.settings.force_service_area);
         setInKilometers(!!currentUser.settings.is_kilometers);
@@ -1024,9 +1029,11 @@ const VendorForm = () => {
       validationErrors.sync_email = ["The selected sync email is invalid."];
     }
 
-    const paymentVal = Number(paymentPerKm);
-    if (paymentPerKm === "" || isNaN(paymentVal) || paymentVal < 0) {
-      validationErrors.payment_per_km = ["Payment per KM must be a positive number"];
+    if (paymentPerKm !== "" && paymentPerKm !== null && paymentPerKm !== undefined) {
+      const paymentVal = Number(paymentPerKm);
+      if (isNaN(paymentVal) || paymentVal < 0) {
+        validationErrors.payment_per_km = ["Payment per KM must be a valid non-negative number"];
+      }
     }
 
     if (enableServiceArea && (!map_coordinates || map_coordinates.length < 3)) {
@@ -1133,6 +1140,11 @@ const VendorForm = () => {
           return undefined;
         })() || (taxNumber?.trim() ? taxNumber.trim() : undefined);
 
+      const normalizedPaymentPerKm =
+        paymentPerKm === "" || paymentPerKm === null || paymentPerKm === undefined
+          ? 0
+          : Number(paymentPerKm);
+
       const payload: VendorPayload = {
         first_name: firstName,
         last_name: lastName,
@@ -1204,7 +1216,7 @@ const VendorForm = () => {
           repeat_weekly: workHours.repeat ? "1" : "0",
 
         },
-        payment_per_km: Number(paymentPerKm),
+        payment_per_km: normalizedPaymentPerKm,
         is_kilometers: inkilometers ? 1 : 0,
         services: (() => {
           const allServicesMap = new Map<string, SelectedService>();
@@ -1239,7 +1251,7 @@ const VendorForm = () => {
           return Array.from(allServicesMap.values());
         })(),
         settings: {
-          payment_per_km: Number(paymentPerKm),
+          payment_per_km: normalizedPaymentPerKm,
           enable_service_area: enableServiceArea ? 1 : 0,
           force_service_area: forceServiceArea ? 1 : 0,
           is_kilometers: inkilometers ? 1 : 0,
@@ -1708,7 +1720,7 @@ const VendorForm = () => {
             >
               WORK HOURS
             </button>
-            {userType !== "vendor" && currentUser?.uuid && (
+            {userType !== "vendor" && currentUser?.uuid && Number(currentUser?.settings?.payment_per_km ?? 0) > 0 && (
               <button
                 onClick={() => setActive("travel")}
                 className={`px-4 py-1.5 rounded-[6px] text-xs font-bold whitespace-nowrap h-[32px]
@@ -1802,7 +1814,7 @@ const VendorForm = () => {
               >
                 WORK HOURS
               </button>
-              {userType !== "vendor" && currentUser?.uuid && (
+              {userType !== "vendor" && currentUser?.uuid && Number(currentUser?.settings?.payment_per_km ?? 0) > 0 && (
                 <button
                   onClick={() => setActive("travel")}
                   className={`px-4 py-2 rounded-[6px] text-sm font-bold w-[110px] md:w-[180px] h-[35px]
@@ -3077,13 +3089,14 @@ const VendorForm = () => {
                           <div>
                             <Label htmlFor="">
                               Payment per {inkilometers ? "kilometer" : "mile"}{" "}
-                              <span className="text-red-500">*</span>
+                              <span className="text-xs text-[#888888] font-normal">(Optional)</span>
                             </Label>
                             <Input
                               type="number"
                               value={paymentPerKm === "" ? "" : paymentPerKm}
                               min={0}
                               step="any"
+                              placeholder="Leave blank if no travel compensation"
                               onChange={(e) => {
                                 const value = e.target.value;
 
@@ -3352,7 +3365,12 @@ const VendorForm = () => {
           </form>
         )}
         {active === "travel" && <TravelTable userId={currentUser?.uuid} />}
-        {active === "history" && <VendorEarningsHistory vendorId={currentUser?.uuid} />}
+        {active === "history" && (
+          <VendorEarningsHistory
+            vendorId={currentUser?.uuid}
+            hasTravelReimbursement={Number(currentUser?.settings?.payment_per_km ?? 0) > 0}
+          />
+        )}
         {active === "work hours" && (
           <VendorWorkHours
             currentUser={

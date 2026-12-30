@@ -22,6 +22,7 @@ interface MobileAdminVendorBillingProps {
   vendorTotalEarnings: Map<any, number>;
   travelCosts: Map<string, any>;
   loadingTravelCosts: Set<any>;
+  vendorLocationData?: Map<any, any>;
   handlePayInvoice: (invoiceUuid: string, vendorUuid: string, vendorId: any, invoiceNumber: string, amount: number) => Promise<any>;
   triggerPaymentAction: (action: () => void) => void;
   setViewingInvoice: (invoice: any) => void;
@@ -40,6 +41,7 @@ export default function MobileAdminVendorBilling({
   vendorTotalEarnings,
   travelCosts,
   loadingTravelCosts,
+  vendorLocationData,
   handlePayInvoice,
   triggerPaymentAction,
   setViewingInvoice,
@@ -225,7 +227,19 @@ export default function MobileAdminVendorBilling({
 
                   {/* ORDERS BREAKDOWN */}
                   <div className="space-y-2">
-                    <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wide">Orders & Services</h4>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wide">Orders & Services</h4>
+                      {!loadingTravelCosts.has(vg.vendorId) &&
+                        vendorLocationData?.has(vg.vendorId) &&
+                        (vendorLocationData.get(vg.vendorId)?.paymentPerKm ?? 0) <= 0 && (
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-600 border border-gray-200"
+                            title="No travel reimbursement rate is configured for this vendor"
+                          >
+                            Travel: Not Applicable
+                          </span>
+                        )}
+                    </div>
                     {loadingTravelCosts.has(vg.vendorId) ? (
                       <div className="flex items-center gap-2 p-2 text-xs text-gray-400">
                         <Loader2 className="h-4 w-4 animate-spin" />

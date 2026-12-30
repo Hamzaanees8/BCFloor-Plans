@@ -977,6 +977,19 @@ const Page = () => {
       if (!vendorData?.data) return;
 
       const vendor = vendorData.data;
+      const paymentPerKm = Number(vendor?.settings?.payment_per_km ?? 0);
+
+      if (paymentPerKm <= 0) {
+        setVendorLocationData((prev) =>
+          new Map(prev).set(vendorId, {
+            vendorId,
+            startLocationAddress: "",
+            paymentPerKm: 0,
+          }),
+        );
+        calculatedVendorIds.current.add(vendorId);
+        return;
+      }
 
       // Build orderSlotMap for property address fallback
       const orderSlotMap = new Map();
@@ -2182,6 +2195,7 @@ const Page = () => {
             vendorTotalEarnings={vendorTotalEarnings}
             travelCosts={travelCosts}
             loadingTravelCosts={loadingTravelCosts}
+            vendorLocationData={vendorLocationData}
             handlePayInvoice={handlePayInvoice}
             triggerPaymentAction={triggerPaymentAction}
             setViewingInvoice={setViewingInvoice}
@@ -3218,12 +3232,31 @@ const Page = () => {
 
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                                           <div>
-                                            <h4 className="text-sm font-bold text-gray-700 uppercase tracking-wide">
-                                              Orders & Services{" "}
-                                              {showAll
-                                                ? "(All: Uninvoiced, Invoiced & Paid)"
-                                                : "(Uninvoiced & Unpaid Only)"}
-                                            </h4>
+                                            <div className="flex items-center gap-2.5 flex-wrap">
+                                              <h4 className="text-sm font-bold text-gray-700 uppercase tracking-wide">
+                                                Orders & Services{" "}
+                                                {showAll
+                                                  ? "(All: Uninvoiced, Invoiced & Paid)"
+                                                  : "(Uninvoiced & Unpaid Only)"}
+                                              </h4>
+                                              {userType !== "vendor" &&
+                                                !loadingTravelCosts.has(
+                                                  vg.vendorId,
+                                                ) &&
+                                                vendorLocationData.has(
+                                                  vg.vendorId,
+                                                ) &&
+                                                (vendorLocationData.get(
+                                                  vg.vendorId,
+                                                )?.paymentPerKm ?? 0) <= 0 && (
+                                                  <span
+                                                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-600 border border-gray-200"
+                                                    title="No travel reimbursement rate is configured for this vendor"
+                                                  >
+                                                    Travel: Not Applicable
+                                                  </span>
+                                                )}
+                                            </div>
                                             <p className="text-xs text-gray-500 mt-0.5">
                                               {showAll
                                                 ? "Showing all services including ones already added to an invoice or paid."
@@ -3600,7 +3633,8 @@ const Page = () => {
                                                                   })()}
                                                                 </div>
                                                               </div>
-                                                              {svcTravel ? (
+                                                              {(vendorLocation?.paymentPerKm ?? 0) > 0 && (
+                                                                svcTravel ? (
                                                                 <div
                                                                   className={`mt-3 pt-3 border-t text-xs ${svcTravel.error ? "border-red-100" : svcTravel.travelCost > 0 ? "border-orange-100" : "border-gray-100"}`}
                                                                 >
@@ -3728,7 +3762,7 @@ const Page = () => {
                                                                   not applicable
                                                                   or computed
                                                                 </div>
-                                                              ) : null}
+                                                              ) : null)}
                                                             </div>
                                                           );
                                                         },

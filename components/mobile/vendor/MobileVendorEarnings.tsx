@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { GetMyEarnings } from '@/app/dashboard/vendors/vendors';
+import { GetMyEarnings, GetOne } from '@/app/dashboard/vendors/vendors';
 import { useWhiteLabel } from '@/app/context/Whitelabel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -77,6 +77,7 @@ export default function MobileVendorEarnings() {
   const [earnings, setEarnings] = useState<EarningItem[]>([]);
   const [invoices, setInvoices] = useState<VendorInvoice[]>([]);
   const [summary, setSummary] = useState<EarningsSummary>({ total: 0, services: 0, travel: 0 });
+  const [hasTravelRate, setHasTravelRate] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Modal states
@@ -90,17 +91,30 @@ export default function MobileVendorEarnings() {
     setLoading(true);
     try {
       const token = localStorage.getItem("token") || "";
-      const [res, invoicesData] = await Promise.all([
+      let vendorUuid: string | undefined;
+      try {
+        const rawUserInfo = localStorage.getItem("userInfo");
+        if (rawUserInfo) {
+          const parsed = JSON.parse(rawUserInfo);
+          vendorUuid = parsed?.uuid || parsed?.data?.uuid;
+        }
+      } catch {
+        vendorUuid = undefined;
+      }
+
+      const [res, invoicesData, vendorRes] = await Promise.all([
           GetMyEarnings({ period }),
           vendorBillingService.getMyInvoices(token).catch(err => {
               console.error('Failed to fetch invoices:', err);
               return [];
-          })
+          }),
+          vendorUuid ? GetOne(vendorUuid).catch(() => null) : Promise.resolve(null),
       ]);
       const data = res?.data ?? res;
       
       setEarnings(data?.items ?? []);
       setInvoices(invoicesData || []);
+      setHasTravelRate(Number(vendorRes?.data?.settings?.payment_per_km ?? 0) > 0);
       
       setSummary({
         total: data?.summary?.total_earned ?? 0,
@@ -130,6 +144,8 @@ export default function MobileVendorEarnings() {
           console.error("Failed to fetch invoice details:", err);
       }
   };
+
+  const showTravel = hasTravelRate || Number(summary.travel) > 0;
 
   // ── Loading skeleton ──────────────────────────────────────────────────
 
@@ -182,7 +198,7 @@ export default function MobileVendorEarnings() {
       </div>
 
       {/* Summary cards */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className={`grid ${showTravel ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
         {/* Total Earned */}
         <Card className="border border-gray-200">
           <CardContent className="p-3 text-center">
@@ -216,6 +232,7 @@ export default function MobileVendorEarnings() {
         </Card>
 
         {/* Travel */}
+        {showTravel && (
         <Card className="border border-gray-200">
           <CardContent className="p-3 text-center">
             <div
@@ -230,6 +247,7 @@ export default function MobileVendorEarnings() {
             </p>
           </CardContent>
         </Card>
+        )}
       </div>
 
       {/* Period filter chips */}
@@ -299,10 +317,12 @@ export default function MobileVendorEarnings() {
                     <span>Service</span>
                     <span>{formatCurrency(item.service_amount)}</span>
                   </div>
-                  <div className="flex justify-between text-[12px] text-gray-600">
-                    <span>Travel</span>
-                    <span>{formatCurrency(item.travel_amount)}</span>
-                  </div>
+                  {(showTravel || Number(item.travel_amount) > 0) && (
+                    <div className="flex justify-between text-[12px] text-gray-600">
+                      <span>Travel</span>
+                      <span>{formatCurrency(item.travel_amount)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-[13px] font-semibold text-gray-900 pt-1 border-t border-gray-200">
                     <span>Total</span>
                     <span>{formatCurrency(item.total_amount)}</span>
@@ -365,7 +385,9 @@ export default function MobileVendorEarnings() {
                          </div>
                          <div className="text-xs text-gray-500 text-right space-y-0.5">
                              <div><span className="text-gray-400">Services:</span> ${Number(invoice.subtotal).toFixed(2)}</div>
-                             <div><span className="text-gray-400">Travel:</span> ${Number(invoice.travel_amount).toFixed(2)}</div>
+                             {(showTravel || Number(invoice.travel_amount) > 0) && (
+                               <div><span className="text-gray-400">Travel:</span> ${Number(invoice.travel_amount).toFixed(2)}</div>
+                             )}
                          </div>
                      </div>
                      <div className="flex pt-3 border-t border-gray-100">
@@ -417,7 +439,9 @@ export default function MobileVendorEarnings() {
                                  </div>
                                  <div className="text-xs text-gray-500 text-right space-y-0.5">
                                      <div><span className="text-gray-400">Services:</span> ${Number(invoice.subtotal).toFixed(2)}</div>
-                                     <div><span className="text-gray-400">Travel:</span> ${Number(invoice.travel_amount).toFixed(2)}</div>
+                                     {(showTravel || Number(invoice.travel_amount) > 0) && (
+                                       <div><span className="text-gray-400">Travel:</span> ${Number(invoice.travel_amount).toFixed(2)}</div>
+                                     )}
                                  </div>
                              </div>
                              <div className="flex pt-3 border-t border-gray-100">

@@ -26,6 +26,7 @@ import { useWhiteLabel } from '@/app/context/Whitelabel'
 
 interface VendorEarningsHistoryProps {
     vendorId?: string;
+    hasTravelReimbursement?: boolean;
 }
 
 interface EarningItem {
@@ -57,7 +58,7 @@ interface MonthlyBreakdown {
     count: number;
 }
 
-const VendorEarningsHistory: React.FC<VendorEarningsHistoryProps> = ({ vendorId }) => {
+const VendorEarningsHistory: React.FC<VendorEarningsHistoryProps> = ({ vendorId, hasTravelReimbursement }) => {
     const { userType } = useAppContext();
     const { appliedSettings } = useWhiteLabel();
     const role = userType === 'agent' ? 'agent' : userType === 'vendor' ? 'vendor' : 'admin';
@@ -115,6 +116,8 @@ const VendorEarningsHistory: React.FC<VendorEarningsHistoryProps> = ({ vendorId 
     const formatCurrency = (amount: number) => {
         return formatCurrencyUtil(amount, orgCurrency, { showCode: false });
     };
+
+    const showTravel = Boolean(hasTravelReimbursement) || Number(data?.summary?.total_travel ?? 0) > 0;
 
     const getStatusColor = (status: string) => {
         switch (status.toLowerCase()) {
@@ -210,7 +213,7 @@ const VendorEarningsHistory: React.FC<VendorEarningsHistoryProps> = ({ vendorId 
             ) : (
                 <>
                     {/* Summary Cards */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div className={`grid grid-cols-1 ${showTravel ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-6`}>
                         <div
                             className="p-6 rounded-[6px] text-white flex flex-col gap-1 relative overflow-hidden group border border-[#BBBBBB]"
                             style={{ backgroundColor: roleSettings.activeColor }}
@@ -234,6 +237,7 @@ const VendorEarningsHistory: React.FC<VendorEarningsHistoryProps> = ({ vendorId 
                             <div className="mt-4 text-gray-400 text-xs">Base service earnings</div>
                         </div>
 
+                        {showTravel && (
                         <div className="bg-white p-6 rounded-[6px] border border-[#BBBBBB] flex flex-col gap-1 relative overflow-hidden group">
                             <div className="absolute top-0 right-0 p-4 text-gray-50 opacity-50 group-hover:scale-110 transition-transform">
                                 <Truck className="w-20 h-20 text-gray-100" />
@@ -242,6 +246,7 @@ const VendorEarningsHistory: React.FC<VendorEarningsHistoryProps> = ({ vendorId 
                             <span className="text-3xl font-bold text-gray-800">{formatCurrency(data?.summary?.total_travel || 0)}</span>
                             <div className="mt-4 text-gray-400 text-xs">Commute reimbursements</div>
                         </div>
+                        )}
                     </div>
 
                     {/* Breakdown Section (Optional, could be a list or simple cards) */}

@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { vendorBillingService, VendorInvoice } from "../VendorBillingService";
+import { GetOne } from "@/app/dashboard/vendors/vendors";
 import { useAppContext } from "@/app/context/AppContext";
 import { useWhiteLabel } from "@/app/context/Whitelabel";
 import { Eye, Download as DownloadIcon } from "lucide-react";
@@ -27,6 +28,7 @@ export default function MyInvoicesPage() {
     const router = useRouter();
     const [loading, setLoading] = useState(true);
     const [invoices, setInvoices] = useState<VendorInvoice[]>([]);
+    const [hasTravelRate, setHasTravelRate] = useState(false);
     
     // View state
     const [viewingInvoice, setViewingInvoice] = useState<VendorInvoice | null>(null);
@@ -51,8 +53,23 @@ export default function MyInvoicesPage() {
 
     const fetchInvoices = async (token: string) => {
         try {
-            const data = await vendorBillingService.getMyInvoices(token);
+            let vendorUuid: string | undefined;
+            try {
+                const rawUserInfo = localStorage.getItem("userInfo");
+                if (rawUserInfo) {
+                    const parsed = JSON.parse(rawUserInfo);
+                    vendorUuid = parsed?.uuid || parsed?.data?.uuid;
+                }
+            } catch {
+                vendorUuid = undefined;
+            }
+
+            const [data, vendorRes] = await Promise.all([
+                vendorBillingService.getMyInvoices(token),
+                vendorUuid ? GetOne(vendorUuid).catch(() => null) : Promise.resolve(null),
+            ]);
             setInvoices(data);
+            setHasTravelRate(Number(vendorRes?.data?.settings?.payment_per_km ?? 0) > 0);
             setLoading(false);
         } catch (err) {
             console.error("Failed to fetch my invoices:", err);
@@ -60,6 +77,8 @@ export default function MyInvoicesPage() {
             setLoading(false);
         }
     };
+
+    const showTravel = hasTravelRate || invoices.some((inv) => Number(inv.travel_amount) > 0);
 
     const handleView = async (invoice: VendorInvoice) => {
         const token = localStorage.getItem("token");
@@ -134,13 +153,15 @@ export default function MyInvoicesPage() {
                                                 </div>
                                             </div>
 
-                                            <div className="text-xs text-gray-500 grid grid-cols-2 gap-2 pt-2 border-t border-gray-50">
+                                            <div className={`text-xs text-gray-500 grid ${(showTravel || Number(invoice.travel_amount) > 0) ? "grid-cols-2" : "grid-cols-1"} gap-2 pt-2 border-t border-gray-50`}>
                                                 <div>
                                                     <span className="text-gray-400">Services:</span> ${Number(invoice.subtotal).toFixed(2)}
                                                 </div>
-                                                <div>
-                                                    <span className="text-gray-400">Travel:</span> ${Number(invoice.travel_amount).toFixed(2)}
-                                                </div>
+                                                {(showTravel || Number(invoice.travel_amount) > 0) && (
+                                                    <div>
+                                                        <span className="text-gray-400">Travel:</span> ${Number(invoice.travel_amount).toFixed(2)}
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <div className="flex gap-2 pt-3 border-t border-gray-100">
@@ -175,7 +196,7 @@ export default function MyInvoicesPage() {
                                 <TableHead>Invoice Number</TableHead>
                                 <TableHead>Date</TableHead>
                                 <TableHead>Services</TableHead>
-                                <TableHead>Travel</TableHead>
+                                {showTravel && <TableHead>Travel</TableHead>}
                                 <TableHead>Total Amount</TableHead>
                                 <TableHead>Status</TableHead>
                                 <TableHead className="text-right">Actions</TableHead>
@@ -184,7 +205,7 @@ export default function MyInvoicesPage() {
                         <TableBody>
                             {invoices.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={7} className="text-center py-10 text-muted-foreground">
+                                    <TableCell colSpan={showTravel ? 7 : 6} className="text-center py-10 text-muted-foreground">
                                         No invoices found.
                                     </TableCell>
                                 </TableRow>
@@ -194,7 +215,7 @@ export default function MyInvoicesPage() {
                                         <TableCell className="font-mono text-sm">{invoice.invoice_number}</TableCell>
                                         <TableCell>{new Date(invoice.created_at).toLocaleDateString()}</TableCell>
                                         <TableCell>${Number(invoice.subtotal).toFixed(2)}</TableCell>
-                                        <TableCell>${Number(invoice.travel_amount).toFixed(2)}</TableCell>
+                                        {showTravel && <TableCell>${Number(invoice.travel_amount).toFixed(2)}</TableCell>}
                                         <TableCell className="font-bold">${Number(invoice.total_amount).toFixed(2)}</TableCell>
                                         <TableCell>
                                             <Badge className={getStatusColor(invoice.status)}>
