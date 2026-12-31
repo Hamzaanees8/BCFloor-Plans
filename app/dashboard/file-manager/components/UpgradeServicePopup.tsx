@@ -56,7 +56,17 @@ export default function UpgradeServicePopup({
 
     React.useEffect(() => {
         if (open) {
-            setSelected(currentOption?.uuid ?? null)
+            const matchedOpt =
+                currentService?.product_options?.find(
+                    (opt) =>
+                        (currentOption?.uuid && opt.uuid === currentOption.uuid) ||
+                        (currentBookedService?.option?.uuid &&
+                            opt.uuid === currentBookedService.option.uuid) ||
+                        (currentBookedService?.option_id &&
+                            (String((opt as any).id) === String(currentBookedService.option_id) ||
+                                opt.uuid === String(currentBookedService.option_id))),
+                ) || null
+            setSelected(matchedOpt?.uuid ?? currentOption?.uuid ?? null)
         }
     }, [open, currentOption?.uuid])
 

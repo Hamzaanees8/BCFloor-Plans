@@ -28,6 +28,7 @@ interface ActionNotificationPromptProps<T = string> {
   options?: RecipientOption<T>[];
   onProceed: (selectedRoles: T[]) => void;
   onSkip?: () => void;
+  onCancel?: () => void;
 }
 
 const DEFAULT_OPTIONS: RecipientOption[] = [
@@ -53,6 +54,7 @@ export default function ActionNotificationPrompt<T extends string = string>({
   options = DEFAULT_OPTIONS as RecipientOption<T>[],
   onProceed,
   onSkip,
+  onCancel,
 }: ActionNotificationPromptProps<T>) {
   const { userType } = useAppContext();
   const [selectedRoles, setSelectedRoles] = useState<T[]>([]);
@@ -74,7 +76,11 @@ export default function ActionNotificationPrompt<T extends string = string>({
 
   const handleClose = () => {
     onOpenChange(false);
-    onSkip?.();
+    if (onCancel) {
+      onCancel();
+    } else {
+      onSkip?.();
+    }
   };
 
   const handleConfirm = () => {

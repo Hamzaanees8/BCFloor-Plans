@@ -8,6 +8,7 @@ import React, {
 import CopyableFileName from "./CopyableFileName";
 import FilePreviewModal from "./FilePreviewModal";
 import SendToClientButton from "./SendToClientButton";
+import { getSplitServicePaymentState } from "./splitPaymentStatus";
 import { naturalSortFiles } from "../utils/naturalSort";
 import { Check, PlayCircle, Loader2, Eye, EyeOff, Trash2, Film } from "lucide-react";
 import {
@@ -133,6 +134,7 @@ function Video({
   onShowHiddenMedia,
   onRefreshAll,
   onSendToClient,
+  invoices,
   mediaTypeToggle,
   defaultComplimentary = false,
   afterHeaderContent,
@@ -154,6 +156,7 @@ function Video({
   onShowHiddenMedia?: () => void;
   onRefreshAll?: () => Promise<void> | void;
   onSendToClient?: () => void;
+  invoices?: any[];
   mediaTypeToggle?: React.ReactNode;
   defaultComplimentary?: boolean;
   afterHeaderContent?: React.ReactNode;
@@ -1723,14 +1726,35 @@ function Video({
                   )}
                 </p>
               </div>
+              {(() => {
+                let currentUserObj: any = null;
+                if (typeof window !== "undefined") {
+                  try {
+                    const raw = localStorage.getItem("userInfo");
+                    if (raw) currentUserObj = JSON.parse(raw);
+                  } catch {}
+                }
+                const splitState = getSplitServicePaymentState({
+                  invoices,
+                  booking: bookingToUse,
+                  orderData,
+                  userType,
+                  currentUser: currentUserObj,
+                });
+                const isPaidForViewer =
+                  paymentSuccess ||
+                  bookingToUse?.payment_status == "PAID" ||
+                  orderData?.payment_status === "PAID" ||
+                  splitState.isOwnSharePaid;
+                const isRefundedForViewer =
+                  bookingToUse?.payment_status === "REFUNDED" ||
+                  orderData?.payment_status === "REFUNDED";
+
+                return (
+              <div className="flex flex-col items-end gap-0.5">
               <Button
                 onClick={async () => {
-                  const isUnpaid =
-                    bookingToUse?.payment_status !== "PAID" &&
-                    orderData?.payment_status !== "PAID" &&
-                    bookingToUse?.payment_status !== "REFUNDED" &&
-                    orderData?.payment_status !== "REFUNDED" &&
-                    !paymentSuccess;
+                  const isUnpaid = !isPaidForViewer && !isRefundedForViewer;
                   const hasSelectedMedia = currentServiceFiles.some((f) =>
                     Boolean(f.is_agent_approved || f.is_complimentary),
                   );
@@ -1757,41 +1781,30 @@ function Video({
                 disabled={
                   isOpeningInvoice ||
                   (!bookingToUse?.is_completed &&
-                    bookingToUse?.payment_status !== "PAID" &&
-                    orderData?.payment_status !== "PAID" &&
-                    bookingToUse?.payment_status !== "REFUNDED" &&
-                    orderData?.payment_status !== "REFUNDED")
+                    !isPaidForViewer &&
+                    !isRefundedForViewer)
                 }
                 className={`h-[24px] min-w-[60px] text-[10px] md:h-[32px] md:min-w-[100px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white rounded-md font-semibold
                                     ${
-                                      bookingToUse?.payment_status ===
-                                        "REFUNDED" ||
-                                      orderData?.payment_status === "REFUNDED"
+                                      isRefundedForViewer
                                         ? "bg-[#D0021B] hover:bg-[#b00217]"
-                                        : paymentSuccess ||
-                                            bookingToUse?.payment_status ==
-                                              "PAID" ||
-                                            orderData?.payment_status === "PAID"
+                                        : isPaidForViewer
                                           ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
                                           : !bookingToUse?.is_completed
                                             ? "bg-[#9E9E9E] hover:bg-[#9E9E9E] opacity-80 cursor-not-allowed"
                                             : "bg-[#DC9600] hover:bg-[#eda304]"
                                     }`}
                 title={
-                  !bookingToUse?.is_completed &&
-                  bookingToUse?.payment_status !== "PAID" &&
-                  orderData?.payment_status !== "PAID"
+                  !bookingToUse?.is_completed && !isPaidForViewer
                     ? "Service is currently in progress. It will be available to download once completed."
                     : undefined
                 }
               >
                 {isOpeningInvoice ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : bookingToUse?.payment_status === "REFUNDED" ||
-                  orderData?.payment_status === "REFUNDED" ? (
+                ) : isRefundedForViewer ? (
                   "Refunded"
-                ) : bookingToUse?.payment_status == "PAID" ||
-                  orderData?.payment_status === "PAID" ? (
+                ) : isPaidForViewer ? (
                   "Paid"
                 ) : !bookingToUse?.is_completed ? (
                   "In Progress"
@@ -1803,6 +1816,20 @@ function Video({
                   "Pay to Download"
                 )}
               </Button>
+              {splitState.pendingNote && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenInvoice?.(currentService?.name, currentBookedService?.uuid)
+                  }
+                  className="text-[10px] leading-tight text-amber-700 hover:text-amber-900 hover:underline font-medium whitespace-nowrap cursor-pointer"
+                >
+                  {splitState.pendingNote}
+                </button>
+              )}
+              </div>
+                );
+              })()}
             </div>
           ) : userType === "admin" ? (
             <div className="flex items-center gap-[5px] md:gap-[10px] md:mr-2">

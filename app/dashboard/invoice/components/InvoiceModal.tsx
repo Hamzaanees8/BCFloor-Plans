@@ -7,9 +7,9 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog"
-import { Printer, Download, Loader2, Edit2, Save, X, RotateCcw, CreditCard, Check, RefreshCw, Calendar, Trash2 } from 'lucide-react'
+import { Printer, Download, Loader2, Edit2, Save, X, RotateCcw, CreditCard, Check, RefreshCw, Calendar, Trash2, ArrowRightLeft } from 'lucide-react'
 import InvoiceDocument from './InvoiceDocument'
-import { UpdateInvoice, DownloadInvoice } from '../invoice_api'
+import { UpdateInvoice, DownloadInvoice, TransferInvoiceToPrimary } from '../invoice_api'
 import { ResyncInvoiceToQb } from '@/app/dashboard/global-settings/qb-sync-logs'
 import RefundModal from './RefundModal'
 import DeleteInvoiceModal from './DeleteInvoiceModal'
@@ -46,6 +46,9 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
     const [selectedPlanId, setSelectedPlanId] = useState<string>("6_months")
     const [isRefundModalOpen, setIsRefundModalOpen] = useState(false)
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
+    const [isTransferModalOpen, setIsTransferModalOpen] = useState(false)
+    const [transferReason, setTransferReason] = useState('')
+    const [transferring, setTransferring] = useState(false)
     const [downloading, setDownloading] = useState(false)
     const [resyncingQb, setResyncingQb] = useState(false)
     const [pendingFeeModal, setPendingFeeModal] = useState<{
@@ -388,6 +391,34 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
         setIsRefundModalOpen(true)
     }
 
+    const canTransferToPrimary =
+        role === 'admin' &&
+        invoice &&
+        ['co-agent', 'co_agent'].includes((invoice.agent_type || '').toLowerCase()) &&
+        ['draft', 'issued'].includes((invoice.status || '').toLowerCase()) &&
+        parseFloat(invoice.paid_amount || '0') <= 0 &&
+        !invoice.quickbooks_invoice_id;
+
+    const handleTransferToPrimary = async () => {
+        if (!invoice?.uuid) return;
+        setTransferring(true);
+        try {
+            const res = await TransferInvoiceToPrimary(invoice.uuid, transferReason);
+            if (res?.success) {
+                toast.success(res.message || 'Invoice transferred to main agent.');
+                setIsTransferModalOpen(false);
+                setTransferReason('');
+                fetchInvoice();
+            } else {
+                toast.error(res?.message || 'Failed to transfer invoice.');
+            }
+        } catch (err: any) {
+            toast.error(err?.response?.data?.message || err?.message || 'Failed to transfer invoice.');
+        } finally {
+            setTransferring(false);
+        }
+    }
+
     const handleResyncQb = async () => {
         if (!invoice?.uuid) return;
         setResyncingQb(true);
@@ -507,6 +538,11 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                                     QB Synced #{invoice.quickbooks_invoice_id}
                                 </span>
                             )}
+                            {invoice && !loading && (invoice.transferred_at || invoice.original_agent) && (
+                                <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-indigo-100 text-indigo-800 uppercase border border-indigo-300 whitespace-nowrap">
+                                    Transferred{invoice.original_agent ? ` from ${`${invoice.original_agent.first_name || ''} ${invoice.original_agent.last_name || ''}`.trim() || invoice.original_agent.email}` : ''}
+                                </span>
+                            )}
                         </DialogTitle>
                     </div>
                     <div className="flex gap-2 flex-wrap items-center justify-end w-full">
@@ -550,6 +586,19 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                                                 className="border-emerald-600 text-emerald-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 font-semibold flex items-center gap-1 shadow-sm"
                                             >
                                                 <Check className="h-4 w-4" /> Mark Paid
+                                            </Button>
+                                        )}
+
+                                        {/* Transfer Co-Agent Invoice to Main Agent (Admin Only) */}
+                                        {canTransferToPrimary && (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setIsTransferModalOpen(true)}
+                                                disabled={transferring}
+                                                className="border-indigo-600 text-indigo-700 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 font-semibold flex items-center gap-1.5 shadow-sm"
+                                            >
+                                                <ArrowRightLeft className="h-4 w-4" /> Transfer to Main Agent
                                             </Button>
                                         )}
 
@@ -708,6 +757,56 @@ const InvoiceModal = ({ uuid, isOpen, onClose }: InvoiceModalProps) => {
                         onClose={() => setViewFeeInvoiceUuid(null)}
                     />
                 )}
+
+                <Dialog open={isTransferModalOpen} onOpenChange={(open) => !transferring && setIsTransferModalOpen(open)}>
+                    <DialogContent className="max-w-md font-alexandria">
+                        <DialogHeader>
+                            <DialogTitle className="text-lg font-bold flex items-center gap-2">
+                                <ArrowRightLeft className="h-5 w-5 text-indigo-600" />
+                                Transfer to Main Agent
+                            </DialogTitle>
+                        </DialogHeader>
+                        <div className="space-y-3 text-sm text-gray-700">
+                            <p>
+                                This will transfer ownership of this co-agent&apos;s unpaid invoice (and any linked unpaid service invoices for this order) to the main agent.
+                            </p>
+                            <p className="text-xs text-gray-500">
+                                Once paid, these invoices will sync to QuickBooks under the main agent&apos;s customer account.
+                            </p>
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-semibold text-gray-700">
+                                    Reason (optional)
+                                </label>
+                                <textarea
+                                    value={transferReason}
+                                    onChange={(e) => setTransferReason(e.target.value)}
+                                    rows={3}
+                                    placeholder="e.g., Co-agent did not pay; main agent taking over responsibility."
+                                    className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={transferring}
+                                onClick={() => setIsTransferModalOpen(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                size="sm"
+                                disabled={transferring}
+                                onClick={handleTransferToPrimary}
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                            >
+                                {transferring && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                Confirm Transfer
+                            </Button>
+                        </div>
+                    </DialogContent>
+                </Dialog>
             </DialogContent>
         </Dialog>
     )

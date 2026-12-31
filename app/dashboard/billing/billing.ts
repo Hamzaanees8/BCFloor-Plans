@@ -235,8 +235,12 @@ export function filterInvoicesByAgentRole(
   }
   return invoicesList.filter(
     (inv: any) =>
-      inv?.agent_type === "primary" ||
-      (!inv?.split_details && inv?.agent_type !== "co-agent" && inv?.agent_type !== "co_agent"),
+      !inv?.original_agent_id &&
+      !inv?.transferred_at &&
+      (inv?.agent_type === "primary" ||
+        (!inv?.split_details &&
+          inv?.agent_type !== "co-agent" &&
+          inv?.agent_type !== "co_agent")),
   );
 }
 
@@ -254,14 +258,18 @@ export function computeSplitOrderInvoiceTotals(orderInvoices: any[]): {
     return { subtotal: 0, tax: 0, total: 0, paid: 0, taxDetails: null };
   }
 
-  // Group by unique agent so consolidated + per-service invoices for the same agent are never double-counted
+  // Group by unique share owner (original_agent_id ?? agent_id) so transferred
+  // co-agent invoices and original primary invoices are both counted without double-counting
   const agentGroups = new Map<string, any[]>();
   nonVoid.forEach((inv: any, idx: number) => {
+    const shareOwnerId = inv.original_agent_id ?? inv.agent_id;
+    const shareOwnerUuid =
+      inv.original_agent?.uuid || inv.agent?.uuid || inv.agent_uuid;
     const key =
-      inv.agent_id != null
-        ? `id:${inv.agent_id}`
-        : inv.agent?.uuid || inv.agent_uuid
-          ? `uuid:${inv.agent?.uuid || inv.agent_uuid}`
+      shareOwnerId != null
+        ? `id:${shareOwnerId}`
+        : shareOwnerUuid
+          ? `uuid:${shareOwnerUuid}`
           : inv.agent_type
             ? `type:${inv.agent_type}`
             : `inv:${inv.id || inv.uuid || idx}`;

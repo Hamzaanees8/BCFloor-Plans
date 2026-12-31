@@ -68,6 +68,13 @@ export async function RefundInvoice(
     return response.data;
 }
 
+export async function TransferInvoiceToPrimary(uuid: string, reason?: string) {
+    const response = await api.post(`/invoices/${uuid}/transfer-to-primary`, {
+        reason: reason?.trim() || undefined,
+    });
+    return response.data;
+}
+
 export async function GetInvoicesByOrder(orderUuid: string, retries: number = 2) {
     if (!orderUuid || orderUuid === "undefined" || orderUuid === "null") {
         return { success: true, data: [] };

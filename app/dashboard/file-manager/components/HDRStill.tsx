@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import CopyableFileName from "./CopyableFileName";
 import FilePreviewModal from "./FilePreviewModal";
 import SendToClientButton from "./SendToClientButton";
+import { getSplitServicePaymentState } from "./splitPaymentStatus";
 import { naturalSortFiles } from "../utils/naturalSort";
 import {
   Check,
@@ -2472,11 +2473,35 @@ function FileTab1({
               serviceDate={currentService ? currentService : null}
               orderData={orderData ? orderData : null}
             />
-            {effectiveUserType === "agent" && (
+            {effectiveUserType === "agent" && (() => {
+              let currentUserObj: any = null;
+              if (typeof window !== "undefined") {
+                try {
+                  const raw = localStorage.getItem("userInfo");
+                  if (raw) currentUserObj = JSON.parse(raw);
+                } catch {}
+              }
+              const splitPaymentState = getSplitServicePaymentState({
+                invoices,
+                booking: bookingToUse,
+                orderData,
+                userType: effectiveUserType,
+                currentUser: currentUserObj,
+              });
+              const isPaidForViewer =
+                paymentSuccess ||
+                bookingToUse?.payment_status == "PAID" ||
+                orderData?.payment_status === "PAID" ||
+                splitPaymentState.isOwnSharePaid;
+              const isRefundedForViewer =
+                bookingToUse?.payment_status === "REFUNDED" ||
+                orderData?.payment_status === "REFUNDED";
+
+              return (
               <div className="flex items-center gap-[5px] md:gap-[10px] md:mr-2">
                 <div className="flex flex-col justify-center items-end mr-1 md:mr-2 text-right">
                   <p
-                    className={`text-[13px] md:text-[18px] ${bookingToUse?.payment_status === "REFUNDED" || orderData?.payment_status === "REFUNDED" ? "text-[#D0021B]" : paymentSuccess || bookingToUse?.payment_status == "PAID" || orderData?.payment_status === "PAID" ? "text-[#6BAE41]" : "text-[#E06D5E]"} leading-none mb-1`}
+                    className={`text-[13px] md:text-[18px] ${isRefundedForViewer ? "text-[#D0021B]" : isPaidForViewer ? "text-[#6BAE41]" : "text-[#E06D5E]"} leading-none mb-1`}
                   >
                     $
                     {(
@@ -2497,14 +2522,12 @@ function FileTab1({
                     )}
                   </p>
                 </div>
+                <div className="flex flex-col items-end gap-0.5">
                 <Button
                   onClick={async () => {
                     const isUnpaid =
-                      bookingToUse?.payment_status !== "PAID" &&
-                      orderData?.payment_status !== "PAID" &&
-                      bookingToUse?.payment_status !== "REFUNDED" &&
-                      orderData?.payment_status !== "REFUNDED" &&
-                      !paymentSuccess;
+                      !isPaidForViewer &&
+                      !isRefundedForViewer;
                     const hasSelectedMedia = currentServiceFiles.some((f) =>
                       Boolean(f.is_agent_approved || f.is_complimentary),
                     );
@@ -2531,23 +2554,14 @@ function FileTab1({
                   disabled={
                     isOpeningInvoice ||
                     (!bookingToUse?.is_completed &&
-                      bookingToUse?.payment_status !== "PAID" &&
-                      orderData?.payment_status !== "PAID" &&
-                      bookingToUse?.payment_status !== "REFUNDED" &&
-                      orderData?.payment_status !== "REFUNDED")
+                      !isPaidForViewer &&
+                      !isRefundedForViewer)
                   }
                   className={`h-[24px] min-w-[60px] text-[10px] md:h-[32px] md:min-w-[100px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white rounded-md font-semibold
                                         ${
-                                          bookingToUse?.payment_status ===
-                                            "REFUNDED" ||
-                                          orderData?.payment_status ===
-                                            "REFUNDED"
+                                          isRefundedForViewer
                                             ? "bg-[#D0021B] hover:bg-[#b00217]"
-                                            : paymentSuccess ||
-                                                bookingToUse?.payment_status ==
-                                                  "PAID" ||
-                                                orderData?.payment_status ===
-                                                  "PAID"
+                                            : isPaidForViewer
                                               ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
                                               : !bookingToUse?.is_completed
                                                 ? "bg-[#9E9E9E] hover:bg-[#9E9E9E] opacity-80 cursor-not-allowed"
@@ -2555,19 +2569,16 @@ function FileTab1({
                                         }`}
                   title={
                     !bookingToUse?.is_completed &&
-                    bookingToUse?.payment_status !== "PAID" &&
-                    orderData?.payment_status !== "PAID"
+                    !isPaidForViewer
                       ? "Service is currently in progress. It will be available to download once completed."
                       : undefined
                   }
                 >
                   {isOpeningInvoice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : bookingToUse?.payment_status === "REFUNDED" ||
-                    orderData?.payment_status === "REFUNDED" ? (
+                  ) : isRefundedForViewer ? (
                     "Refunded"
-                  ) : bookingToUse?.payment_status == "PAID" ||
-                    orderData?.payment_status === "PAID" ? (
+                  ) : isPaidForViewer ? (
                     "Paid"
                   ) : !bookingToUse?.is_completed ? (
                     "In Progress"
@@ -2579,8 +2590,21 @@ function FileTab1({
                     "Pay to Download"
                   )}
                 </Button>
+                {splitPaymentState.pendingNote && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenInvoice?.(currentService?.name, bookingToUse?.uuid)
+                    }
+                    className="text-[10px] leading-tight text-amber-700 hover:text-amber-900 hover:underline font-medium whitespace-nowrap cursor-pointer"
+                  >
+                    {splitPaymentState.pendingNote}
+                  </button>
+                )}
+                </div>
               </div>
-            )}
+              );
+            })()}
             <PayInvoiceModal
               open={openPaymentModal}
               setOpen={setOpenPaymentModal}

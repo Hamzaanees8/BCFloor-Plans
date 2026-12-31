@@ -532,11 +532,22 @@ const CreateFeatureSheet = forwardRef<
   // Detect a pre-booked unpaired DIY service on this order matching the current template type
   const preBookedDIYService = useMemo(() => {
     if (!orderData?.services || isCurrentSheetPrinted) return null;
-    const currentTemplate_lower = selectedTemplate?.toLowerCase() || "";
+    const currentTemplateKey =
+      selectedTemplate ||
+      (currentSheet as any)?.template_key ||
+      (currentSheet as any)?.template ||
+      "";
+    const matchingTemplate = templateImages.find(
+      (t) =>
+        t.id.toLowerCase() === currentTemplateKey.toLowerCase() ||
+        t.url.toLowerCase() === currentTemplateKey.toLowerCase(),
+    );
+    const isTabloid =
+      matchingTemplate?.type === "tabloid" ||
+      currentTemplateKey.toLowerCase().includes("tabloid") ||
+      (activeTab === "tabloid" && !currentTemplateKey);
     // Determine the expected service type based on the open template
-    const targetType = currentTemplate_lower.includes("tabloid")
-      ? "tabloid"
-      : "flyer";
+    const targetType = isTabloid ? "tabloid" : "flyer";
     return (
       (orderData.services as any[]).find((os: any) => {
         const osFsId = os.feature_sheet_id || os.feature_sheet?.id;
@@ -571,6 +582,8 @@ const CreateFeatureSheet = forwardRef<
     orderData,
     isCurrentSheetPrinted,
     selectedTemplate,
+    currentSheet,
+    activeTab,
     claimedOrderServiceUuids,
   ]);
 
@@ -629,6 +642,7 @@ const CreateFeatureSheet = forwardRef<
   ]);
 
   const handleOpenUpgradeModal = async () => {
+    const targetBookedService = headerPaymentService;
     try {
       const token = localStorage.getItem("token") || "";
       const response = await GetServices(token);
@@ -638,25 +652,34 @@ const CreateFeatureSheet = forwardRef<
           ? response
           : [];
 
+      const currentTemplateKey =
+        selectedTemplate ||
+        (currentSheet as any)?.template_key ||
+        (currentSheet as any)?.template ||
+        "";
+      const matchingTemplate = templateImages.find(
+        (t) =>
+          t.id.toLowerCase() === currentTemplateKey.toLowerCase() ||
+          t.url.toLowerCase() === currentTemplateKey.toLowerCase(),
+      );
       const isTabloid =
-        Boolean(selectedTemplate?.toLowerCase().includes("tabloid")) ||
-        Boolean(
-          (currentSheet as any)?.template?.toLowerCase().includes("tabloid"),
-        );
+        matchingTemplate?.type === "tabloid" ||
+        currentTemplateKey.toLowerCase().includes("tabloid") ||
+        (activeTab === "tabloid" && !currentTemplateKey);
       const targetType = isTabloid ? "tabloid" : "flyer";
 
-      // 1. If bookedFeatureSheetsService has a valid DIY service (not design_and_print), match it directly
+      // 1. If targetBookedService has a valid DIY service (not design_and_print), match it directly
       const bookedType = (
-        (bookedFeatureSheetsService?.service as any)?.type || ""
+        (targetBookedService?.service as any)?.type || ""
       ).toLowerCase();
       const targetServiceUuid =
         bookedType !== "design_and_print"
-          ? bookedFeatureSheetsService?.service?.uuid
+          ? targetBookedService?.service?.uuid
           : undefined;
       const targetServiceId =
         bookedType !== "design_and_print"
-          ? (bookedFeatureSheetsService?.service?.id ??
-            bookedFeatureSheetsService?.service_id)
+          ? (targetBookedService?.service?.id ??
+            targetBookedService?.service_id)
           : undefined;
 
       let fsService = servicesList.find(
@@ -703,7 +726,7 @@ const CreateFeatureSheet = forwardRef<
       setFeatureSheetsFullService(
         fsService ||
           (bookedType !== "design_and_print"
-            ? bookedFeatureSheetsService?.service
+            ? targetBookedService?.service
             : null),
       );
     } catch (e) {
@@ -4609,11 +4632,11 @@ const CreateFeatureSheet = forwardRef<
             open={isUpgradeModalOpen}
             setOpen={setIsUpgradeModalOpen}
             currentService={
-              featureSheetsFullService || bookedFeatureSheetsService?.service
+              featureSheetsFullService || headerPaymentService?.service
             }
-            currentOption={bookedFeatureSheetsService?.option}
+            currentOption={headerPaymentService?.option}
             orderData={orderData}
-            currentBookedService={bookedFeatureSheetsService || undefined}
+            currentBookedService={headerPaymentService || undefined}
             onSuccess={() => {
               toast.success("Print plan upgraded successfully!");
               if (onRefreshOrder) {

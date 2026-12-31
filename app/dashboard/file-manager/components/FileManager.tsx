@@ -2622,6 +2622,11 @@ const FileManager = () => {
             currentService={activeService}
             orderData={orderData}
             currentBookedService={currentBookedService}
+            invoices={
+              userType === "agent"
+                ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+                : invoices
+            }
             isListing={false}
             reviewFilesEnabled={reviewFilesEnabled}
             onShowHiddenMedia={() => {

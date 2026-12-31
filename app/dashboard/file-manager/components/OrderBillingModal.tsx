@@ -31,6 +31,7 @@ import {
   Edit2,
   Save,
   Trash2,
+  ArrowRightLeft,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -72,6 +73,7 @@ import {
   MarkPaid,
   DownloadInvoice,
   UpdateInvoice,
+  TransferInvoiceToPrimary,
 } from "@/app/dashboard/invoice/invoice_api";
 import {
   isRenewalInvoice,
@@ -83,6 +85,12 @@ import RefundReceiptModal from "@/app/dashboard/invoice/components/RefundReceipt
 import DeleteInvoiceModal from "@/app/dashboard/invoice/components/DeleteInvoiceModal";
 import InvoiceDocument from "@/app/dashboard/invoice/components/InvoiceDocument";
 import SelectMediaRequiredModal from "./SelectMediaRequiredModal";
+import {
+  getSplitServicePaymentState,
+  getServiceOriginalAndTransferredInvoices,
+  getTransferredFromLabel,
+  isSingleInvoicePaid,
+} from "./splitPaymentStatus";
 import {
   PendingCancellationFeeModal,
   PendingFeeInvoiceItem,
@@ -172,6 +180,12 @@ export default function OrderBillingModal({
     open: boolean;
     invoice: any | null;
   }>({ open: false, invoice: null });
+  const [transferModal, setTransferModal] = useState<{
+    open: boolean;
+    invoice: any | null;
+  }>({ open: false, invoice: null });
+  const [transferReason, setTransferReason] = useState("");
+  const [isTransferringInvoice, setIsTransferringInvoice] = useState(false);
 
   // Manual payment modal state
   const [manualPaymentOpen, setManualPaymentOpen] = useState(false);
@@ -327,6 +341,7 @@ export default function OrderBillingModal({
       undefined,
       currentUser,
       userType,
+      isCoAgentUser ? "co-agent" : "primary",
     );
 
     const resolvedOrderTotals = resolveOrderInvoiceTotals(
@@ -522,12 +537,26 @@ export default function OrderBillingModal({
       });
     };
 
+    const isOwnSharePaidForAgent = (svc: any): boolean => {
+      const svcStatus = (svc.status || "").toLowerCase();
+      if (isPaidOrSucceeded(svcStatus)) return true;
+      if (!orderHasSplits || userType !== "agent") return false;
+      return getSplitServicePaymentState({
+        invoices: rawInvoices,
+        booking: svc,
+        orderData,
+        userType,
+        currentUser,
+        isCoAgentView: isCoAgentUser,
+      }).isOwnSharePaid;
+    };
+
     const servicesWithoutMedia =
       userType === "agent" && filesData
         ? billing.services.filter((svc) => {
             const svcStatus = (svc.status || "").toLowerCase();
             if (
-              isPaidOrSucceeded(svcStatus) ||
+              isOwnSharePaidForAgent(svc) ||
               isRefunded(svcStatus) ||
               svcStatus === "cancelled" ||
               svcStatus === "canceled"
@@ -564,7 +593,7 @@ export default function OrderBillingModal({
         ? billing.services.filter((svc) => {
             const svcStatus = (svc.status || "").toLowerCase();
             if (
-              isPaidOrSucceeded(svcStatus) ||
+              isOwnSharePaidForAgent(svc) ||
               isRefunded(svcStatus) ||
               svcStatus === "cancelled" ||
               svcStatus === "canceled"
@@ -594,7 +623,7 @@ export default function OrderBillingModal({
     const unpaidActiveServices = billing.services.filter((svc) => {
       const svcStatus = (svc.status || "").toLowerCase();
       return (
-        !isPaidOrSucceeded(svcStatus) &&
+        !isOwnSharePaidForAgent(svc) &&
         !isRefunded(svcStatus) &&
         svcStatus !== "cancelled" &&
         svcStatus !== "canceled"
@@ -1075,6 +1104,58 @@ export default function OrderBillingModal({
       toast.error(err.message || "Failed to update invoice.");
     } finally {
       setIsSavingInvoice(false);
+    }
+  };
+
+  const canTransferInvoiceToPrimary = useCallback(
+    (inv: any) => {
+      if (!isAdmin || !inv) return false;
+      const agentType = (inv.agent_type || "").toLowerCase();
+      const status = (inv.status || "").toLowerCase();
+      return (
+        ["co-agent", "co_agent"].includes(agentType) &&
+        ["draft", "issued"].includes(status) &&
+        parseFloat(inv.paid_amount || "0") <= 0 &&
+        !inv.quickbooks_invoice_id
+      );
+    },
+    [isAdmin],
+  );
+
+  const handleConfirmTransferToPrimary = async () => {
+    const targetInvoice = transferModal.invoice;
+    if (!targetInvoice?.uuid) return;
+    setIsTransferringInvoice(true);
+    try {
+      const res = await TransferInvoiceToPrimary(
+        targetInvoice.uuid,
+        transferReason,
+      );
+      if (res?.success) {
+        toast.success(res.message || "Invoice transferred to main agent.");
+        const updatedInvoice = res?.data;
+        if (updatedInvoice) {
+          setServiceInvoicePopup((prev) =>
+            prev && prev.invoice?.uuid === targetInvoice.uuid
+              ? { ...prev, invoice: updatedInvoice }
+              : prev,
+          );
+        }
+        setTransferModal({ open: false, invoice: null });
+        setTransferReason("");
+        await loadBillingData();
+        if (onRefreshInvoices) await onRefreshInvoices();
+      } else {
+        toast.error(res?.message || "Failed to transfer invoice.");
+      }
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Failed to transfer invoice.",
+      );
+    } finally {
+      setIsTransferringInvoice(false);
     }
   };
 
@@ -1796,14 +1877,27 @@ export default function OrderBillingModal({
                       const sectionInvoices = sectionRole
                         ? filterInvoicesByAgentRole(invoices, sectionRole)
                         : invoices;
-                      const serviceTargetInvoice = getBestTargetInvoice(
-                        sectionInvoices,
-                        serviceUuid,
-                        service.service_id,
-                        currentUser,
-                        userType,
-                        sectionRole,
-                      );
+                      const splitForCard =
+                        orderHasSplits && !isCoAgentSection
+                          ? getServiceOriginalAndTransferredInvoices({
+                              invoices,
+                              service,
+                            })
+                          : null;
+                      const transferredInvoicesForCard =
+                        splitForCard?.transferredInvoices || [];
+                      const serviceTargetInvoice =
+                        (orderHasSplits && !isCoAgentSection
+                          ? splitForCard?.originalInvoice
+                          : null) ||
+                        getBestTargetInvoice(
+                          sectionInvoices,
+                          serviceUuid,
+                          service.service_id,
+                          currentUser,
+                          userType,
+                          sectionRole,
+                        );
                       const cancelFeeInvoice = getCancellationFeeInvoice(
                         sectionInvoices,
                         serviceUuid,
@@ -2093,14 +2187,30 @@ export default function OrderBillingModal({
                                           )}
                                       </>
                                     )}
-                                  {isServicePaid && (
+                                  {isServicePaid && (() => {
+                                    const splitNote = getSplitServicePaymentState({
+                                      invoices,
+                                      booking: matchingOrderSvc || service,
+                                      orderData,
+                                      userType,
+                                      currentUser,
+                                      isCoAgentView: isCoAgentSection,
+                                    }).pendingNote;
+                                    return (
                                     <>
-                                      <Button
-                                        disabled
-                                        className="h-[30px] px-3 text-white rounded-[6px] text-xs font-normal flex items-center justify-center min-w-[90px] bg-[#6BAE41] cursor-not-allowed opacity-90"
-                                      >
-                                        Paid
-                                      </Button>
+                                      <div className="flex flex-col items-end gap-0.5">
+                                        <Button
+                                          disabled
+                                          className="h-[30px] px-3 text-white rounded-[6px] text-xs font-normal flex items-center justify-center min-w-[90px] bg-[#6BAE41] cursor-not-allowed opacity-90"
+                                        >
+                                          Paid
+                                        </Button>
+                                        {splitNote && (
+                                          <span className="text-[10px] leading-tight text-amber-700 font-medium whitespace-nowrap">
+                                            {splitNote}
+                                          </span>
+                                        )}
+                                      </div>
                                       {role === "admin" &&
                                         serviceTargetInvoice && (
                                           <Button
@@ -2121,7 +2231,8 @@ export default function OrderBillingModal({
                                           </Button>
                                         )}
                                     </>
-                                  )}
+                                    );
+                                  })()}
 
                                   {isServicePartiallyRefunded && (
                                     <>
@@ -2377,6 +2488,151 @@ export default function OrderBillingModal({
                                     )}
                                   </div>
                                 )}
+
+                              {/* Transferred Co-Agent Invoice Sub-Rows (shown inside Main Agent card) */}
+                              {transferredInvoicesForCard.length > 0 && (
+                                <div className="mt-3 space-y-2">
+                                  {transferredInvoicesForCard.map(
+                                    (tInv: any) => {
+                                      const tPaid = isSingleInvoicePaid(tInv);
+                                      const tBlockedInProgress =
+                                        !tPaid &&
+                                        isServiceInProgress &&
+                                        userType === "agent";
+                                      const tTotal =
+                                        parseFloat(String(tInv.total || "0")) ||
+                                        0;
+                                      const tLabel =
+                                        getTransferredFromLabel(tInv);
+                                      return (
+                                        <div
+                                          key={tInv.uuid || tInv.id}
+                                          className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-indigo-200 bg-indigo-50/60 px-3 py-2.5"
+                                        >
+                                          <div className="flex flex-wrap items-center gap-2 text-xs text-indigo-950">
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 border border-indigo-300 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 uppercase">
+                                              <ArrowRightLeft className="h-3 w-3" />
+                                              {tLabel}
+                                            </span>
+                                            {!tBlockedInProgress && (
+                                              <span className="font-medium text-indigo-900">
+                                                {tInv.invoice_number ||
+                                                  `INV-${tInv.id}`}
+                                              </span>
+                                            )}
+                                            <span
+                                              className={`px-2 py-0.5 text-[10px] rounded-full text-white font-medium uppercase ${
+                                                tPaid
+                                                  ? "bg-[#6BAE41]"
+                                                  : "bg-[#7D7D7D]"
+                                              }`}
+                                            >
+                                              {tPaid
+                                                ? "paid"
+                                                : tBlockedInProgress
+                                                  ? "in progress"
+                                                  : tInv.status || "unpaid"}
+                                            </span>
+                                            {!tBlockedInProgress && (
+                                              <span className="font-semibold text-gray-900">
+                                                {tTotal.toLocaleString("en-US", {
+                                                  style: "currency",
+                                                  currency: "USD",
+                                                })}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            {tBlockedInProgress ? (
+                                              <>
+                                                <Button
+                                                  type="button"
+                                                  disabled
+                                                  className="h-[28px] px-3 bg-[#666666] border border-[#666666] text-white rounded-[6px] text-xs font-medium cursor-not-allowed shadow-none"
+                                                >
+                                                  Invoice
+                                                </Button>
+                                                <Button
+                                                  type="button"
+                                                  disabled
+                                                  className="h-[28px] px-3 bg-[#666666] border border-[#666666] text-white rounded-[6px] text-xs font-medium cursor-not-allowed shadow-none"
+                                                >
+                                                  In Progress
+                                                </Button>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleOpenInvoiceDoc(
+                                                      tInv,
+                                                      serviceUuid,
+                                                      service.service_id,
+                                                    )
+                                                  }
+                                                  className="h-[28px] px-3 bg-white border border-indigo-300 text-indigo-700 hover:bg-indigo-600 hover:text-white rounded-[6px] text-xs font-medium cursor-pointer transition-colors"
+                                                >
+                                                  Invoice
+                                                </Button>
+                                                {!tPaid && (
+                                                  <>
+                                                    <Button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handlePayInvoice(
+                                                          tInv,
+                                                          undefined,
+                                                          service,
+                                                        )
+                                                      }
+                                                      disabled={
+                                                        actionLoading !== null
+                                                      }
+                                                      className="h-[28px] px-3 text-white rounded-[6px] text-xs font-normal cursor-pointer hover:brightness-110 transition-all"
+                                                      style={{
+                                                        backgroundColor:
+                                                          roleSettings.pageTabColor,
+                                                      }}
+                                                    >
+                                                      Pay Now
+                                                    </Button>
+                                                    {role === "admin" && (
+                                                      <Button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleOpenManualPayment(
+                                                            tInv,
+                                                          )
+                                                        }
+                                                        disabled={
+                                                          actionLoading !== null
+                                                        }
+                                                        className="h-[28px] px-3 text-emerald-600 bg-white border border-emerald-500 rounded-[6px] text-xs font-normal cursor-pointer hover:bg-emerald-600 hover:text-white transition-all"
+                                                      >
+                                                        Mark Paid
+                                                      </Button>
+                                                    )}
+                                                  </>
+                                                )}
+                                                {tPaid && (
+                                                  <Button
+                                                    type="button"
+                                                    disabled
+                                                    className="h-[28px] px-3 text-white rounded-[6px] text-xs font-normal bg-[#6BAE41] cursor-not-allowed opacity-90"
+                                                  >
+                                                    Paid
+                                                  </Button>
+                                                )}
+                                              </>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    },
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2436,6 +2692,136 @@ export default function OrderBillingModal({
                               </div>
                             </AccordionTrigger>
                             <AccordionContent className="p-4 space-y-3 bg-white">
+                              {(() => {
+                                const transferredMainInvs = (
+                                  Array.isArray(invoices) ? invoices : []
+                                ).filter((inv: any) => {
+                                  if (!inv) return false;
+                                  const isTrans = Boolean(
+                                    inv.original_agent_id ||
+                                      inv.transferred_at ||
+                                      inv.original_agent,
+                                  );
+                                  if (!isTrans) return false;
+                                  const st = String(
+                                    inv.status || "",
+                                  ).toLowerCase();
+                                  if (
+                                    ["void", "cancelled", "canceled"].includes(
+                                      st,
+                                    )
+                                  )
+                                    return false;
+                                  const notes = String(
+                                    inv.notes || "",
+                                  ).toLowerCase();
+                                  if (
+                                    notes.includes("consolidated") ||
+                                    notes.includes("add-on service invoice")
+                                  )
+                                    return true;
+                                  if (notes.includes("service invoice"))
+                                    return false;
+                                  return isMainInvoice(inv);
+                                });
+                                if (transferredMainInvs.length === 0)
+                                  return null;
+                                return (
+                                  <div className="space-y-2">
+                                    {transferredMainInvs.map((tmInv: any) => {
+                                      const tmPaid = isSingleInvoicePaid(tmInv);
+                                      const tmBlocked =
+                                        !tmPaid &&
+                                        userType === "agent" &&
+                                        orderCalculations.payAllBlockedByMedia;
+                                      const tmTotal =
+                                        parseFloat(
+                                          String(tmInv.total || "0"),
+                                        ) || 0;
+                                      return (
+                                        <div
+                                          key={tmInv.uuid || tmInv.id}
+                                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-[6px] bg-indigo-50/70 border border-indigo-200"
+                                        >
+                                          <div className="flex flex-wrap items-center gap-2 text-xs text-indigo-950">
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 border border-indigo-300 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 uppercase">
+                                              <ArrowRightLeft className="h-3 w-3" />
+                                              {getTransferredFromLabel(tmInv)}
+                                            </span>
+                                            <span className="font-semibold">
+                                              Transferred Main Invoice:
+                                            </span>
+                                            {!tmBlocked && (
+                                              <span>
+                                                {tmInv.invoice_number ||
+                                                  `INV-${tmInv.id}`}
+                                              </span>
+                                            )}
+                                            <span
+                                              className={`px-2 py-0.5 text-[10px] rounded-full uppercase font-medium ${
+                                                tmPaid
+                                                  ? "bg-emerald-100 text-emerald-800"
+                                                  : "bg-indigo-100 text-indigo-800"
+                                              }`}
+                                            >
+                                              {tmPaid
+                                                ? "paid"
+                                                : tmBlocked
+                                                  ? "in progress"
+                                                  : tmInv.status || "unpaid"}
+                                            </span>
+                                            {!tmBlocked && (
+                                              <span className="font-semibold text-gray-900">
+                                                {tmTotal.toLocaleString(
+                                                  "en-US",
+                                                  {
+                                                    style: "currency",
+                                                    currency: "USD",
+                                                  },
+                                                )}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            <Button
+                                              type="button"
+                                              disabled={tmBlocked}
+                                              onClick={() =>
+                                                handleOpenInvoiceDoc(tmInv)
+                                              }
+                                              className={`h-[30px] px-3 bg-white border border-indigo-300 text-indigo-700 rounded-[6px] text-xs font-medium transition-colors ${
+                                                tmBlocked
+                                                  ? "opacity-50 cursor-not-allowed"
+                                                  : "hover:bg-indigo-600 hover:text-white cursor-pointer"
+                                              }`}
+                                            >
+                                              View Transferred Invoice
+                                            </Button>
+                                            {!tmPaid && !tmBlocked && (
+                                              <Button
+                                                type="button"
+                                                disabled={
+                                                  actionLoading !== null
+                                                }
+                                                onClick={() =>
+                                                  handlePayInvoice(tmInv)
+                                                }
+                                                className="h-[30px] px-3 text-white rounded-[6px] text-xs font-normal cursor-pointer hover:brightness-110 transition-all"
+                                                style={{
+                                                  backgroundColor:
+                                                    roleSettings.pageTabColor,
+                                                }}
+                                              >
+                                                Pay Now
+                                              </Button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })()}
                               <div className="space-y-3">
                                 {billing.services.map((service) =>
                                   renderOrderServiceCard(
@@ -2464,6 +2850,23 @@ export default function OrderBillingModal({
                             </AccordionTrigger>
                             <AccordionContent className="p-4 space-y-3 bg-white">
                               {(() => {
+                                const hasRemainingCoAgent =
+                                  getServiceOriginalAndTransferredInvoices({
+                                    invoices,
+                                  }).hasRemainingCoAgentInvoices;
+                                if (!hasRemainingCoAgent) {
+                                  return (
+                                    <div className="flex items-center gap-2 rounded-[6px] border border-indigo-200 bg-indigo-50/60 px-4 py-3 text-xs text-indigo-900">
+                                      <ArrowRightLeft className="h-4 w-4 text-indigo-600 shrink-0" />
+                                      <span>
+                                        All co-agent invoices for this order
+                                        have been transferred to the main agent.
+                                        View and pay them inside the Main Agent
+                                        section above.
+                                      </span>
+                                    </div>
+                                  );
+                                }
                                 const coAgentMainInv = getBestTargetInvoice(
                                   invoices,
                                   undefined,
@@ -2472,8 +2875,9 @@ export default function OrderBillingModal({
                                   userType,
                                   "co-agent",
                                 );
-                                if (!coAgentMainInv) return null;
                                 return (
+                                  <>
+                                    {coAgentMainInv && (
                                   <div className="flex items-center justify-between px-3 py-2 rounded-[6px] bg-blue-50/70 border border-blue-200">
                                     <div className="flex items-center gap-2 text-xs text-blue-950">
                                       <span className="font-semibold">
@@ -2487,36 +2891,58 @@ export default function OrderBillingModal({
                                         {coAgentMainInv.status || "unpaid"}
                                       </span>
                                     </div>
-                                    <Button
-                                      type="button"
-                                      disabled={
-                                        userType === "agent" &&
-                                        orderCalculations.payAllBlockedByMedia
-                                      }
-                                      onClick={() =>
-                                        handleOpenInvoiceDoc(coAgentMainInv)
-                                      }
-                                      className={`h-[30px] px-3 bg-white border border-blue-300 text-blue-700 rounded-[6px] text-xs font-medium transition-colors ${
-                                        userType === "agent" &&
-                                        orderCalculations.payAllBlockedByMedia
-                                          ? "opacity-50 cursor-not-allowed"
-                                          : "hover:bg-blue-600 hover:text-white cursor-pointer"
-                                      }`}
-                                    >
-                                      View Co-Agent Invoice
-                                    </Button>
+                                    <div className="flex items-center gap-2">
+                                      {canTransferInvoiceToPrimary(
+                                        coAgentMainInv,
+                                      ) && (
+                                        <Button
+                                          type="button"
+                                          disabled={isTransferringInvoice}
+                                          onClick={() =>
+                                            setTransferModal({
+                                              open: true,
+                                              invoice: coAgentMainInv,
+                                            })
+                                          }
+                                          className="h-[30px] px-3 bg-white border border-indigo-400 text-indigo-700 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                          <ArrowRightLeft className="h-3.5 w-3.5" />
+                                          Transfer to Main Agent
+                                        </Button>
+                                      )}
+                                      <Button
+                                        type="button"
+                                        disabled={
+                                          userType === "agent" &&
+                                          orderCalculations.payAllBlockedByMedia
+                                        }
+                                        onClick={() =>
+                                          handleOpenInvoiceDoc(coAgentMainInv)
+                                        }
+                                        className={`h-[30px] px-3 bg-white border border-blue-300 text-blue-700 rounded-[6px] text-xs font-medium transition-colors ${
+                                          userType === "agent" &&
+                                          orderCalculations.payAllBlockedByMedia
+                                            ? "opacity-50 cursor-not-allowed"
+                                            : "hover:bg-blue-600 hover:text-white cursor-pointer"
+                                        }`}
+                                      >
+                                        View Co-Agent Invoice
+                                      </Button>
+                                    </div>
                                   </div>
+                                    )}
+                                    <div className="space-y-3">
+                                      {billing.services.map((service) =>
+                                        renderOrderServiceCard(
+                                          service,
+                                          coSplitPct / 100,
+                                          true,
+                                        ),
+                                      )}
+                                    </div>
+                                  </>
                                 );
                               })()}
-                              <div className="space-y-3">
-                                {billing.services.map((service) =>
-                                  renderOrderServiceCard(
-                                    service,
-                                    coSplitPct / 100,
-                                    true,
-                                  ),
-                                )}
-                              </div>
                             </AccordionContent>
                           </AccordionItem>
                         </Accordion>
@@ -2619,6 +3045,18 @@ export default function OrderBillingModal({
                     ) : (
                       <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-amber-100 text-amber-800 uppercase border border-amber-300 whitespace-nowrap">
                         Orphan Invoice
+                      </span>
+                    )}
+                    {(serviceInvoicePopup.invoice.transferred_at ||
+                      serviceInvoicePopup.invoice.original_agent) && (
+                      <span className="px-2.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-indigo-100 text-indigo-800 uppercase border border-indigo-300 whitespace-nowrap">
+                        Transferred
+                        {serviceInvoicePopup.invoice.original_agent
+                          ? ` from ${
+                              `${serviceInvoicePopup.invoice.original_agent.first_name || ""} ${serviceInvoicePopup.invoice.original_agent.last_name || ""}`.trim() ||
+                              serviceInvoicePopup.invoice.original_agent.email
+                            }`
+                          : ""}
                       </span>
                     )}
                   </div>
@@ -2737,17 +3175,45 @@ export default function OrderBillingModal({
                     !isEditingInvoice &&
                     !["PAID", "VOID", "REFUNDED"].includes(
                       (serviceInvoicePopup.invoice.status || "").toUpperCase(),
-                    ) && (
-                      <Button
-                        onClick={() =>
-                          handlePayInvoice(serviceInvoicePopup.invoice)
-                        }
-                        className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer"
-                        style={{ backgroundColor: roleSettings.pageTabColor }}
-                      >
-                        Pay Now
-                      </Button>
-                    )}
+                    ) && (() => {
+                      const inv = serviceInvoicePopup.invoice;
+                      const invOwnerUuid = inv.agent?.uuid || inv.agent_uuid;
+                      const invAgentType = (inv.agent_type || "").toLowerCase();
+                      const isTransferred = Boolean(
+                        inv.original_agent_id || inv.transferred_at,
+                      );
+                      const isOwnedByCurrentUser = Boolean(
+                        currentUser?.uuid &&
+                          invOwnerUuid &&
+                          currentUser.uuid === invOwnerUuid,
+                      );
+                      const isUnpaidCoAgentInvoice =
+                        !isTransferred &&
+                        ["co-agent", "co_agent"].includes(invAgentType) &&
+                        !isOwnedByCurrentUser;
+
+                      if (isUnpaidCoAgentInvoice) {
+                        return (
+                          <Button
+                            onClick={() => handlePayInvoice(inv, "on_behalf")}
+                            className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer"
+                            style={{ backgroundColor: roleSettings.pageTabColor }}
+                          >
+                            Pay on Behalf
+                          </Button>
+                        );
+                      }
+
+                      return (
+                        <Button
+                          onClick={() => handlePayInvoice(inv)}
+                          className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer"
+                          style={{ backgroundColor: roleSettings.pageTabColor }}
+                        >
+                          Pay Now
+                        </Button>
+                      );
+                    })()}
 
                   {isAdmin &&
                     !isEditingInvoice &&
@@ -2761,6 +3227,25 @@ export default function OrderBillingModal({
                         className="h-[30px] px-3 text-emerald-600 bg-white border border-emerald-500 rounded-[6px] text-xs font-normal transition-all flex items-center justify-center cursor-pointer hover:bg-emerald-600 hover:text-white active:scale-[0.98]"
                       >
                         Mark Paid
+                      </Button>
+                    )}
+
+                  {!isEditingInvoice &&
+                    canTransferInvoiceToPrimary(
+                      serviceInvoicePopup.invoice,
+                    ) && (
+                      <Button
+                        onClick={() =>
+                          setTransferModal({
+                            open: true,
+                            invoice: serviceInvoicePopup.invoice,
+                          })
+                        }
+                        disabled={isTransferringInvoice}
+                        className="h-[30px] px-3 text-indigo-700 bg-white border border-indigo-500 rounded-[6px] text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer hover:bg-indigo-600 hover:text-white active:scale-[0.98]"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                        Transfer to Main Agent
                       </Button>
                     )}
                 </div>
@@ -3189,6 +3674,75 @@ export default function OrderBillingModal({
           setSelectMediaTarget(null);
         }}
       />
+
+      <Dialog
+        open={transferModal.open}
+        onOpenChange={(open) => {
+          if (!isTransferringInvoice) {
+            setTransferModal({
+              open,
+              invoice: open ? transferModal.invoice : null,
+            });
+            if (!open) setTransferReason("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-md font-alexandria">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold flex items-center gap-2">
+              <ArrowRightLeft className="h-5 w-5 text-indigo-600" />
+              Transfer to Main Agent
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-sm text-gray-700">
+            <p>
+              This will transfer ownership of this co-agent&apos;s unpaid
+              invoice (and any linked unpaid service invoices for this order) to
+              the main agent.
+            </p>
+            <p className="text-xs text-gray-500">
+              Once paid, these invoices will sync to QuickBooks under the main
+              agent&apos;s customer account.
+            </p>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-gray-700">
+                Reason (optional)
+              </label>
+              <textarea
+                value={transferReason}
+                onChange={(e) => setTransferReason(e.target.value)}
+                rows={3}
+                placeholder="e.g., Co-agent did not pay; main agent taking over responsibility."
+                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isTransferringInvoice}
+              onClick={() => {
+                setTransferModal({ open: false, invoice: null });
+                setTransferReason("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={isTransferringInvoice}
+              onClick={handleConfirmTransferToPrimary}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {isTransferringInvoice && (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              )}
+              Confirm Transfer
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

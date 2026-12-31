@@ -915,6 +915,9 @@ export default function SendToClientModal({
           setTargetEmailRoles(selectedRoles);
           setShowEmailModal(true);
         }}
+        onCancel={() => {
+          setShowNotifyPrompt(false);
+        }}
         onSkip={async () => {
           setShowNotifyPrompt(false);
           const delivery = await executeSendToClient();
