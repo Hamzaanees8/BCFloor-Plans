@@ -4636,6 +4636,7 @@ const Page = () => {
                                                                         onClick={() =>
                                                                           handlePayInvoice(
                                                                             tInv,
+                                                                            billing,
                                                                           )
                                                                         }
                                                                         className="h-[28px] px-3 text-white rounded-[6px] text-xs font-normal cursor-pointer hover:brightness-110 transition-all"
@@ -4894,6 +4895,7 @@ const Page = () => {
                                                                       onClick={() =>
                                                                         handlePayInvoice(
                                                                           tmInv,
+                                                                          billing,
                                                                         )
                                                                       }
                                                                       className="h-[30px] px-3 text-white rounded-[6px] text-xs font-normal cursor-pointer hover:brightness-110 transition-all"
