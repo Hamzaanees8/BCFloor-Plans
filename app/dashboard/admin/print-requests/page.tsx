@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Printer, Eye, CheckCheck, Loader2, Download, FileText } from "lucide-react";
+import { Printer, Eye, CheckCheck, Loader2, Download, FileText, ExternalLink } from "lucide-react";
 import { DownloadFile } from "@/app/dashboard/file-manager/file-manager";
 import { useIsMobile } from "@/hooks/use-mobile";
 import MobilePrintRequestsList from "@/components/mobile/admin/MobilePrintRequestsList";
@@ -361,38 +361,110 @@ const Page = () => {
         const templateKey = featureSheet?.template_key || "N/A";
         const orderId = featureSheet?.order_id || row.original.order_uuid;
         const sheetUuid = featureSheet?.uuid;
+        const isDesignAndPrint =
+          row.original.request_type === "design_and_print" ||
+          (!featureSheet && (Boolean(tourFile) || Boolean(row.original.order_service_uuid)));
+        const fileManagerUrl = orderId
+          ? `/dashboard/file-manager/${orderId}${
+              row.original.order_service_uuid
+                ? `?serviceId=${row.original.order_service_uuid}`
+                : ""
+            }`
+          : null;
 
-        if (tourFile) {
-          return (
-            <div className="flex flex-col text-[#666666] gap-1 max-w-[200px]">
-              <span
-                className="font-medium text-[#424242] truncate flex items-center gap-1"
-                title={tourFile.name || "Approved Print PDF"}
-              >
-                <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="truncate">{tourFile.name || "Design & Print PDF"}</span>
+        if (isDesignAndPrint) {
+          const designStage =
+            row.original.design_stage ||
+            (tourFile
+              ? tourFile.is_agent_approved
+                ? "approved_to_print"
+                : "proof_uploaded"
+              : "needs_design");
+
+          const stageBadge =
+            designStage === "approved_to_print" ? (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                Approved to Print
               </span>
-              <div className="flex items-center gap-3">
-                {tourFile.url && (
-                  <a
-                    href={tourFile.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs font-medium"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Eye className="w-3 h-3" />
-                    View
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => handleDownloadApprovedPdf(tourFile, e)}
-                  className="inline-flex items-center gap-1 text-emerald-700 hover:underline text-xs font-medium cursor-pointer"
+            ) : designStage === "proof_uploaded" ? (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-800 border border-sky-200 whitespace-nowrap">
+                Proof Uploaded
+              </span>
+            ) : (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
+                Needs Design
+              </span>
+            );
+
+          return (
+            <div className="flex flex-col text-[#666666] gap-1 max-w-[230px]">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className="font-medium text-[#424242] truncate flex items-center gap-1"
+                  title={tourFile?.name || row.original.service_name || "Design & Print"}
                 >
-                  <Download className="w-3 h-3" />
-                  Download
-                </button>
+                  <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span className="truncate">
+                    {row.original.service_name || tourFile?.name || "Design & Print"}
+                  </span>
+                </span>
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+                  Design &amp; Print
+                </span>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {stageBadge}
+                {designStage === "needs_design" ? (
+                  fileManagerUrl && (
+                    <a
+                      href={fileManagerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs font-medium"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open File Manager
+                    </a>
+                  )
+                ) : (
+                  <>
+                    {tourFile?.url && (
+                      <a
+                        href={tourFile.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs font-medium"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Eye className="w-3 h-3" />
+                        View
+                      </a>
+                    )}
+                    {tourFile && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleDownloadApprovedPdf(tourFile, e)}
+                        className="inline-flex items-center gap-1 text-emerald-700 hover:underline text-xs font-medium cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        Download
+                      </button>
+                    )}
+                    {designStage === "proof_uploaded" && fileManagerUrl && (
+                      <a
+                        href={fileManagerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-gray-600 hover:text-blue-600 hover:underline text-xs font-medium"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        File Manager
+                      </a>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           );

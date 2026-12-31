@@ -21,6 +21,7 @@ import {
   Eye,
   Loader2,
   Download,
+  ExternalLink,
 } from 'lucide-react';
 import type { PrintRequest } from '@/app/dashboard/admin/print-requests/print-requests';
 
@@ -92,6 +93,23 @@ export default function MobilePrintRequestsList({
         const isUnread = isAdmin
           ? !req.is_read
           : (!req.agent_read || req.payment_status === 'UNPAID');
+        const orderId = req.feature_sheet?.order_id || req.order_uuid;
+        const isDesignAndPrint =
+          req.request_type === 'design_and_print' ||
+          (!req.feature_sheet && (Boolean(req.tour_file) || Boolean(req.order_service_uuid)));
+        const designStage = isDesignAndPrint
+          ? req.design_stage ||
+            (req.tour_file
+              ? req.tour_file.is_agent_approved
+                ? 'approved_to_print'
+                : 'proof_uploaded'
+              : 'needs_design')
+          : null;
+        const fileManagerUrl = orderId
+          ? `/dashboard/file-manager/${orderId}${
+              req.order_service_uuid ? `?serviceId=${req.order_service_uuid}` : ''
+            }`
+          : null;
 
         return (
           <Card
@@ -206,14 +224,40 @@ export default function MobilePrintRequestsList({
 
                 {/* Template / PDF Info & Actions */}
                 <div className="flex items-center justify-between pt-2 border-t border-gray-100 mt-1 gap-2">
-                  <span className="text-xs text-gray-500 flex items-center gap-1 truncate">
-                    <FileText className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span className="truncate">
-                      {req.tour_file
-                        ? (req.tour_file.name || 'Design & Print PDF')
-                        : (req.feature_sheet?.template_key || 'Standard Template')}
-                    </span>
-                  </span>
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs text-gray-500 flex items-center gap-1 truncate">
+                        <FileText className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                        <span className="truncate">
+                          {isDesignAndPrint
+                            ? (req.service_name || req.tour_file?.name || 'Design & Print')
+                            : (req.feature_sheet?.template_key || 'Standard Template')}
+                        </span>
+                      </span>
+                      {isDesignAndPrint && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+                          Design &amp; Print
+                        </span>
+                      )}
+                    </div>
+                    {isDesignAndPrint && designStage && (
+                      <div>
+                        {designStage === 'approved_to_print' ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            Approved to Print
+                          </span>
+                        ) : designStage === 'proof_uploaded' ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-800 border border-sky-200">
+                            Proof Uploaded
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                            Needs Design
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <Button
                       variant="ghost"
@@ -240,6 +284,22 @@ export default function MobilePrintRequestsList({
                         >
                           <Download className="w-3 h-3 mr-1" />
                           PDF
+                        </a>
+                      </Button>
+                    ) : isDesignAndPrint && fileManagerUrl ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs text-blue-700 hover:bg-blue-50 border-blue-200 shrink-0"
+                        asChild
+                      >
+                        <a
+                          href={fileManagerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <ExternalLink className="w-3 h-3 mr-1" />
+                          File Manager
                         </a>
                       </Button>
                     ) : (req.feature_sheet?.order_id || req.order_uuid) && req.feature_sheet?.uuid ? (

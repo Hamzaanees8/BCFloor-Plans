@@ -89,6 +89,22 @@ export default function PrintRequestDetailModal({
   const orderDisplayNumber = request.order_number || (orderId ? `#${String(orderId).slice(0, 8)}` : null);
   const sheetUuid = request.feature_sheet?.uuid;
   const tourFile = request.tour_file;
+  const isDesignAndPrint =
+    request.request_type === "design_and_print" ||
+    (!request.feature_sheet && (Boolean(tourFile) || Boolean(request.order_service_uuid)));
+  const designStage = isDesignAndPrint
+    ? request.design_stage ||
+      (tourFile
+        ? tourFile.is_agent_approved
+          ? "approved_to_print"
+          : "proof_uploaded"
+        : "needs_design")
+    : null;
+  const fileManagerUrl = orderId
+    ? `/dashboard/file-manager/${orderId}${
+        request.order_service_uuid ? `?serviceId=${request.order_service_uuid}` : ""
+      }`
+    : null;
 
   const handleDownloadPdf = async () => {
     if (!tourFile) return;
@@ -162,8 +178,30 @@ export default function PrintRequestDetailModal({
                 <Printer className="w-5 h-5 text-sky-200" />
               </div>
               <div>
-                <DialogTitle className="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                <DialogTitle className="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2 flex-wrap">
                   Print Request Details
+                  {isDesignAndPrint && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-500/30 border border-blue-300/40 text-blue-100">
+                      Design &amp; Print
+                    </span>
+                  )}
+                  {isDesignAndPrint && designStage && (
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                        designStage === "approved_to_print"
+                          ? "bg-emerald-500/30 border-emerald-300/40 text-emerald-100"
+                          : designStage === "proof_uploaded"
+                          ? "bg-sky-500/30 border-sky-300/40 text-sky-100"
+                          : "bg-amber-500/30 border-amber-300/40 text-amber-100"
+                      }`}
+                    >
+                      {designStage === "approved_to_print"
+                        ? "Approved to Print"
+                        : designStage === "proof_uploaded"
+                        ? "Proof Uploaded"
+                        : "Needs Design"}
+                    </span>
+                  )}
                   {orderDisplayNumber && (
                     <span className="text-xs font-normal px-2 py-0.5 rounded bg-white/20 text-sky-100">
                       Order {orderDisplayNumber}
@@ -269,6 +307,23 @@ export default function PrintRequestDetailModal({
             </div>
           </div>
 
+          {/* Special Callout for Design & Print needing design */}
+          {isDesignAndPrint && !tourFile && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 space-y-1">
+              <div className="flex items-center gap-2 font-bold text-amber-950">
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-200/80 text-amber-950 border border-amber-300">
+                  Needs Design
+                </span>
+                <span>{request.service_name || "Design & Print Service"}</span>
+              </div>
+              <p className="leading-relaxed">
+                This Design &amp; Print service has no PDF proof uploaded yet. Open the order&apos;s
+                File Manager tab to design and upload the print PDF — you can work on and print it
+                before or after payment.
+              </p>
+            </div>
+          )}
+
           {/* Print Job Specifications Grid */}
           <div className="bg-white rounded-xl p-4 border border-gray-200/80 shadow-xs space-y-3">
             <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600 flex items-center gap-1.5">
@@ -300,13 +355,23 @@ export default function PrintRequestDetailModal({
               {/* Template / PDF Tile */}
               <div className="p-3 rounded-lg bg-gray-50 border border-gray-100 flex flex-col justify-between">
                 <span className="text-[11px] font-semibold text-gray-600 flex items-center gap-1">
-                  <FileText className="w-3 h-3 text-gray-600" /> {tourFile ? "Approved PDF" : "Template"}
+                  <FileText className="w-3 h-3 text-gray-600" />{" "}
+                  {tourFile ? "Approved PDF" : isDesignAndPrint ? "Service" : "Template"}
                 </span>
                 <span
                   className="text-xs font-bold text-gray-800 mt-1 truncate"
-                  title={tourFile?.name || request.feature_sheet?.template_key}
+                  title={
+                    tourFile?.name ||
+                    (isDesignAndPrint
+                      ? request.service_name || "Design & Print"
+                      : request.feature_sheet?.template_key)
+                  }
                 >
-                  {tourFile ? (tourFile.name || "Design & Print PDF") : (request.feature_sheet?.template_key || "Standard")}
+                  {tourFile
+                    ? tourFile.name || "Design & Print PDF"
+                    : isDesignAndPrint
+                    ? request.service_name || "Design & Print"
+                    : request.feature_sheet?.template_key || "Standard"}
                 </span>
               </div>
 
@@ -374,7 +439,32 @@ export default function PrintRequestDetailModal({
                   <Download className="w-3.5 h-3.5" />
                   Download PDF
                 </Button>
+                {fileManagerUrl && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full sm:w-auto text-xs font-semibold text-gray-700 hover:bg-gray-50 border-gray-200 h-9 gap-1.5"
+                    asChild
+                  >
+                    <a href={fileManagerUrl} target="_blank" rel="noreferrer">
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      File Manager
+                    </a>
+                  </Button>
+                )}
               </>
+            ) : isDesignAndPrint && fileManagerUrl ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full sm:w-auto text-xs font-semibold text-blue-700 hover:text-blue-800 hover:bg-blue-50 border-blue-200 h-9 gap-1.5"
+                asChild
+              >
+                <a href={fileManagerUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open in File Manager
+                </a>
+              </Button>
             ) : orderId && sheetUuid ? (
               <Button
                 variant="outline"

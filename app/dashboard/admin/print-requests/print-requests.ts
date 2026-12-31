@@ -15,6 +15,12 @@ export interface PrintRequest {
   payment_status?: "PAID" | "UNPAID";
   order_uuid?: string;
   order_number?: number | string;
+  order_service_id?: number | null;
+  order_service_uuid?: string | null;
+  service_name?: string | null;
+  service_type?: string | null;
+  request_type?: "design_and_print" | "diy_feature_sheet";
+  design_stage?: "needs_design" | "proof_uploaded" | "approved_to_print" | null;
   invoice_uuid?: string;
   invoice_number?: string;
   invoice?: any;
