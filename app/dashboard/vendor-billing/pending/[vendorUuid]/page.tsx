@@ -178,7 +178,12 @@ export default function PendingItemsPage() {
                 const ordersToCalculateTravel: any[] = [];
 
                 allOrdersList.forEach((order: any) => {
-                    const vendorSlots = order.slots?.filter((s: any) => s.vendor_id === vendorUuid || s.vendor?.uuid === vendorUuid);
+                    if (String(order.order_status || "").toLowerCase() === "cancelled") return;
+                    const vendorSlots = order.slots?.filter(
+                        (s: any) =>
+                            String(s?.status || "").toLowerCase() !== "cancelled" &&
+                            (s.vendor_id === vendorUuid || s.vendor?.uuid === vendorUuid),
+                    );
                     if (!vendorSlots || vendorSlots.length === 0) return;
 
                     const addr = buildFullAddress({
@@ -196,16 +201,16 @@ export default function PendingItemsPage() {
                             order.property?.province || order.property?.state,
                         country: order.property?.country,
                     });
-                    // Include already-invoiced completed stops in the day chain so a
-                    // split invoice on the same day never loses its incoming leg from
-                    // an earlier stop; we only bill legs whose destination is in pendingOrderIds.
-                    const hasCompletedTravelSvc = order.services?.some((s: any) =>
+                    // Include all non-cancelled travel-required stops in the day chain
+                    // so an order never loses its incoming leg from an earlier stop;
+                    // we ONLY bill legs whose destination is in pendingOrderIds.
+                    const hasTravelRequiredSvc = order.services?.some((s: any) =>
+                        String(s?.status || "").toLowerCase() !== "cancelled" &&
                         vendorSlots.some((slot: any) => String(slot.service_id) === String(s.service_id)) &&
-                        (s.service?.is_travel_required || s.is_travel_required) &&
-                        (s.is_completed === true || s.is_completed === 1)
+                        (s.service?.is_travel_required || s.is_travel_required)
                     );
 
-                    if (addr && hasCompletedTravelSvc) {
+                    if (addr && hasTravelRequiredSvc) {
                         const firstSlot = vendorSlots[0];
                         ordersToCalculateTravel.push({
                             id: order.id,

@@ -360,92 +360,107 @@ const Schedule = ({ currentOrder, squareFootage: propSquareFootage, invalidServi
         setRecommendTimeMap(newRecommendTimeMap);
     }, [currentOrder]);
     useEffect(() => {
+        let cancelled = false;
         async function loadAndCalculate() {
-            if (!vendorsData.length || !currentOrder?.property || !servicesData.length) return;
+            if (!vendorsData.length || !currentOrder?.property || !servicesData.length) {
+                setIsCalculating(false);
+                return;
+            }
 
             setIsCalculating(true);
 
-            // 1. Filter vendors
-            const addressString = `${currentOrder?.property.address}, ${currentOrder?.property.city}, ${currentOrder?.property.country}`;
-            const result: Record<string, VendorData[]> = {};
-            const overridable: Record<string, VendorData[]> = {};
+            try {
+                // 1. Filter vendors
+                const addressString = `${currentOrder?.property.address}, ${currentOrder?.property.city}, ${currentOrder?.property.country}`;
+                const result: Record<string, VendorData[]> = {};
+                const overridable: Record<string, VendorData[]> = {};
 
-            for (const service of servicesData) {
-                const vendorsForService = vendorsData.filter(v =>
-                    v.vendor_services?.some(vs => vs.service?.uuid === service.uuid)
-                );
+                for (const service of servicesData) {
+                    const vendorsForService = vendorsData.filter(v =>
+                        v.vendor_services?.some(vs => vs.service?.uuid === service.uuid)
+                    );
 
-                const insideResults = await Promise.all(
-                    vendorsForService.map(async vendor => {
-                        const force_service_area = vendor.settings?.force_service_area;
-                        const isForced = force_service_area === 1 || force_service_area === true;
+                    const insideResults = await Promise.all(
+                        vendorsForService.map(async vendor => {
+                            const force_service_area = vendor.settings?.force_service_area;
+                            const isForced = force_service_area === 1 || force_service_area === true;
 
-                        // Parse coordinates — check if a geofence has been drawn
-                        let hasCoordinates = false;
-                        try {
-                            const coords = JSON.parse(vendor.coordinates as unknown as string);
-                            hasCoordinates = Array.isArray(coords) && coords.length >= 3;
-                        } catch {
-                            hasCoordinates = false;
-                        }
+                            // Parse coordinates — check if a geofence has been drawn
+                            let hasCoordinates = false;
+                            try {
+                                const coords = JSON.parse(vendor.coordinates as unknown as string);
+                                hasCoordinates = Array.isArray(coords) && coords.length >= 3;
+                            } catch {
+                                hasCoordinates = false;
+                            }
 
-                        if (isForced) {
-                            // force_service_area=true: always check geofence, NEVER overridable
+                            if (isForced) {
+                                // force_service_area=true: always check geofence, NEVER overridable
+                                const inside = await isPropertyInsideVendorArea(addressString, vendor);
+                                return { vendor, inside, canOverride: false };
+                            }
+
+                            if (!hasCoordinates) {
+                                // force_service_area=false, no geofence drawn: always available
+                                return { vendor, inside: true, canOverride: false };
+                            }
+
+                            // force_service_area=false but a geofence IS drawn:
+                            // Check if the property falls inside it.
+                            // If outside → vendor is overridable (admin can bypass with Schedule Override).
                             const inside = await isPropertyInsideVendorArea(addressString, vendor);
-                            return { vendor, inside, canOverride: false };
-                        }
+                            return { vendor, inside, canOverride: !inside };
+                        })
+                    );
 
-                        if (!hasCoordinates) {
-                            // force_service_area=false, no geofence drawn: always available
-                            return { vendor, inside: true, canOverride: false };
-                        }
+                    result[service.uuid] = insideResults
+                        .filter(r => r.inside)
+                        .map(r => r.vendor);
 
-                        // force_service_area=false but a geofence IS drawn:
-                        // Check if the property falls inside it.
-                        // If outside → vendor is overridable (admin can bypass with Schedule Override).
-                        const inside = await isPropertyInsideVendorArea(addressString, vendor);
-                        return { vendor, inside, canOverride: !inside };
-                    })
-                );
-
-                result[service.uuid] = insideResults
-                    .filter(r => r.inside)
-                    .map(r => r.vendor);
-
-                overridable[service.uuid] = insideResults
-                    .filter(r => r.canOverride)
-                    .map(r => r.vendor);
-            }
-
-            setFilteredVendorsByService(result);
-            setOverridableVendorsByService(overridable);
-
-            // 2. Load property timezone
-            const fullAddress = `${currentOrder.property.address}, ${currentOrder.property.city}, ${currentOrder.property.province}, ${currentOrder.property.country}`;
-            const location = await getPropertyTimezone(fullAddress);
-            if (location) {
-                setPropertyLocation(location);
-            }
-
-            // 3. Calculate distances for both available and overridable vendors
-            const listingAddress = `${currentOrder.property.address}, ${currentOrder.property.city}, ${currentOrder.property.country}`;
-            const allVendorSets = Object.keys(result).map(svcUuid => {
-                const available = result[svcUuid] ?? [];
-                const override = overridable[svcUuid] ?? [];
-                return [...available, ...override];
-            });
-
-            const distancePromises = allVendorSets.map(async (vendors) => {
-                if (vendors?.length > 0) {
-                    await calculateAllVendorDistances(listingAddress, vendors);
+                    overridable[service.uuid] = insideResults
+                        .filter(r => r.canOverride)
+                        .map(r => r.vendor);
                 }
-            });
-            await Promise.all(distancePromises);
 
-            setIsCalculating(false);
+                if (cancelled) return;
+                setFilteredVendorsByService(result);
+                setOverridableVendorsByService(overridable);
+
+                // 2. Load property timezone
+                const fullAddress = `${currentOrder.property.address}, ${currentOrder.property.city}, ${currentOrder.property.province}, ${currentOrder.property.country}`;
+                const location = await getPropertyTimezone(fullAddress);
+                if (cancelled) return;
+                if (location) {
+                    setPropertyLocation(location);
+                }
+
+                // 3. Calculate distances for both available and overridable vendors
+                const listingAddress = `${currentOrder.property.address}, ${currentOrder.property.city}, ${currentOrder.property.country}`;
+                const allVendorSets = Object.keys(result).map(svcUuid => {
+                    const available = result[svcUuid] ?? [];
+                    const override = overridable[svcUuid] ?? [];
+                    return [...available, ...override];
+                });
+
+                const distancePromises = allVendorSets.map(async (vendors) => {
+                    if (vendors?.length > 0) {
+                        await calculateAllVendorDistances(listingAddress, vendors);
+                    }
+                });
+                await Promise.all(distancePromises);
+            } catch (err) {
+                console.error("Error in loadAndCalculate:", err);
+            } finally {
+                if (!cancelled) {
+                    setIsCalculating(false);
+                }
+            }
         }
 
         loadAndCalculate();
+        return () => {
+            cancelled = true;
+        };
     }, [vendorsData, servicesData, currentOrder, googleReady]);
 
     const formatTravelTime = (minutes: number) => {
@@ -488,29 +503,47 @@ const Schedule = ({ currentOrder, squareFootage: propSquareFootage, invalidServi
         const estimatedTimes: Record<string, number> = {};
 
         await new Promise<void>((resolve) => {
-            service.getDistanceMatrix(
-                {
-                    origins: [address],
-                    destinations,
-                    travelMode: window.google.maps.TravelMode.DRIVING,
-                },
-                (response, status) => {
-                    if (status === "OK" && response?.rows?.[0]?.elements?.length) {
-                        response.rows[0].elements.forEach((element, i) => {
-                            const vendorUUID = vendorUUIDs[i];
-                            if (vendorUUID && element.status === "OK") {
-                                const durationInMinutes = Math.ceil(
-                                    element.duration.value / 60
-                                );
-                                estimatedTimes[vendorUUID] = durationInMinutes;
-                            }
-                        });
-                    } else {
-                        console.error("Distance Matrix failed:", status, response);
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve();
+            };
+
+            const timer = setTimeout(() => {
+                console.error("Distance Matrix timed out");
+                finish();
+            }, 12000);
+
+            try {
+                service.getDistanceMatrix(
+                    {
+                        origins: [address],
+                        destinations,
+                        travelMode: window.google.maps.TravelMode.DRIVING,
+                    },
+                    (response, status) => {
+                        if (status === "OK" && response?.rows?.[0]?.elements?.length) {
+                            response.rows[0].elements.forEach((element, i) => {
+                                const vendorUUID = vendorUUIDs[i];
+                                if (vendorUUID && element.status === "OK") {
+                                    const durationInMinutes = Math.ceil(
+                                        element.duration.value / 60
+                                    );
+                                    estimatedTimes[vendorUUID] = durationInMinutes;
+                                }
+                            });
+                        } else {
+                            console.error("Distance Matrix failed:", status, response);
+                        }
+                        finish();
                     }
-                    resolve();
-                }
-            );
+                );
+            } catch (err) {
+                console.error("Distance Matrix error:", err);
+                finish();
+            }
         });
 
         setVendorDistances((prev) => ({ ...prev, ...estimatedTimes }));

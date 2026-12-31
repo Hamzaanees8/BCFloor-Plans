@@ -153,9 +153,9 @@ export default function PrintRequestDetailModal({
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="w-[92vw] sm:w-[580px] max-w-[580px] rounded-xl p-0 font-alexandria overflow-hidden shadow-2xl border border-gray-200 [&>button]:hidden">
+      <DialogContent className="w-[92vw] sm:w-[580px] max-w-[580px] max-h-[90vh] flex flex-col gap-0 rounded-xl p-0 font-alexandria overflow-hidden shadow-2xl border border-gray-200 [&>button]:hidden">
         {/* Styled Differentiated Modal Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-[#0B2545] to-[#133E68] text-white px-6 py-5 relative">
+        <div className="shrink-0 bg-gradient-to-r from-slate-900 via-[#0B2545] to-[#133E68] text-white px-6 py-5 relative">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white shadow-inner">
@@ -190,7 +190,7 @@ export default function PrintRequestDetailModal({
         </div>
 
         {/* Modal Scrollable Body */}
-        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto bg-gray-50/50">
+        <div className="flex-1 min-h-0 p-6 space-y-4 overflow-y-auto bg-gray-50/50">
           {/* Dual Status Bar */}
           <div className="bg-white rounded-xl p-3.5 border border-gray-200/80 shadow-xs grid grid-cols-2 gap-3 divide-x divide-gray-100">
             {/* Fulfillment Status */}
@@ -341,7 +341,7 @@ export default function PrintRequestDetailModal({
         </div>
 
         {/* Modal Action Footer */}
-        <div className="bg-white border-t border-gray-200 px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+        <div className="shrink-0 bg-white border-t border-gray-200 px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-2.5">
           {/* Left Action: Preview Sheet or View/Download Approved PDF */}
           <div className="flex items-center gap-2 flex-wrap">
             {tourFile ? (

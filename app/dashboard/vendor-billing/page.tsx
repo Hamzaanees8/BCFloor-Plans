@@ -93,6 +93,7 @@ export interface Vendor {
 
 export interface ServiceRecord {
   service_id?: number;
+  status?: string;
   service?: {
     id: number;
     name: string;
@@ -114,6 +115,7 @@ export interface ServiceRecord {
 export interface Order {
   id: number;
   created_at: string;
+  order_status?: string;
   slots: Slot[];
   services: ServiceRecord[];
   // Flat fields returned directly by GET /orders
@@ -1288,32 +1290,38 @@ const Page = () => {
 
       setTravelCosts(newTravelCosts);
 
-      // Compute exact completed-only travel total using the same day-wise chain
-      // as Review & Map Billing (pending/[vendorUuid]) so both pages always match.
-      const completedByOrder = new Map<
+      // Compute exact completed-only travel total using the FULL day-wise chain
+      // (including earlier uncompleted/in-progress stops on the same day so a
+      // completed stop never loses its incoming leg and drops to 0 km), then sum
+      // ONLY legs whose destination order has a completed service.
+      const completedOrderIds = new Set(
+        withAddr.filter((u) => u.isCompleted).map((u) => u.orderId),
+      );
+      const allByOrder = new Map<
         number,
         { id: number; address: string; date: string; startTime: string }
       >();
-      withAddr
-        .filter((u) => u.isCompleted)
-        .forEach((u) => {
-          if (!completedByOrder.has(u.orderId)) {
-            completedByOrder.set(u.orderId, {
-              id: u.orderId,
-              address: u.propertyAddress,
-              date: u.date || "",
-              startTime: u.startTime || "08:00",
-            });
-          }
-        });
+      withAddr.forEach((u) => {
+        if (!allByOrder.has(u.orderId)) {
+          allByOrder.set(u.orderId, {
+            id: u.orderId,
+            address: u.propertyAddress,
+            date: u.date || "",
+            startTime: u.startTime || "08:00",
+          });
+        }
+      });
 
-      if (completedByOrder.size > 0) {
-        const { legs: completedLegs } = buildDailyTravelLegs(
-          Array.from(completedByOrder.values()),
+      if (completedOrderIds.size > 0 && allByOrder.size > 0) {
+        const { legs: fullChainLegs } = buildDailyTravelLegs(
+          Array.from(allByOrder.values()),
           {
             startLocationAddress,
             isBetweenAppointments,
           },
+        );
+        const completedLegs = fullChainLegs.filter((leg) =>
+          completedOrderIds.has(Number(leg.stop.id)),
         );
         if (completedLegs.length > 0) {
           const completedBatch = await batchCalculateTravelCosts(completedLegs);
@@ -1843,8 +1851,17 @@ const Page = () => {
     orderData.forEach((order: Order) => {
       if (!order.slots || order.slots.length === 0) return;
 
+      const isOrderCancelled =
+        String(order.order_status || "").toLowerCase() === "cancelled";
+
+      // Filter out cancelled slots
+      const activeSlots = order.slots.filter(
+        (s: any) => String(s?.status || "").toLowerCase() !== "cancelled",
+      );
+      if (activeSlots.length === 0) return;
+
       // group slots by service_id
-      const groupedSlots = order.slots.reduce<Record<number, Slot[]>>(
+      const groupedSlots = activeSlots.reduce<Record<number, Slot[]>>(
         (acc, slot) => {
           const sid = slot.service_id;
           if (!acc[sid]) acc[sid] = [];
@@ -1861,6 +1878,18 @@ const Page = () => {
         const svcRecord =
           order.services?.find((s) => Number(s.service_id) === sid) ||
           order.services?.find((s) => s.service?.id === sid);
+
+        // Skip cancelled services / cancelled orders unless already paid or invoiced
+        const isSvcPaidOrInvoiced =
+          svcRecord?.vendor_payment != null ||
+          svcRecord?.vendor_paid === true ||
+          svcRecord?.vendor_paid === 1 ||
+          svcRecord?.vendor_invoice_id != null;
+        const isSvcCancelled =
+          String(svcRecord?.status || "").toLowerCase() === "cancelled";
+        if ((isOrderCancelled || isSvcCancelled) && !isSvcPaidOrInvoiced) {
+          return;
+        }
 
         const vendorIds = Array.from(
           new Set(slotsForService.map((s) => s.vendor_id)),

@@ -3225,16 +3225,26 @@ export default function OneDayCalendar({
     let cancelled = false;
     async function resolveVisibleDateTravel() {
       const currentSvc = getServiceDurationForVendor(null).matchedService;
-      if (currentSvc?.is_travel_required === false) return;
-      if (!isGoogleMapsReady) return;
+      if (currentSvc?.is_travel_required === false) {
+        setIsLoadingTravel(false);
+        return;
+      }
+      if (!isGoogleMapsReady) {
+        setIsLoadingTravel(false);
+        return;
+      }
       if (!destinationAddress || !vendorsData.length || !selectedVendors?.length) {
+        setIsLoadingTravel(false);
         return;
       }
 
       const activeVendors = vendorsData.filter(
         (v) => v.uuid && selectedVendors.includes(v.uuid),
       );
-      if (activeVendors.length === 0) return;
+      if (activeVendors.length === 0) {
+        setIsLoadingTravel(false);
+        return;
+      }
 
       const originsMap = new Map<
         string,
@@ -3287,7 +3297,10 @@ export default function OneDayCalendar({
       });
 
       const origins = Array.from(originsMap.values());
-      if (origins.length === 0) return;
+      if (origins.length === 0) {
+        setIsLoadingTravel(false);
+        return;
+      }
 
       const applyResolvedMetrics = (resolved: Map<string, TravelLegMetrics>) => {
         let usedFallback = false;
@@ -3301,6 +3314,7 @@ export default function OneDayCalendar({
       const cachedMap = peekCachedTravelToDestination(origins, destinationAddress);
       if (cachedMap) {
         applyResolvedMetrics(cachedMap);
+        setIsLoadingTravel(false);
         return;
       }
 
@@ -3340,13 +3354,16 @@ export default function OneDayCalendar({
       const currentSvc = getServiceDurationForVendor(null).matchedService;
       if (!isRecommendActive || currentSvc?.is_travel_required === false) {
         setRecommendedMatches([]);
+        setIsLoadingRecommendations(false);
         return;
       }
       if (!isGoogleMapsReady) {
+        setIsLoadingRecommendations(false);
         return;
       }
       if (!destinationAddress || !vendorsData.length || !selectedVendors?.length) {
         setRecommendedMatches([]);
+        setIsLoadingRecommendations(false);
         return;
       }
 
@@ -3355,6 +3372,7 @@ export default function OneDayCalendar({
       );
       if (eligibleVendors.length === 0) {
         setRecommendedMatches([]);
+        setIsLoadingRecommendations(false);
         return;
       }
 
@@ -4805,8 +4823,8 @@ export default function OneDayCalendar({
       if (breakCount > 0 && availableVendorIds.length === 0) {
         return {
           ...slot,
-          title: userType === "admin" ? "Vendor Break" : "Booked",
-          className: userType === "admin" ? "slot-vendor-break" : "slot-booked",
+          title: userType === "admin" ? "Vendor Break" : "Unavailable",
+          className: userType === "admin" ? "slot-vendor-break" : "slot-unavailable",
           extendedProps: { availableVendorIds: [] },
         };
       }
@@ -4838,7 +4856,10 @@ export default function OneDayCalendar({
         }
       }
 
-      // 4. Available Slots check (either valid start slot, free working slot, or continuation of recommended block)
+      // 4. Available Slots check
+      // Note: For agents, freeWorkingVendorsMap is built strictly from bookableSlotsSet,
+      // so isolated short gaps stay Unavailable while tail slots of valid bookable blocks
+      // remain green (and snap to the latest valid start slot on hover/click).
       const isAvailableStart = availableVendorIds.length > 0 && !isTwilightRestricted;
       const freeWorkingVendorIds = freeWorkingVendorsMap.get(slot.start) || [];
       const isFreeWorking = freeWorkingVendorIds.length > 0 && !isTwilightRestricted;
@@ -4927,9 +4948,11 @@ export default function OneDayCalendar({
         const firstStart = dayjs(finalSlots[firstIdx].start);
         finalMinTime = firstStart.format("HH:mm:ss");
         const lastSlot = finalSlots[lastIdx];
-        const endByDuration = lastSlot.className?.includes("slot-available")
-          ? dayjs(lastSlot.start).add(requiredSlotsCountForService * 15, "minute")
-          : dayjs(lastSlot.end);
+        const endByDuration =
+          lastSlot.className?.includes("slot-available") &&
+          !lastSlot.extendedProps?.isShortDuration
+            ? dayjs(lastSlot.start).add(requiredSlotsCountForService * 15, "minute")
+            : dayjs(lastSlot.end);
         const endRaw = dayjs(lastSlot.end);
         const maxEnd = endByDuration.isAfter(endRaw) ? endByDuration : endRaw;
         finalMaxTime = !maxEnd.isSame(firstStart, "day")
@@ -5558,6 +5581,25 @@ export default function OneDayCalendar({
             proposedSlots: validResult.proposedSlotsMap.get(startISO)!,
             requiredDuration: vendorDuration,
           });
+        } else if (!isAdmin && validResult.startSlots.length > 0) {
+          // For agents, allow selecting tail slots that belong to a valid bookable block
+          // by snapping back to the latest valid start slot covering the clicked slot.
+          let snappedProposed: { start: string; end: string }[] | null = null;
+          for (let idx = validResult.startSlots.length - 1; idx >= 0; idx--) {
+            const startSlot = validResult.startSlots[idx];
+            const proposed = validResult.proposedSlotsMap.get(startSlot.start);
+            if (proposed && proposed.some((p) => p.start === startISO)) {
+              snappedProposed = proposed;
+              break;
+            }
+          }
+          if (snappedProposed) {
+            candidates.push({
+              vendor,
+              proposedSlots: snappedProposed,
+              requiredDuration: vendorDuration,
+            });
+          }
         }
       });
 

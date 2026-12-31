@@ -155,8 +155,8 @@ export default function PrintRequestInvoiceModal({
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl w-[95vw] rounded-[8px] p-0 font-alexandria overflow-hidden [&>button]:hidden shadow-2xl">
-        <DialogHeader className="p-4 md:p-6 border-b border-[#E4E4E4] bg-white">
+      <DialogContent className="max-w-4xl w-[95vw] max-h-[90vh] flex flex-col gap-0 rounded-[8px] p-0 font-alexandria overflow-hidden [&>button]:hidden shadow-2xl">
+        <DialogHeader className="shrink-0 p-4 md:p-6 border-b border-[#E4E4E4] bg-white">
           <DialogTitle className="flex flex-col gap-3 w-full font-alexandria">
             {/* Row 1: Title and badges on the left, Close button on the right */}
             <div className="flex justify-between items-center w-full gap-3">
@@ -253,7 +253,7 @@ export default function PrintRequestInvoiceModal({
           </DialogTitle>
         </DialogHeader>
 
-        <div className="max-h-[70vh] overflow-y-auto p-4 md:p-8 bg-[#F9F9F9]">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-8 bg-[#F9F9F9]">
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20 gap-3">
               <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
