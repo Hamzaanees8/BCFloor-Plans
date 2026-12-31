@@ -1029,8 +1029,6 @@ const Page = () => {
         return;
       }
 
-      const paymentPerKm = Number(vendor?.settings?.payment_per_km ?? 0);
-
       setVendorLocationData((prev) =>
         new Map(prev).set(vendorId, {
           vendorId,
