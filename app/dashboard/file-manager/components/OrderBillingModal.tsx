@@ -90,6 +90,7 @@ import {
   getServiceOriginalAndTransferredInvoices,
   getTransferredFromLabel,
   isSingleInvoicePaid,
+  isDIYOrPrintService,
 } from "./splitPaymentStatus";
 import {
   PendingCancellationFeeModal,
@@ -485,15 +486,6 @@ export default function OrderBillingModal({
       : Array.isArray(filesData?.files)
         ? filesData.files
         : [];
-    const linksList: any[] = Array.isArray(filesData?.links)
-      ? filesData.links
-      : [];
-    const hasLinkMedia = (l: any) =>
-      l.has_link === true ||
-      (l.has_link !== false &&
-        ((typeof l.link === "string" && l.link.trim() !== "") ||
-          ((l.link === null || l.link === undefined) &&
-            Boolean(l.uuid || l.id))));
     const hasAttachedDIYFeatureSheet = (svc: any) => {
       const orderServices = Array.isArray(orderData?.services)
         ? orderData.services
@@ -563,29 +555,24 @@ export default function OrderBillingModal({
             ) {
               return false;
             }
-            if (hasAttachedDIYFeatureSheet(svc)) return false;
-            const svcId = svc.service_id;
-            const matchItem = (f: any) =>
-              f.service?.id === svcId ||
-              f.service_id === svcId ||
-              (svc.uuid && f.service?.uuid === svc.uuid) ||
-              (svc.order_service_uuid &&
-                f.service?.uuid === svc.order_service_uuid);
-            const svcFiles = filesList.filter(
-              (f: any) =>
-                !f.is_hidden &&
-                (f.is_admin_approved === true || f.is_complimentary === true) &&
-                matchItem(f),
+            if (
+              hasAttachedDIYFeatureSheet(svc) ||
+              isDIYOrPrintService(svc, orderData?.services)
+            ) {
+              return false;
+            }
+            const matchingOs = (orderData?.services || []).find(
+              (os: any) =>
+                (svc.order_service_uuid && os.uuid === svc.order_service_uuid) ||
+                (svc.uuid && os.uuid === svc.uuid) ||
+                (svc.service_id != null &&
+                  String(os.service_id ?? os.service?.id) ===
+                    String(svc.service_id)),
             );
-            const svcLinks = linksList.filter(
-              (l: any) =>
-                !l.is_hidden &&
-                l.is_admin_approved === true &&
-                hasLinkMedia(l) &&
-                matchItem(l),
+            const isCompleted = Boolean(
+              svc.is_completed || matchingOs?.is_completed,
             );
-            const hasMedia = svcFiles.length > 0 || svcLinks.length > 0;
-            return !hasMedia;
+            return !isCompleted;
           })
         : [];
     const servicesWithoutSelectedMedia =
@@ -600,7 +587,12 @@ export default function OrderBillingModal({
             ) {
               return false;
             }
-            if (hasAttachedDIYFeatureSheet(svc)) return false;
+            if (
+              hasAttachedDIYFeatureSheet(svc) ||
+              isDIYOrPrintService(svc, orderData?.services)
+            ) {
+              return false;
+            }
             const svcId = svc.service_id;
             const matchItem = (f: any) =>
               f.service?.id === svcId ||
@@ -656,6 +648,8 @@ export default function OrderBillingModal({
       userType === "agent" &&
       servicesWithoutMedia.length > 0 &&
       !hasPartialReadyServices;
+    const fullInvoiceBlockedByIncomplete =
+      userType === "agent" && servicesWithoutMedia.length > 0;
 
     // For Admin on split orders, collect one main/consolidated invoice per agent (Main + Co-Agent)
     const adminMainInvoices = (() => {
@@ -742,6 +736,7 @@ export default function OrderBillingModal({
       readyUnpaidServiceUuids,
       hasPartialReadyServices,
       payAllBlockedByMedia,
+      fullInvoiceBlockedByIncomplete,
       shouldShowPayAll,
       orderInvoiceUrl,
       orderHasSplits,
@@ -749,7 +744,7 @@ export default function OrderBillingModal({
       orderFeeInvoices,
       orderDialogInvoices,
     };
-  }, [billing, invoices, currentUser, userType, filesData, orderData]);
+  }, [billing, invoices, currentUser, userType, filesData, orderData, isCoAgentUser]);
 
   // Handle PDF Download
   const handleDownloadInvoice = async (inv: any) => {
@@ -1112,8 +1107,10 @@ export default function OrderBillingModal({
       if (!isAdmin || !inv) return false;
       const agentType = (inv.agent_type || "").toLowerCase();
       const status = (inv.status || "").toLowerCase();
+      if (!["co-agent", "co_agent"].includes(agentType)) return false;
+      // Case #3A: allow transfer from a partially paid co-agent main invoice (moves only unpaid services)
+      if (status === "partially_paid" && isMainInvoice(inv)) return true;
       return (
-        ["co-agent", "co_agent"].includes(agentType) &&
         ["draft", "issued"].includes(status) &&
         parseFloat(inv.paid_amount || "0") <= 0 &&
         !inv.quickbooks_invoice_id
@@ -1233,7 +1230,7 @@ export default function OrderBillingModal({
                               onClick={() => {
                                 if (
                                   userType === "agent" &&
-                                  orderCalculations.payAllBlockedByMedia
+                                  orderCalculations.fullInvoiceBlockedByIncomplete
                                 ) {
                                   return;
                                 }
@@ -1251,24 +1248,24 @@ export default function OrderBillingModal({
                               }}
                               disabled={
                                 userType === "agent" &&
-                                orderCalculations.payAllBlockedByMedia
+                                orderCalculations.fullInvoiceBlockedByIncomplete
                               }
                               title={
                                 userType === "agent" &&
-                                orderCalculations.payAllBlockedByMedia
+                                orderCalculations.fullInvoiceBlockedByIncomplete
                                   ? "Invoices are currently being calculated and will be available once all services are ready."
                                   : undefined
                               }
                               className={`h-[35px] px-4 border border-[#BBBBBB] text-[#666666] bg-white rounded-[6px] text-xs font-normal transition-colors flex items-center justify-center min-w-[100px] ${
                                 userType === "agent" &&
-                                orderCalculations.payAllBlockedByMedia
+                                orderCalculations.fullInvoiceBlockedByIncomplete
                                   ? "opacity-50 cursor-not-allowed"
                                   : "cursor-pointer"
                               }`}
                               onMouseEnter={(e) => {
                                 if (
                                   userType === "agent" &&
-                                  orderCalculations.payAllBlockedByMedia
+                                  orderCalculations.fullInvoiceBlockedByIncomplete
                                 )
                                   return;
                                 e.currentTarget.style.backgroundColor =
@@ -1293,26 +1290,26 @@ export default function OrderBillingModal({
                               }
                               disabled={
                                 (userType === "agent" &&
-                                  orderCalculations.payAllBlockedByMedia) ||
+                                  orderCalculations.fullInvoiceBlockedByIncomplete) ||
                                 downloadingUuid ===
                                   orderCalculations.targetOrderInvoice.uuid
                               }
                               className={`h-[35px] px-3 border border-[#BBBBBB] text-[#666666] bg-white rounded-[6px] text-xs font-normal transition-colors flex items-center justify-center gap-1.5 ${
                                 userType === "agent" &&
-                                orderCalculations.payAllBlockedByMedia
+                                orderCalculations.fullInvoiceBlockedByIncomplete
                                   ? "opacity-50 cursor-not-allowed"
                                   : "cursor-pointer"
                               }`}
                               title={
                                 userType === "agent" &&
-                                orderCalculations.payAllBlockedByMedia
+                                orderCalculations.fullInvoiceBlockedByIncomplete
                                   ? "Invoices are currently being calculated and will be available once all services are ready."
                                   : "Download Invoice PDF"
                               }
                               onMouseEnter={(e) => {
                                 if (
                                   userType === "agent" &&
-                                  orderCalculations.payAllBlockedByMedia
+                                  orderCalculations.fullInvoiceBlockedByIncomplete
                                 )
                                   return;
                                 e.currentTarget.style.backgroundColor =
@@ -1859,6 +1856,18 @@ export default function OrderBillingModal({
                             `${firstCo.first_name || ""} ${firstCo.last_name || ""}`.trim();
                         }
                       }
+                      const isFullyMergedToPrimary = (
+                        Array.isArray(invoices) ? invoices : []
+                      ).some(
+                        (inv: any) =>
+                          inv &&
+                          !isVoidOrCancelled(inv.status) &&
+                          Boolean(inv.split_details?.merged_full_order),
+                      );
+                      if (isFullyMergedToPrimary) {
+                        mainSplitPct = 100;
+                        coSplitPct = 0;
+                      }
                     }
 
                     const renderOrderServiceCard = (
@@ -2155,20 +2164,30 @@ export default function OrderBillingModal({
                                               roleSettings.pageTabColor,
                                           }}
                                         >
-                                          {role === "agent"
-                                            ? orderCalculations.servicesWithoutSelectedMedia.some(
-                                                (s: any) =>
-                                                  (service.uuid &&
-                                                    s.uuid === service.uuid) ||
-                                                  (service.order_service_uuid &&
-                                                    s.order_service_uuid ===
-                                                      service.order_service_uuid) ||
-                                                  s.service_id ===
-                                                    service.service_id,
-                                              )
+                                          {actionLoading?.action === "pay" &&
+                                          actionLoading?.id ===
+                                            (serviceTargetInvoice?.uuid ||
+                                              billing.order_id) ? (
+                                            <>
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                                              Processing...
+                                            </>
+                                          ) : role === "agent" ? (
+                                            orderCalculations.servicesWithoutSelectedMedia.some(
+                                              (s: any) =>
+                                                (service.uuid &&
+                                                  s.uuid === service.uuid) ||
+                                                (service.order_service_uuid &&
+                                                  s.order_service_uuid ===
+                                                    service.order_service_uuid) ||
+                                                s.service_id ===
+                                                  service.service_id,
+                                            )
                                               ? "Pay to Download"
                                               : "Awaiting Payment"
-                                            : "Pay Now"}
+                                          ) : (
+                                            "Pay Now"
+                                          )}
                                         </Button>
 
                                         {role === "admin" &&
@@ -2325,10 +2344,12 @@ export default function OrderBillingModal({
                                     ) : null}
                                     {orderHasSplits && (
                                       <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 border border-blue-200">
-                                        {Math.round(
-                                          currentSplitMultiplier * 100,
-                                        )}
-                                        % share
+                                        {serviceTargetInvoice?.split_details
+                                          ?.merged_full_order
+                                          ? "100% share"
+                                          : `${Math.round(
+                                              currentSplitMultiplier * 100,
+                                            )}% share`}
                                       </span>
                                     )}
                                   </p>
@@ -2641,6 +2662,37 @@ export default function OrderBillingModal({
 
                     if (orderHasSplits) {
                       if (isCoAgentUser) {
+                        const coAgentOwnedInvs = filterInvoicesByAgentRole(
+                          invoices,
+                          "co-agent",
+                        ).filter((inv: any) => !isVoidOrCancelled(inv?.status));
+                        const visibleCoServices =
+                          coAgentOwnedInvs.length === 0
+                            ? []
+                            : billing.services.filter((service: any) =>
+                                coAgentOwnedInvs.some((inv: any) =>
+                                  (Array.isArray(inv?.items) ? inv.items : []).some(
+                                    (it: any) =>
+                                      !it?.is_extra &&
+                                      ((service.uuid &&
+                                        (it?.order_service?.uuid === service.uuid ||
+                                          it?.orderService?.uuid === service.uuid ||
+                                          it?.order_service_uuid === service.uuid)) ||
+                                        (service.id != null &&
+                                          String(
+                                            it?.order_service_id ??
+                                              it?.order_service?.id ??
+                                              "",
+                                          ) === String(service.id)) ||
+                                        (service.service_id != null &&
+                                          String(
+                                            it?.order_service?.service_id ??
+                                              it?.orderService?.service_id ??
+                                              "",
+                                          ) === String(service.service_id))),
+                                  ),
+                                ),
+                              );
                         return (
                           <div className="space-y-4">
                             <div className="border border-[#93C5FD] rounded-[6px] bg-white overflow-hidden shadow-xs">
@@ -2655,15 +2707,26 @@ export default function OrderBillingModal({
                                 </div>
                               </div>
                               <div className="p-4 space-y-3 bg-white">
-                                <div className="space-y-3">
-                                  {billing.services.map((service) =>
-                                    renderOrderServiceCard(
-                                      service,
-                                      coSplitPct / 100,
-                                      true,
-                                    ),
-                                  )}
-                                </div>
+                                {visibleCoServices.length === 0 ? (
+                                  <div className="flex items-center gap-2 rounded-[6px] border border-indigo-200 bg-indigo-50/60 px-4 py-3 text-xs text-indigo-900">
+                                    <ArrowRightLeft className="h-4 w-4 text-indigo-600 shrink-0" />
+                                    <span>
+                                      All of your invoices and services for this
+                                      order have been transferred to the main
+                                      agent.
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-3">
+                                    {visibleCoServices.map((service) =>
+                                      renderOrderServiceCard(
+                                        service,
+                                        coSplitPct / 100,
+                                        true,
+                                      ),
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -2692,6 +2755,53 @@ export default function OrderBillingModal({
                               </div>
                             </AccordionTrigger>
                             <AccordionContent className="p-4 space-y-3 bg-white">
+                              {(() => {
+                                const primaryMain = getBestTargetInvoice(
+                                  invoices,
+                                  undefined,
+                                  undefined,
+                                  currentUser,
+                                  userType,
+                                  "primary",
+                                );
+                                const mergedFrom: any[] = Array.isArray(
+                                  primaryMain?.split_details?.merged_from,
+                                )
+                                  ? primaryMain.split_details.merged_from
+                                  : [];
+                                if (mergedFrom.length === 0) return null;
+                                return (
+                                  <div className="space-y-1.5">
+                                    {mergedFrom.map((entry: any, i: number) => (
+                                      <div
+                                        key={`${entry.agent_id || i}-${entry.transferred_at || i}`}
+                                        className="flex items-center gap-2 rounded-[6px] border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-950"
+                                      >
+                                        <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                                        <span>
+                                          <strong>
+                                            {entry.mode === "full_merge"
+                                              ? "Transferred & Merged (Full):"
+                                              : "Transferred & Merged (Partial):"}
+                                          </strong>{" "}
+                                          Unpaid share from{" "}
+                                          <strong>
+                                            {entry.agent_name || "Co-Agent"}
+                                          </strong>{" "}
+                                          was merged into this invoice
+                                          {entry.transferred_at
+                                            ? ` on ${new Date(entry.transferred_at).toLocaleDateString()}`
+                                            : ""}
+                                          {entry.reason
+                                            ? ` — ${entry.reason}`
+                                            : ""}{" "}
+                                          (recorded for audit &amp; history).
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                               {(() => {
                                 const transferredMainInvs = (
                                   Array.isArray(invoices) ? invoices : []
@@ -2932,13 +3042,63 @@ export default function OrderBillingModal({
                                   </div>
                                     )}
                                     <div className="space-y-3">
-                                      {billing.services.map((service) =>
-                                        renderOrderServiceCard(
-                                          service,
-                                          coSplitPct / 100,
-                                          true,
-                                        ),
-                                      )}
+                                      {(() => {
+                                        const activeCoInvoices =
+                                          filterInvoicesByAgentRole(
+                                            invoices,
+                                            "co-agent",
+                                          ).filter(
+                                            (inv: any) =>
+                                              !isVoidOrCancelled(inv?.status),
+                                          );
+                                        const coServices =
+                                          billing.services.filter(
+                                            (service: any) =>
+                                              activeCoInvoices.some((inv: any) =>
+                                                (Array.isArray(inv?.items)
+                                                  ? inv.items
+                                                  : []
+                                                ).some(
+                                                  (it: any) =>
+                                                    !it?.is_extra &&
+                                                    ((service.uuid &&
+                                                      (it?.order_service?.uuid ===
+                                                        service.uuid ||
+                                                        it?.orderService?.uuid ===
+                                                          service.uuid ||
+                                                        it?.order_service_uuid ===
+                                                          service.uuid)) ||
+                                                      (service.id != null &&
+                                                        String(
+                                                          it?.order_service_id ??
+                                                            it?.order_service
+                                                              ?.id ??
+                                                            "",
+                                                        ) ===
+                                                          String(service.id)) ||
+                                                      (service.service_id !=
+                                                        null &&
+                                                        String(
+                                                          it?.order_service
+                                                            ?.service_id ??
+                                                            it?.orderService
+                                                              ?.service_id ??
+                                                            "",
+                                                        ) ===
+                                                          String(
+                                                            service.service_id,
+                                                          ))),
+                                                ),
+                                              ),
+                                          );
+                                        return coServices.map((service) =>
+                                          renderOrderServiceCard(
+                                            service,
+                                            coSplitPct / 100,
+                                            true,
+                                          ),
+                                        );
+                                      })()}
                                     </div>
                                   </>
                                 );
@@ -3193,24 +3353,38 @@ export default function OrderBillingModal({
                         !isOwnedByCurrentUser;
 
                       if (isUnpaidCoAgentInvoice) {
+                        const isPayingThis =
+                          actionLoading?.action === "pay" &&
+                          actionLoading?.id === (inv.uuid || billing?.order_id);
                         return (
                           <Button
+                            disabled={actionLoading !== null}
                             onClick={() => handlePayInvoice(inv, "on_behalf")}
-                            className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer"
+                            className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer flex items-center gap-1.5"
                             style={{ backgroundColor: roleSettings.pageTabColor }}
                           >
-                            Pay on Behalf
+                            {isPayingThis && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            )}
+                            {isPayingThis ? "Processing..." : "Pay on Behalf"}
                           </Button>
                         );
                       }
 
+                      const isPayingThis =
+                        actionLoading?.action === "pay" &&
+                        actionLoading?.id === (inv.uuid || billing?.order_id);
                       return (
                         <Button
+                          disabled={actionLoading !== null}
                           onClick={() => handlePayInvoice(inv)}
-                          className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer"
+                          className="h-[30px] text-xs px-4 font-normal text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm border-none cursor-pointer flex items-center gap-1.5"
                           style={{ backgroundColor: roleSettings.pageTabColor }}
                         >
-                          Pay Now
+                          {isPayingThis && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                          {isPayingThis ? "Processing..." : "Pay Now"}
                         </Button>
                       );
                     })()}
@@ -3696,13 +3870,16 @@ export default function OrderBillingModal({
           </DialogHeader>
           <div className="space-y-3 text-sm text-gray-700">
             <p>
-              This will transfer ownership of this co-agent&apos;s unpaid
-              invoice (and any linked unpaid service invoices for this order) to
-              the main agent.
+              This will transfer this co-agent&apos;s unpaid invoice(s) to the
+              main agent. Any already-paid co-agent services stay with the
+              co-agent.
             </p>
             <p className="text-xs text-gray-500">
-              Once paid, these invoices will sync to QuickBooks under the main
-              agent&apos;s customer account.
+              If the main agent has not paid yet, unpaid shares are merged into
+              the main agent&apos;s invoice so only one invoice syncs to
+              QuickBooks (with an audit note kept for history). If the main
+              agent has already paid, the unpaid share stays as a separate
+              Transferred invoice.
             </p>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-gray-700">

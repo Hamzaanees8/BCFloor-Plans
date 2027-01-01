@@ -1629,7 +1629,7 @@ const VendorForm = () => {
     } else if (stripeStatus === "refresh") {
       toast.info("Stripe onboarding link expired. Please continue setup.");
     }
-  }, [stripeStatus]);
+  }, [stripeStatus, currentUser?.uuid, idToUse, userId]);
 
   useEffect(() => {
     if (googleSuccess || googleError) {

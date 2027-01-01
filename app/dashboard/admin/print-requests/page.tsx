@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Printer, Eye, CheckCheck, Loader2, Download, FileText, ExternalLink } from "lucide-react";
+import { Printer, Eye, CheckCheck, Loader2, Download, FileText, ExternalLink, RefreshCw } from "lucide-react";
 import { DownloadFile } from "@/app/dashboard/file-manager/file-manager";
 import { useIsMobile } from "@/hooks/use-mobile";
 import MobilePrintRequestsList from "@/components/mobile/admin/MobilePrintRequestsList";
@@ -31,6 +31,8 @@ import PrintRequestDetailModal from "./components/PrintRequestDetailModal";
 import PrintRequestInvoiceModal from "./components/PrintRequestInvoiceModal";
 import { usePortalSettings } from "@/app/hooks/usePortalSettings";
 import { useRouter } from "next/navigation";
+
+const PRINT_REQUEST_POLL_INTERVAL_MS = 12 * 60 * 1000; // 12 minutes
 
 const Page = () => {
   const { userType, refreshPrintRequestsCount, unreadPrintRequestCount, setUnreadPrintRequestCount } = useAppContext();
@@ -61,8 +63,12 @@ const Page = () => {
   const [readFilter, setReadFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("newest");
 
-  const fetchRequests = useCallback(async () => {
-    setLoading(true);
+  const fetchRequests = useCallback(async (options?: { silent?: boolean }) => {
+    const isSilent = options?.silent ?? false;
+    if (!isSilent) {
+      setLoading(true);
+    }
+    setError(false);
     try {
       const response = await GetPrintRequests();
       const list: PrintRequest[] = Array.isArray(response.data) ? response.data : [];
@@ -80,10 +86,14 @@ const Page = () => {
       }
     } catch (err) {
       console.error("Error fetching print requests:", err);
-      setError(true);
-      toast.error("Failed to load print requests");
+      if (!isSilent) {
+        setError(true);
+        toast.error("Failed to load print requests");
+      }
     } finally {
-      setLoading(false);
+      if (!isSilent) {
+        setLoading(false);
+      }
     }
   }, [isAdmin, setUnreadPrintRequestCount]);
 
@@ -94,6 +104,12 @@ const Page = () => {
       return;
     }
     fetchRequests();
+
+    const intervalId = setInterval(() => {
+      fetchRequests({ silent: true });
+    }, PRINT_REQUEST_POLL_INTERVAL_MS);
+
+    return () => clearInterval(intervalId);
   }, [isSettingsLoading, allowPrintRequest, router, fetchRequests]);
 
   const handleOpenDetail = async (req: PrintRequest) => {
@@ -617,18 +633,31 @@ const Page = () => {
                 {isAdmin ? "Print Requests" : "My Print Requests"} ({filteredAndSortedRequests.length})
               </p>
             </div>
-            {unreadPrintRequestCount > 0 && (
+            <div className="flex items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleMarkAllRead}
-                disabled={markingAll}
-                className="h-8 text-xs bg-white text-gray-700 border-gray-300"
+                onClick={() => fetchRequests()}
+                disabled={loading}
+                className="h-8 px-2 text-xs bg-white text-gray-700 border-gray-300"
+                title="Refresh print requests"
+                aria-label="Refresh print requests"
               >
-                <CheckCheck className="w-3.5 h-3.5 mr-1" />
-                Mark all read
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
               </Button>
-            )}
+              {unreadPrintRequestCount > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleMarkAllRead}
+                  disabled={markingAll}
+                  className="h-8 text-xs bg-white text-gray-700 border-gray-300"
+                >
+                  <CheckCheck className="w-3.5 h-3.5 mr-1" />
+                  Mark all read
+                </Button>
+              )}
+            </div>
           </div>
 
           {/* Mobile Filters */}
@@ -735,18 +764,31 @@ const Page = () => {
             </p>
           </div>
 
-          {unreadPrintRequestCount > 0 && (
+          <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
-              onClick={handleMarkAllRead}
-              disabled={markingAll}
+              onClick={() => fetchRequests()}
+              disabled={loading}
               className="h-9 px-3 text-xs md:text-sm bg-white hover:bg-gray-50 border-gray-300 text-gray-700 flex items-center gap-1.5"
+              title="Refresh print requests"
             >
-              <CheckCheck className="w-4 h-4" />
-              Mark all as read
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+              Refresh
             </Button>
-          )}
+            {unreadPrintRequestCount > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleMarkAllRead}
+                disabled={markingAll}
+                className="h-9 px-3 text-xs md:text-sm bg-white hover:bg-gray-50 border-gray-300 text-gray-700 flex items-center gap-1.5"
+              >
+                <CheckCheck className="w-4 h-4" />
+                Mark all as read
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Desktop Filter & Sort Bar */}

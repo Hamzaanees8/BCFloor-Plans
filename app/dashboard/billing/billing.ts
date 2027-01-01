@@ -28,6 +28,7 @@ export interface ServiceItem {
   paid_amount?: number;
   refunded_amount?: number;
   invoice_status?: string;
+  is_completed?: boolean;
 }
 
 export interface OrderSlots {
@@ -68,6 +69,8 @@ export interface BillingItem {
   total_refunded?: number;
   remaining_amount: number;
   status: string;
+  has_transferred_invoices?: boolean;
+  all_co_agent_invoices_transferred?: boolean;
   services: ServiceItem[];
   slots: OrderSlots[];
   invoices: OrderInvoice[]; // Added this field

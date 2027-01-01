@@ -68,7 +68,13 @@ export default function UpgradeServicePopup({
                 ) || null
             setSelected(matchedOpt?.uuid ?? currentOption?.uuid ?? null)
         }
-    }, [open, currentOption?.uuid])
+    }, [
+        open,
+        currentOption?.uuid,
+        currentBookedService?.option?.uuid,
+        currentBookedService?.option_id,
+        currentService?.product_options,
+    ])
 
     const handleCheckedChange = (optUuid: string) => (checked: boolean | "indeterminate") => {
         if (checked === true) {

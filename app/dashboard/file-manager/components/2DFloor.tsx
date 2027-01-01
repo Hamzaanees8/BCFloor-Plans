@@ -51,6 +51,7 @@ import {
 import { GridSizeToggle } from "./dual-mode/GridSizeToggle";
 import { MediaDateBoundary } from "./FileManager";
 import RequestedAreasPopover from "./RequestedAreasPopover";
+import { getSplitServicePaymentState } from "./splitPaymentStatus";
 type Props = {
   orderData: Order | null;
   setOrderData?: React.Dispatch<React.SetStateAction<Order | null>>;
@@ -67,6 +68,7 @@ type Props = {
   onShowHiddenMedia?: () => void;
   onRefreshAll?: () => Promise<void> | void;
   onSendToClient?: () => void;
+  invoices?: any[];
 };
 const Service: React.FC<
   Props & { onSave?: (overrideChangedFiles?: Files[]) => void }
@@ -86,6 +88,7 @@ const Service: React.FC<
   onShowHiddenMedia,
   onRefreshAll,
   onSendToClient,
+  invoices,
 }) => {
   const {
     floorFiles,
@@ -1637,10 +1640,34 @@ const Service: React.FC<
                 orderData={orderData ? orderData : null}
               />
               {userType === "agent" ? (
+                (() => {
+                  let currentUserObj: any = null;
+                  if (typeof window !== "undefined") {
+                    try {
+                      const raw = localStorage.getItem("userInfo");
+                      if (raw) currentUserObj = JSON.parse(raw);
+                    } catch {}
+                  }
+                  const splitState = getSplitServicePaymentState({
+                    invoices,
+                    booking: bookingToUse,
+                    orderData,
+                    userType,
+                    currentUser: currentUserObj,
+                  });
+                  const isPaidForViewer =
+                    paymentSuccess ||
+                    bookingToUse?.payment_status == "PAID" ||
+                    orderData?.payment_status === "PAID" ||
+                    splitState.isOwnSharePaid;
+                  const isRefundedForViewer =
+                    bookingToUse?.payment_status === "REFUNDED" ||
+                    orderData?.payment_status === "REFUNDED";
+                  return (
                 <div className="flex items-center gap-[5px] md:gap-[10px] md:mr-2">
                   <div className="flex flex-col justify-center items-end mr-1 md:mr-2 text-right">
                     <p
-                      className={`text-[13px] md:text-[18px] ${bookingToUse?.payment_status === "REFUNDED" || orderData?.payment_status === "REFUNDED" ? "text-[#D0021B]" : paymentSuccess || bookingToUse?.payment_status == "PAID" || orderData?.payment_status === "PAID" ? "text-[#6BAE41]" : "text-[#E06D5E]"} leading-none mb-1`}
+                      className={`text-[13px] md:text-[18px] ${isRefundedForViewer ? "text-[#D0021B]" : isPaidForViewer ? "text-[#6BAE41]" : "text-[#E06D5E]"} leading-none mb-1`}
                     >
                       $
                       {(
@@ -1661,14 +1688,13 @@ const Service: React.FC<
                       )}
                     </p>
                   </div>
+                  <div className="flex flex-col items-end gap-0.5">
                   <Button
                     disabled={
                       isOpeningInvoice ||
                       (!bookingToUse?.is_completed &&
-                        bookingToUse?.payment_status !== "PAID" &&
-                        orderData?.payment_status !== "PAID" &&
-                        bookingToUse?.payment_status !== "REFUNDED" &&
-                        orderData?.payment_status !== "REFUNDED")
+                        !isPaidForViewer &&
+                        !isRefundedForViewer)
                     }
                     onClick={async () => {
                       setIsOpeningInvoice(true);
@@ -1683,36 +1709,25 @@ const Service: React.FC<
                     }}
                     className={`h-[24px] min-w-[60px] text-[10px] md:h-[32px] md:min-w-[100px] md:text-[13px] flex justify-center items-center cursor-pointer px-2 md:px-4 text-white rounded-md font-semibold
                                             ${
-                                              bookingToUse?.payment_status ===
-                                                "REFUNDED" ||
-                                              orderData?.payment_status ===
-                                                "REFUNDED"
+                                              isRefundedForViewer
                                                 ? "bg-[#D0021B] hover:bg-[#b00217]"
-                                                : paymentSuccess ||
-                                                    bookingToUse?.payment_status ==
-                                                      "PAID" ||
-                                                    orderData?.payment_status ===
-                                                      "PAID"
+                                                : isPaidForViewer
                                                   ? "bg-[#6BAE41] hover:bg-[#5fa43a]"
                                                   : !bookingToUse?.is_completed
                                                     ? "bg-[#9E9E9E] hover:bg-[#9E9E9E] opacity-80 cursor-not-allowed"
                                                     : "bg-[#DC9600] hover:bg-[#eda304]"
                                             }`}
                     title={
-                      !bookingToUse?.is_completed &&
-                      bookingToUse?.payment_status !== "PAID" &&
-                      orderData?.payment_status !== "PAID"
+                      !bookingToUse?.is_completed && !isPaidForViewer
                         ? "Service is currently in progress. It will be available to download once completed."
                         : undefined
                     }
                   >
                     {isOpeningInvoice ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : bookingToUse?.payment_status === "REFUNDED" ||
-                      orderData?.payment_status === "REFUNDED" ? (
+                    ) : isRefundedForViewer ? (
                       "Refunded"
-                    ) : bookingToUse?.payment_status == "PAID" ||
-                      orderData?.payment_status === "PAID" ? (
+                    ) : isPaidForViewer ? (
                       "Paid"
                     ) : !bookingToUse?.is_completed ? (
                       "In Progress"
@@ -1720,7 +1735,21 @@ const Service: React.FC<
                       "Pay to Download"
                     )}
                   </Button>
+                  {splitState.pendingNote && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenInvoice?.(currentService?.name, bookingToUse?.uuid)
+                      }
+                      className="text-[10px] leading-tight text-amber-700 hover:text-amber-900 hover:underline font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      {splitState.pendingNote}
+                    </button>
+                  )}
+                  </div>
                 </div>
+                  );
+                })()
               ) : userType === "admin" ? (
                 <div className="flex items-center gap-[5px] md:gap-[10px] md:mr-2">
                   <div className="flex flex-col justify-center items-end mr-1 md:mr-2 text-right">

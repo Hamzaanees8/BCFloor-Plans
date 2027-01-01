@@ -26,6 +26,8 @@ type AppContextType = {
   refreshPrintRequestsCount: () => Promise<void>;
 };
 
+const PRINT_REQUEST_POLL_INTERVAL_MS = 12 * 60 * 1000; // 12 minutes
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
@@ -70,6 +72,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     refreshNotifications();
     refreshPrintRequestsCount();
+
+    const intervalId = setInterval(() => {
+      refreshPrintRequestsCount();
+    }, PRINT_REQUEST_POLL_INTERVAL_MS);
+
+    return () => clearInterval(intervalId);
   }, [refreshNotifications, refreshPrintRequestsCount]);
 
   return (

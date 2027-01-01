@@ -578,7 +578,11 @@ const InvoiceDocument = ({
                 </p>
                 {isSplitInvoice && (
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200 uppercase tracking-wider">
-                    {invoice.agent_type === 'co-agent' ? 'Co-Agent Split' : 'Primary Agent Split'}
+                    {invoice.split_details?.merged_full_order
+                      ? 'Merged (100%)'
+                      : invoice.agent_type === 'co-agent'
+                        ? 'Co-Agent Split'
+                        : 'Primary Agent Split'}
                   </span>
                 )}
               </div>
@@ -1029,7 +1033,7 @@ const InvoiceDocument = ({
             </h4>
             <span className="text-[11px] font-semibold text-gray-500">
               {splitParticipants.length === 1
-                ? `${splitParticipants[0].percentage}% of order; amount due on this invoice`
+                ? `${invoice.split_details?.merged_full_order ? 100 : splitParticipants[0].percentage}% of order; amount due on this invoice`
                 : "Total 100% Split"}
             </span>
           </div>
@@ -1048,7 +1052,10 @@ const InvoiceDocument = ({
                       {part.name}
                     </span>
                     <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                      {part.percentage}%
+                      {invoice.split_details?.merged_full_order &&
+                      splitParticipants.length === 1
+                        ? 100
+                        : part.percentage}%
                     </span>
                   </div>
                   <p className="text-[11px] text-gray-500 truncate">{part.email}</p>

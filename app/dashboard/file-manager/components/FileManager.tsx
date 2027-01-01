@@ -234,11 +234,31 @@ const FileManager = () => {
     [],
   );
 
+  const [coAgentTransferSummary, setCoAgentTransferSummary] = useState<{
+    has_transferred: boolean;
+    all_transferred: boolean;
+    owned_order_service_ids: number[];
+    owned_service_ids: number[];
+  } | null>(null);
+
   // --- Duplicate service grouping ---
   // Group services by service.uuid (definition UUID), sorted by created_at asc
   const groupedServices = React.useMemo(() => {
     const map = new Map<string, OrerServices[]>();
     (services ?? []).forEach((os) => {
+      // Partial transfer for co-agent: hide transferred services, keep only paid/owned ones
+      if (
+        coAgentTransferSummary?.has_transferred &&
+        !coAgentTransferSummary?.all_transferred
+      ) {
+        const ownedOsIds = coAgentTransferSummary.owned_order_service_ids || [];
+        const ownedSvcIds = coAgentTransferSummary.owned_service_ids || [];
+        const isOwned =
+          (os.id != null && ownedOsIds.includes(Number(os.id))) ||
+          (os.service_id != null && ownedSvcIds.includes(Number(os.service_id)));
+        if (!isOwned) return;
+      }
+
       // Lookup the full catalog service definition from servicesData if available
       const fullService =
         servicesData?.find(
@@ -297,7 +317,7 @@ const FileManager = () => {
       ),
     );
     return map;
-  }, [services, servicesData]);
+  }, [services, servicesData, coAgentTransferSummary]);
 
   const [activeTab, setActiveTab] = useState<string>("download");
 
@@ -794,6 +814,7 @@ const FileManager = () => {
     invoices: any[];
   } | null>(null);
   const [selectedBillingServiceUuid, setSelectedBillingServiceUuid] = useState<string | null>(null);
+  const [payingInvoiceUuid, setPayingInvoiceUuid] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<any[]>([]);
 
   const [, setIsAgentPaymentBannerDismissed] = useState(false);
@@ -1122,6 +1143,7 @@ const FileManager = () => {
           ? list.filter((inv: any) => !isVoidOrCancelled(inv?.status))
           : list,
       );
+      setCoAgentTransferSummary(res?.transfer_summary || null);
     } catch (e) {
       console.log("Failed to load invoices", e);
     }
@@ -1157,6 +1179,7 @@ const FileManager = () => {
               ? list.filter((inv: any) => !isVoidOrCancelled(inv?.status))
               : list,
           );
+          setCoAgentTransferSummary(invRes?.transfer_summary || null);
         } catch (invErr) {
           console.error("Failed to refresh invoices:", invErr);
         }
@@ -2713,6 +2736,11 @@ const FileManager = () => {
             setOrderData={setOrderData}
             currentService={activeService}
             currentBookedService={currentBookedService}
+            invoices={
+              userType === "agent"
+                ? invoices.filter((inv: any) => !isVoidOrCancelled(inv?.status))
+                : invoices
+            }
             isListing={false}
             reviewFilesEnabled={reviewFilesEnabled}
             onShowHiddenMedia={() => {
@@ -3992,13 +4020,21 @@ const FileManager = () => {
                               </TooltipProvider>
                             ) : (
                               <Button
-                                onClick={() => {
-                                  handlePayInvoice(viewingInvoice);
-                                  setViewingInvoice(null);
+                                disabled={payingInvoiceUuid !== null}
+                                onClick={async () => {
+                                  setPayingInvoiceUuid(viewingInvoice.uuid || "pay");
+                                  try {
+                                    await handlePayInvoice(viewingInvoice);
+                                  } finally {
+                                    setPayingInvoiceUuid(null);
+                                  }
                                 }}
-                                className={`h-[30px] text-xs px-4 font-medium text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm ${userType}-bg border-none`}
+                                className={`h-[30px] text-xs px-4 font-medium text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm ${userType}-bg border-none flex items-center gap-1.5`}
                               >
-                                Pay Now
+                                {payingInvoiceUuid !== null && (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                {payingInvoiceUuid !== null ? "Processing..." : "Pay Now"}
                               </Button>
                             );
                           })()
@@ -4008,24 +4044,40 @@ const FileManager = () => {
                               (viewingInvoice.agent_type === "co-agent" &&
                                 viewingInvoice.split_details)) && (
                               <Button
-                                onClick={() => {
-                                  handlePayInvoice(viewingInvoice, "on_behalf");
-                                  setViewingInvoice(null);
+                                disabled={payingInvoiceUuid !== null}
+                                onClick={async () => {
+                                  setPayingInvoiceUuid(viewingInvoice.uuid || "on_behalf");
+                                  try {
+                                    await handlePayInvoice(viewingInvoice, "on_behalf");
+                                  } finally {
+                                    setPayingInvoiceUuid(null);
+                                  }
                                 }}
-                                className="h-[30px] text-xs px-3 font-medium text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm admin-bg border-none"
+                                className="h-[30px] text-xs px-3 font-medium text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm admin-bg border-none flex items-center gap-1.5"
                               >
-                                Pay on Behalf
+                                {payingInvoiceUuid !== null && (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                {payingInvoiceUuid !== null ? "Processing..." : "Pay on Behalf"}
                               </Button>
                             )}
                             {!isAdmin && (
                               <Button
-                                onClick={() => {
-                                  handlePayInvoice(viewingInvoice, "self");
-                                  setViewingInvoice(null);
+                                disabled={payingInvoiceUuid !== null}
+                                onClick={async () => {
+                                  setPayingInvoiceUuid(viewingInvoice.uuid || "self");
+                                  try {
+                                    await handlePayInvoice(viewingInvoice, "self");
+                                  } finally {
+                                    setPayingInvoiceUuid(null);
+                                  }
                                 }}
-                                className="h-[30px] text-xs px-3 font-medium text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm agent-bg border-none"
+                                className="h-[30px] text-xs px-3 font-medium text-white hover:brightness-110 rounded-[6px] transition-all active:scale-[0.98] shadow-sm agent-bg border-none flex items-center gap-1.5"
                               >
-                                Pay Self
+                                {payingInvoiceUuid !== null && (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                {payingInvoiceUuid !== null ? "Processing..." : "Pay Self"}
                               </Button>
                             )}
                           </div>
@@ -4499,6 +4551,19 @@ const FileManager = () => {
             <p className="text-[14px] text-gray-600">
               The file manager is unavailable because this order has been
               cancelled. No media can be managed for cancelled orders.
+            </p>
+          </div>
+        </div>
+      ) : coAgentTransferSummary?.all_transferred ? (
+        <div className="w-full flex items-center justify-center py-20 font-alexandria px-4">
+          <div className="flex flex-col items-center justify-center p-8 border border-indigo-200 bg-indigo-50/70 rounded-lg max-w-md text-center shadow-sm">
+            <span className="text-[36px] mb-4">⇄</span>
+            <h2 className="text-[20px] font-bold text-indigo-950 mb-2">
+              Invoices &amp; Services Transferred
+            </h2>
+            <p className="text-[14px] text-indigo-900/80">
+              All of your invoices and services for this order have been
+              transferred to the main agent.
             </p>
           </div>
         </div>

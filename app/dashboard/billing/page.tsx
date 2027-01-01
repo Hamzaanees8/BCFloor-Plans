@@ -104,6 +104,7 @@ import {
   getServiceOriginalAndTransferredInvoices,
   getTransferredFromLabel,
   isSingleInvoicePaid,
+  isDIYOrPrintService,
 } from "../file-manager/components/splitPaymentStatus";
 import {
   Tooltip,
@@ -837,8 +838,10 @@ const Page = () => {
       if (!isAdmin || !inv) return false;
       const agentType = (inv.agent_type || "").toLowerCase();
       const status = (inv.status || "").toLowerCase();
+      if (!["co-agent", "co_agent"].includes(agentType)) return false;
+      // Case #3A: allow transfer from a partially paid co-agent main invoice (moves only unpaid services)
+      if (status === "partially_paid" && isMainInvoice(inv)) return true;
       return (
-        ["co-agent", "co_agent"].includes(agentType) &&
         ["draft", "issued"].includes(status) &&
         parseFloat(inv.paid_amount || "0") <= 0 &&
         !inv.quickbooks_invoice_id
@@ -2222,47 +2225,72 @@ const Page = () => {
                         {formatOrderDate(billing.created_at)}
                       </TableCell>
                       <TableCell className="text-[15px] py-[19px] font-[400] text-[#7D7D7D]">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span>
-                            {displayGrandTotal.toLocaleString("en-US", {
-                              style: "currency",
-                              currency: "USD",
-                            })}
-                          </span>
-                          {isCoAgentShared && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 border border-blue-200">
-                              Split ({splitInfo?.splitPercentage}%)
+                        {billing.all_co_agent_invoices_transferred ? (
+                          <span className="text-gray-400">—</span>
+                        ) : (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>
+                              {displayGrandTotal.toLocaleString("en-US", {
+                                style: "currency",
+                                currency: "USD",
+                              })}
                             </span>
-                          )}
-                        </div>
+                            {isCoAgentShared && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 border border-blue-200">
+                                Split ({splitInfo?.splitPercentage}%)
+                              </span>
+                            )}
+                            {billing.has_transferred_invoices && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 uppercase">
+                                <ArrowRightLeft className="h-2.5 w-2.5" />
+                                Transferred
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="text-[15px] py-[19px] font-[400] text-[#6BAE41]">
-                        {displayTotalPaid.toLocaleString("en-US", {
-                          style: "currency",
-                          currency: "USD",
-                        })}
+                        {billing.all_co_agent_invoices_transferred ? (
+                          <span className="text-gray-400">—</span>
+                        ) : (
+                          displayTotalPaid.toLocaleString("en-US", {
+                            style: "currency",
+                            currency: "USD",
+                          })
+                        )}
                       </TableCell>
                       <TableCell className="text-[15px] py-[19px] font-[400] text-[#E06D5E]">
-                        {displayRemaining.toLocaleString("en-US", {
-                          style: "currency",
-                          currency: "USD",
-                        })}
+                        {billing.all_co_agent_invoices_transferred ? (
+                          <span className="text-gray-400">—</span>
+                        ) : (
+                          displayRemaining.toLocaleString("en-US", {
+                            style: "currency",
+                            currency: "USD",
+                          })
+                        )}
                       </TableCell>
                       <TableCell className="text-[10px] py-[19px] px-[20px] text-center font-[400] text-[#7D7D7D]">
-                        <label
-                          className={`px-[7px] py-[1.5px] text-white rounded-[10px] leading-[100%] 
-                               ${
-                                 billing.status === "paid"
-                                   ? "!bg-[#6BAE41]" // green
-                                   : billing.status === "unpaid"
-                                     ? "!bg-[#E06D5E]" // red
-                                     : billing.status === "partial"
-                                       ? "!bg-[#DC9600]" // orange (partial)
-                                       : "!bg-[#E06D5E]"
-                               }`}
-                        >
-                          {billing.status}
-                        </label>
+                        {billing.all_co_agent_invoices_transferred ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[10px] text-[10px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 uppercase leading-none">
+                            <ArrowRightLeft className="h-2.5 w-2.5" />
+                            Transferred
+                          </span>
+                        ) : (
+                          <label
+                            className={`px-[7px] py-[1.5px] text-white rounded-[10px] leading-[100%] 
+                                 ${
+                                   billing.status === "paid"
+                                     ? "!bg-[#6BAE41]" // green
+                                     : billing.status === "unpaid"
+                                       ? "!bg-[#E06D5E]" // red
+                                       : billing.status === "partial"
+                                         ? "!bg-[#DC9600]" // orange (partial)
+                                         : "!bg-[#E06D5E]"
+                                 }`}
+                          >
+                            {billing.status}
+                          </label>
+                        )}
                       </TableCell>
                       <TableCell className="w-[120px] text-center">
                         <div className="flex items-center justify-center gap-3">
@@ -2452,7 +2480,12 @@ const Page = () => {
                               ) {
                                 return false;
                               }
-                              if (hasAttachedDIYFeatureSheet(svc)) return false;
+                              if (
+                                hasAttachedDIYFeatureSheet(svc) ||
+                                isDIYOrPrintService(svc)
+                              ) {
+                                return false;
+                              }
                               const svcId = svc.service_id;
                               const hasMedia =
                                 serviceMediaSet.has(svcId) ||
@@ -2462,7 +2495,10 @@ const Page = () => {
                                     svc.order_service_uuid,
                                   )) ||
                                 (svc.uuid && serviceMediaSet.has(svc.uuid));
-                              return !hasMedia;
+                              const isCompleted = Boolean(
+                                (svc as any).is_completed,
+                              );
+                              return !isCompleted && !hasMedia;
                             })
                           : [];
                         const servicesWithoutSelectedMedia =
@@ -2480,8 +2516,12 @@ const Page = () => {
                                 ) {
                                   return false;
                                 }
-                                if (hasAttachedDIYFeatureSheet(svc))
+                                if (
+                                  hasAttachedDIYFeatureSheet(svc) ||
+                                  isDIYOrPrintService(svc)
+                                ) {
                                   return false;
+                                }
                                 const svcId = svc.service_id;
                                 const hasMedia =
                                   serviceMediaSet.has(svcId) ||
@@ -2552,6 +2592,9 @@ const Page = () => {
                           agentMediaRestriction &&
                           servicesWithoutMedia.length > 0 &&
                           !hasPartialReadyServices;
+                        const fullInvoiceBlockedByIncomplete =
+                          agentMediaRestriction &&
+                          servicesWithoutMedia.length > 0;
 
                         const isPartiallyRefundedOrder =
                           isPartiallyRefunded(billing.status) ||
@@ -2564,6 +2607,35 @@ const Page = () => {
                           !isOrderRefunded &&
                           !isPartiallyRefundedOrder;
                         const hasInvoice = orderInvoices.length > 0;
+
+                        if (billing.all_co_agent_invoices_transferred) {
+                          return (
+                            <TableRow className="bg-gray-50/50">
+                              <TableCell
+                                colSpan={
+                                  (userType !== "agent" ? 1 : 0) +
+                                  (isSuperAdmin ? 1 : 0) +
+                                  8
+                                }
+                                className="p-0 whitespace-normal"
+                              >
+                                <div className="p-6">
+                                  <div className="flex flex-col items-center justify-center rounded-[8px] border border-indigo-200 bg-indigo-50/70 px-6 py-8 text-center">
+                                    <ArrowRightLeft className="h-7 w-7 text-indigo-600 mb-3" />
+                                    <h3 className="text-[16px] font-bold text-indigo-950 mb-1">
+                                      Invoices &amp; Services Transferred
+                                    </h3>
+                                    <p className="text-[13px] text-indigo-900/80 max-w-md">
+                                      All of your invoices and services for this
+                                      order have been transferred to the main
+                                      agent.
+                                    </p>
+                                  </div>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        }
 
                         return (
                           <TableRow className="bg-gray-50/50">
@@ -2625,24 +2697,24 @@ const Page = () => {
                                                 disabled={
                                                   actionLoading !== null ||
                                                   (userType === "agent" &&
-                                                    payAllBlockedByMedia)
+                                                    fullInvoiceBlockedByIncomplete)
                                                 }
                                                 title={
                                                   userType === "agent" &&
-                                                  payAllBlockedByMedia
+                                                  fullInvoiceBlockedByIncomplete
                                                     ? "Invoices are currently being calculated and will be available once all services are ready."
                                                     : undefined
                                                 }
                                                 className={`h-[35px] px-4 border border-[#BBBBBB] text-[#666666] bg-white rounded-[6px] text-xs font-normal transition-colors flex items-center justify-center min-w-[100px] ${
                                                   userType === "agent" &&
-                                                  payAllBlockedByMedia
+                                                  fullInvoiceBlockedByIncomplete
                                                     ? "opacity-50 cursor-not-allowed"
                                                     : "cursor-pointer"
                                                 }`}
                                                 onMouseEnter={(e) => {
                                                   if (
                                                     userType === "agent" &&
-                                                    payAllBlockedByMedia
+                                                    fullInvoiceBlockedByIncomplete
                                                   )
                                                     return;
                                                   e.currentTarget.style.backgroundColor =
@@ -2681,26 +2753,26 @@ const Page = () => {
                                                 }
                                                 disabled={
                                                   (userType === "agent" &&
-                                                    payAllBlockedByMedia) ||
+                                                    fullInvoiceBlockedByIncomplete) ||
                                                   downloadingInvoiceUuid ===
                                                     targetOrderInvoice.uuid
                                                 }
                                                 className={`h-[35px] px-3 border border-[#BBBBBB] text-[#666666] bg-white rounded-[6px] text-xs font-normal transition-colors flex items-center justify-center gap-1.5 ${
                                                   userType === "agent" &&
-                                                  payAllBlockedByMedia
+                                                  fullInvoiceBlockedByIncomplete
                                                     ? "opacity-50 cursor-not-allowed"
                                                     : "cursor-pointer"
                                                 }`}
                                                 title={
                                                   userType === "agent" &&
-                                                  payAllBlockedByMedia
+                                                  fullInvoiceBlockedByIncomplete
                                                     ? "Invoices are currently being calculated and will be available once all services are ready."
                                                     : "Download Invoice PDF"
                                                 }
                                                 onMouseEnter={(e) => {
                                                   if (
                                                     userType === "agent" &&
-                                                    payAllBlockedByMedia
+                                                    fullInvoiceBlockedByIncomplete
                                                   )
                                                     return;
                                                   e.currentTarget.style.backgroundColor =
@@ -3646,6 +3718,23 @@ const Page = () => {
                                               `${firstCo.first_name || ""} ${firstCo.last_name || ""}`.trim();
                                           }
                                         }
+                                        const isFullyMergedToPrimary = (
+                                          Array.isArray(orderInvoices)
+                                            ? orderInvoices
+                                            : []
+                                        ).some(
+                                          (inv: any) =>
+                                            inv &&
+                                            !isVoidOrCancelled(inv.status) &&
+                                            Boolean(
+                                              inv.split_details
+                                                ?.merged_full_order,
+                                            ),
+                                        );
+                                        if (isFullyMergedToPrimary) {
+                                          mainSplitPct = 100;
+                                          coSplitPct = 0;
+                                        }
                                       }
 
                                       // const mainAgentInvoices = orderInvoices.filter(
@@ -4322,11 +4411,14 @@ const Page = () => {
                                                           {(orderHasSplits ||
                                                             isCoAgentShared) && (
                                                             <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 border border-blue-200">
-                                                              {Math.round(
-                                                                currentSplitMultiplier *
-                                                                  100,
-                                                              )}
-                                                              % share
+                                                              {serviceTargetInvoice
+                                                                ?.split_details
+                                                                ?.merged_full_order
+                                                                ? "100% share"
+                                                                : `${Math.round(
+                                                                    currentSplitMultiplier *
+                                                                      100,
+                                                                  )}% share`}
                                                             </span>
                                                           )}
                                                         </p>
@@ -4689,6 +4781,67 @@ const Page = () => {
 
                                       if (orderHasSplits) {
                                         if (isCoAgentUser) {
+                                          const coAgentOwnedInvs =
+                                            filterInvoicesByAgentRole(
+                                              orderInvoices,
+                                              "co-agent",
+                                            ).filter(
+                                              (inv: any) =>
+                                                !isVoidOrCancelled(inv?.status),
+                                            );
+                                          const visibleCoServices =
+                                            coAgentOwnedInvs.length === 0
+                                              ? []
+                                              : billing.services.filter(
+                                                  (service: any) =>
+                                                    coAgentOwnedInvs.some(
+                                                      (inv: any) =>
+                                                        (Array.isArray(
+                                                          inv?.items,
+                                                        )
+                                                          ? inv.items
+                                                          : []
+                                                        ).some(
+                                                          (it: any) =>
+                                                            !it?.is_extra &&
+                                                            ((service.uuid &&
+                                                              (it?.order_service
+                                                                ?.uuid ===
+                                                                service.uuid ||
+                                                                it?.orderService
+                                                                  ?.uuid ===
+                                                                  service.uuid ||
+                                                                it?.order_service_uuid ===
+                                                                  service.uuid)) ||
+                                                              (service.id !=
+                                                                null &&
+                                                                String(
+                                                                  it?.order_service_id ??
+                                                                    it
+                                                                      ?.order_service
+                                                                      ?.id ??
+                                                                    "",
+                                                                ) ===
+                                                                  String(
+                                                                    service.id,
+                                                                  )) ||
+                                                              (service.service_id !=
+                                                                null &&
+                                                                String(
+                                                                  it
+                                                                    ?.order_service
+                                                                    ?.service_id ??
+                                                                    it
+                                                                      ?.orderService
+                                                                      ?.service_id ??
+                                                                    "",
+                                                                ) ===
+                                                                  String(
+                                                                    service.service_id,
+                                                                  ))),
+                                                        ),
+                                                    ),
+                                                );
                                           return (
                                             <div className="space-y-4">
                                               <div className="border border-[#93C5FD] rounded-[6px] bg-white overflow-hidden shadow-xs">
@@ -4704,16 +4857,29 @@ const Page = () => {
                                                   </div>
                                                 </div>
                                                 <div className="p-4 space-y-3 bg-white">
-                                                  <div className="space-y-3">
-                                                    {billing.services.map(
-                                                      (service) =>
-                                                        renderOrderServiceCard(
-                                                          service,
-                                                          coSplitPct / 100,
-                                                          true,
-                                                        ),
-                                                    )}
-                                                  </div>
+                                                  {visibleCoServices.length ===
+                                                  0 ? (
+                                                    <div className="flex items-center gap-2 rounded-[6px] border border-indigo-200 bg-indigo-50/60 px-4 py-3 text-xs text-indigo-900">
+                                                      <ArrowRightLeft className="h-4 w-4 text-indigo-600 shrink-0" />
+                                                      <span>
+                                                        All of your invoices and
+                                                        services for this order
+                                                        have been transferred to
+                                                        the main agent.
+                                                      </span>
+                                                    </div>
+                                                  ) : (
+                                                    <div className="space-y-3">
+                                                      {visibleCoServices.map(
+                                                        (service) =>
+                                                          renderOrderServiceCard(
+                                                            service,
+                                                            coSplitPct / 100,
+                                                            true,
+                                                          ),
+                                                      )}
+                                                    </div>
+                                                  )}
                                                 </div>
                                               </div>
                                             </div>
@@ -4745,6 +4911,69 @@ const Page = () => {
                                                 </div>
                                               </AccordionTrigger>
                                               <AccordionContent className="p-4 space-y-3 bg-white">
+                                                {(() => {
+                                                  const primaryMain =
+                                                    getBestTargetInvoice(
+                                                      orderInvoices,
+                                                      undefined,
+                                                      undefined,
+                                                      currentUser,
+                                                      userType,
+                                                      "primary",
+                                                    );
+                                                  const mergedFrom: any[] =
+                                                    Array.isArray(
+                                                      primaryMain?.split_details
+                                                        ?.merged_from,
+                                                    )
+                                                      ? primaryMain
+                                                          .split_details
+                                                          .merged_from
+                                                      : [];
+                                                  if (mergedFrom.length === 0)
+                                                    return null;
+                                                  return (
+                                                    <div className="space-y-1.5">
+                                                      {mergedFrom.map(
+                                                        (
+                                                          entry: any,
+                                                          i: number,
+                                                        ) => (
+                                                          <div
+                                                            key={`${entry.agent_id || i}-${entry.transferred_at || i}`}
+                                                            className="flex items-center gap-2 rounded-[6px] border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-950"
+                                                          >
+                                                            <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                                                            <span>
+                                                              <strong>
+                                                                {entry.mode ===
+                                                                "full_merge"
+                                                                  ? "Transferred & Merged (Full):"
+                                                                  : "Transferred & Merged (Partial):"}
+                                                              </strong>{" "}
+                                                              Unpaid share from{" "}
+                                                              <strong>
+                                                                {entry.agent_name ||
+                                                                  "Co-Agent"}
+                                                              </strong>{" "}
+                                                              was merged into
+                                                              this invoice
+                                                              {entry.transferred_at
+                                                                ? ` on ${new Date(entry.transferred_at).toLocaleDateString()}`
+                                                                : ""}
+                                                              {entry.reason
+                                                                ? ` — ${entry.reason}`
+                                                                : ""}{" "}
+                                                              (recorded for
+                                                              audit &amp;
+                                                              history).
+                                                            </span>
+                                                          </div>
+                                                        ),
+                                                      )}
+                                                    </div>
+                                                  );
+                                                })()}
                                                 {(() => {
                                                   const transferredMainInvs = (
                                                     Array.isArray(orderInvoices)
@@ -5047,14 +5276,82 @@ const Page = () => {
                                                     </div>
                                                       )}
                                                       <div className="space-y-3">
-                                                        {billing.services.map(
-                                                          (service) =>
-                                                            renderOrderServiceCard(
-                                                              service,
-                                                              coSplitPct / 100,
-                                                              true,
-                                                            ),
-                                                        )}
+                                                        {(() => {
+                                                          const activeCoInvoices =
+                                                            filterInvoicesByAgentRole(
+                                                              orderInvoices,
+                                                              "co-agent",
+                                                            ).filter(
+                                                              (inv: any) =>
+                                                                !isVoidOrCancelled(
+                                                                  inv?.status,
+                                                                ),
+                                                            );
+                                                          const coServices =
+                                                            billing.services.filter(
+                                                              (service: any) =>
+                                                                activeCoInvoices.some(
+                                                                  (inv: any) =>
+                                                                    (Array.isArray(
+                                                                      inv?.items,
+                                                                    )
+                                                                      ? inv.items
+                                                                      : []
+                                                                    ).some(
+                                                                      (
+                                                                        it: any,
+                                                                      ) =>
+                                                                        !it?.is_extra &&
+                                                                        ((service.uuid &&
+                                                                          (it
+                                                                            ?.order_service
+                                                                            ?.uuid ===
+                                                                            service.uuid ||
+                                                                            it
+                                                                              ?.orderService
+                                                                              ?.uuid ===
+                                                                              service.uuid ||
+                                                                            it?.order_service_uuid ===
+                                                                              service.uuid)) ||
+                                                                          (service.id !=
+                                                                            null &&
+                                                                            String(
+                                                                              it?.order_service_id ??
+                                                                                it
+                                                                                  ?.order_service
+                                                                                  ?.id ??
+                                                                                "",
+                                                                            ) ===
+                                                                              String(
+                                                                                service.id,
+                                                                              )) ||
+                                                                          (service.service_id !=
+                                                                            null &&
+                                                                            String(
+                                                                              it
+                                                                                ?.order_service
+                                                                                ?.service_id ??
+                                                                                it
+                                                                                  ?.orderService
+                                                                                  ?.service_id ??
+                                                                                "",
+                                                                            ) ===
+                                                                              String(
+                                                                                service.service_id,
+                                                                              ))),
+                                                                    ),
+                                                                ),
+                                                            );
+                                                          return coServices.map(
+                                                            (service) =>
+                                                              renderOrderServiceCard(
+                                                                service,
+                                                                coSplitPct /
+                                                                  100,
+                                                                true,
+                                                              ),
+                                                          );
+                                                        })()}
                                                       </div>
                                                     </>
                                                   );
@@ -6903,13 +7200,16 @@ const Page = () => {
           </DialogHeader>
           <div className="space-y-3 text-sm text-gray-700">
             <p>
-              This will transfer ownership of this co-agent&apos;s unpaid
-              invoice (and any linked unpaid service invoices for this order) to
-              the main agent.
+              This will transfer this co-agent&apos;s unpaid invoice(s) to the
+              main agent. Any already-paid co-agent services stay with the
+              co-agent.
             </p>
             <p className="text-xs text-gray-500">
-              Once paid, these invoices will sync to QuickBooks under the main
-              agent&apos;s customer account.
+              If the main agent has not paid yet, unpaid shares are merged into
+              the main agent&apos;s invoice so only one invoice syncs to
+              QuickBooks (with an audit note kept for history). If the main
+              agent has already paid, the unpaid share stays as a separate
+              Transferred invoice.
             </p>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-gray-700">

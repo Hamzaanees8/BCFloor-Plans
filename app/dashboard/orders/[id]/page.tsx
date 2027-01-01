@@ -545,6 +545,13 @@ function Page() {
       .catch((err) => console.log("Error fetching files data:", err));
   }, [orderId]);
 
+  const [transferSummary, setTransferSummary] = useState<{
+    has_transferred: boolean;
+    all_transferred: boolean;
+    owned_order_service_ids: number[];
+    owned_service_ids: number[];
+  } | null>(null);
+
   const fetchInvoices = () => {
     if (!orderData?.uuid || userType === "vendor") return;
     setInvoicesLoading(true);
@@ -552,6 +559,7 @@ function Page() {
       .then((res) => {
         const invs = Array.isArray(res.data) ? res.data : [];
         setInvoices(invs);
+        setTransferSummary(res?.transfer_summary || null);
         if (viewingInvoice) {
           const updated = invs.find((i: any) => i.uuid === viewingInvoice.uuid || i.id === viewingInvoice.id);
           if (updated) setViewingInvoice(updated);
@@ -1135,6 +1143,11 @@ function Page() {
               CANCELLED
             </span>
           )}
+          {transferSummary?.has_transferred && (
+            <span className="px-2 py-1 bg-indigo-100 text-indigo-800 text-xs font-semibold rounded-md border border-indigo-200 uppercase">
+              Transferred
+            </span>
+          )}
         </div>
         <div className="flex gap-[18px]">
           <Button
@@ -1150,7 +1163,8 @@ function Page() {
           </Button>
           {userType !== "vendor" && (
             <>
-              {orderData?.order_status !== "Cancelled" && (
+              {orderData?.order_status !== "Cancelled" &&
+                !transferSummary?.has_transferred && (
               <Button
                 onClick={() => {
                   setIsSubmitted(false);
@@ -1305,6 +1319,20 @@ function Page() {
           </div>
         </div>
       </div>
+      {transferSummary?.all_transferred ? (
+        <div className="w-full flex items-center justify-center py-20 font-alexandria px-4">
+          <div className="flex flex-col items-center justify-center p-8 border border-indigo-200 bg-indigo-50/70 rounded-lg max-w-md text-center shadow-sm">
+            <span className="text-[36px] mb-4">⇄</span>
+            <h2 className="text-[20px] font-bold text-indigo-950 mb-2">
+              Invoices &amp; Services Transferred
+            </h2>
+            <p className="text-[14px] text-indigo-900/80">
+              All of your invoices and services for this order have been
+              transferred to the main agent.
+            </p>
+          </div>
+        </div>
+      ) : (
       <Accordion
         type="multiple"
         defaultValue={["property", "additional", "statistics"]}
@@ -2287,6 +2315,7 @@ function Page() {
         </AccordionItem>
 
       </Accordion>
+      )}
 
       <Dialog open={showInvoicesModal} onOpenChange={setShowInvoicesModal}>
         <DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto overflow-x-hidden">
@@ -2330,6 +2359,14 @@ function Page() {
               });
 
               if (filteredList.length === 0) {
+                if (transferSummary?.all_transferred) {
+                  return (
+                    <div className="rounded-[6px] border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-center text-sm text-indigo-900">
+                      All of your invoices and services for this order have been
+                      transferred to the main agent.
+                    </div>
+                  );
+                }
                 return (
                   <p
                     className="text-center italic"
@@ -2393,6 +2430,19 @@ function Page() {
                           <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-semibold bg-gray-100 text-gray-600 uppercase border border-[#BBBBBB]">
                             {invoice.agent_type}{" "}
                             {splitPercentage ? `(${splitPercentage}%)` : ""}
+                          </span>
+                        )}
+                        {(invoice.original_agent_id ||
+                          invoice.transferred_at ||
+                          invoice.original_agent) && (
+                          <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-semibold bg-indigo-100 text-indigo-800 uppercase border border-indigo-300">
+                            Transferred
+                            {invoice.original_agent
+                              ? ` from ${
+                                  `${invoice.original_agent.first_name || ""} ${invoice.original_agent.last_name || ""}`.trim() ||
+                                  invoice.original_agent.email
+                                }`
+                              : ""}
                           </span>
                         )}
                       </div>
@@ -2620,6 +2670,19 @@ function Page() {
                     <span className="text-[13px] md:text-[15px] font-[500] text-gray-500 mt-1.5 break-all">
                       #{viewingInvoice?.invoice_number || viewingInvoice?.id}
                     </span>
+                    {(viewingInvoice?.original_agent_id ||
+                      viewingInvoice?.transferred_at ||
+                      viewingInvoice?.original_agent) && (
+                      <span className="mt-1.5 px-2 py-0.5 rounded-[4px] text-[10px] font-semibold bg-indigo-100 text-indigo-800 uppercase border border-indigo-300">
+                        Transferred
+                        {viewingInvoice?.original_agent
+                          ? ` from ${
+                              `${viewingInvoice.original_agent.first_name || ""} ${viewingInvoice.original_agent.last_name || ""}`.trim() ||
+                              viewingInvoice.original_agent.email
+                            }`
+                          : ""}
+                      </span>
+                    )}
                   </div>
 
                   <div className={`flex w-full md:w-auto md:ml-auto md:items-center gap-2 mt-4 md:mt-0 md:pr-4 ${userType === 'admin' ? 'flex-row' : 'flex-col md:flex-row items-start'}`}>

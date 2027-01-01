@@ -317,3 +317,40 @@ export function isSingleInvoicePaid(inv: any): boolean {
   return isInvoicePaid(inv);
 }
 
+/**
+ * Shared check for DIY / Sheet / Print services that do not require
+ * vendor media upload or completion before payment.
+ */
+export function isDIYOrPrintService(svc: any, orderServices?: any[]): boolean {
+  const candidates: any[] = [];
+  if (Array.isArray(orderServices) && svc) {
+    const matched = orderServices.filter(
+      (os: any) =>
+        (svc.order_service_uuid && os.uuid === svc.order_service_uuid) ||
+        (svc.uuid && os.uuid === svc.uuid) ||
+        (svc.id != null && os.id != null && String(os.id) === String(svc.id)) ||
+        (svc.service_id != null &&
+          String(os.service_id ?? os.service?.id) === String(svc.service_id)),
+    );
+    candidates.push(...matched);
+  }
+  if (svc) candidates.push(svc);
+
+  return candidates.some((row: any) => {
+    const typeStr = String(
+      row?.service?.type || row?.service_type || row?.type || "",
+    ).toLowerCase();
+    const nameStr = String(
+      row?.service?.name || row?.service_name || row?.custom || "",
+    ).toLowerCase();
+    return (
+      typeStr === "flyer" ||
+      typeStr === "tabloid" ||
+      typeStr === "design_and_print" ||
+      nameStr.includes("flyer") ||
+      nameStr.includes("tabloid") ||
+      nameStr.includes("print")
+    );
+  });
+}
+
