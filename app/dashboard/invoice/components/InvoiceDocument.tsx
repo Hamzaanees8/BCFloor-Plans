@@ -116,6 +116,15 @@ const InvoiceDocument = ({
 
   const isVendorInvoice = !!(invoice.vendor || invoice.vendor_details || invoice.vendor_id);
   const displayData = isEditing ? editData : invoice;
+  const effectiveTaxRate = parseFloat(String(displayData.tax_rate ?? invoice.tax_rate ?? 0)) || 0;
+  const vendorSettingsObj = invoice.vendor?.settings;
+  const isVendorTaxDisabled =
+    isVendorInvoice &&
+    (vendorSettingsObj?.tax_enabled === false ||
+      vendorSettingsObj?.tax_enabled === 0 ||
+      vendorSettingsObj?.tax_exempt === true ||
+      vendorSettingsObj?.tax_exempt === 1 ||
+      effectiveTaxRate <= 0);
   const paidAmount = parseFloat(displayData.paid_amount || invoice.paid_amount || 0);
   const refundedAmount = parseFloat(displayData.refunded_amount || invoice.refunded_amount || 0);
   const netPaid = Math.max(0, paidAmount - refundedAmount);
@@ -762,7 +771,7 @@ const InvoiceDocument = ({
                         </div>
 
                         {/* Middle row for editing: Tax toggles */}
-                        {isEditing && (
+                        {isEditing && !isVendorTaxDisabled && (
                           <div className="flex items-center gap-4 bg-gray-100/70 p-2 rounded text-xs">
                             <label className="flex items-center gap-1.5 cursor-pointer">
                               <Checkbox
@@ -950,26 +959,30 @@ const InvoiceDocument = ({
                           />
                         </td>
                         <td className="hidden md:table-cell py-3 md:py-4 text-center">
-                          <div className="flex flex-col items-center gap-1.5 text-[11px]">
-                            <label className="flex items-center gap-1 cursor-pointer">
-                              <Checkbox
-                                checked={gstEnabled}
-                                onCheckedChange={(val) => updateItem(idx, "gst_enabled", !!val)}
-                              />
-                              <span className="text-gray-600 font-medium">
-                                {isHstProvince ? "HST" : "GST"}
-                              </span>
-                            </label>
-                            {hasPst && (
+                          {isVendorTaxDisabled ? (
+                            <span className="text-[11px] text-gray-400 italic">No Tax</span>
+                          ) : (
+                            <div className="flex flex-col items-center gap-1.5 text-[11px]">
                               <label className="flex items-center gap-1 cursor-pointer">
                                 <Checkbox
-                                  checked={pstEnabled}
-                                  onCheckedChange={(val) => updateItem(idx, "pst_enabled", !!val)}
+                                  checked={gstEnabled}
+                                  onCheckedChange={(val) => updateItem(idx, "gst_enabled", !!val)}
                                 />
-                                <span className="text-gray-600 font-medium">PST</span>
+                                <span className="text-gray-600 font-medium">
+                                  {isHstProvince ? "HST" : "GST"}
+                                </span>
                               </label>
-                            )}
-                          </div>
+                              {hasPst && (
+                                <label className="flex items-center gap-1 cursor-pointer">
+                                  <Checkbox
+                                    checked={pstEnabled}
+                                    onCheckedChange={(val) => updateItem(idx, "pst_enabled", !!val)}
+                                  />
+                                  <span className="text-gray-600 font-medium">PST</span>
+                                </label>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="hidden md:table-cell py-3 md:py-4 text-right font-medium text-gray-900 px-2 md:px-4 text-xs md:text-sm">
                           <div className="flex items-center justify-end gap-2">
@@ -1105,28 +1118,41 @@ const InvoiceDocument = ({
         <div className="w-full md:w-80 space-y-2 md:space-y-3">
           <div className="flex justify-between text-xs md:text-sm">
             <span className="text-gray-500 font-medium uppercase tracking-wider text-[10px] md:text-xs">
-              Subtotal:
+              {isVendorInvoice ? "Billed Amount (Services):" : "Subtotal:"}
             </span>
             <span className="font-bold text-gray-900">
               $
-              {(() => {
-                const baseSubtotal = parseFloat(
+              {(
+                parseFloat(
                   String(isEditing ? editData.subtotal : invoice.subtotal || "0"),
-                ) || 0;
-                const travelAmt = parseFloat(
-                  String(
-                    isEditing
-                      ? (editData.travel_amount ??
-                          editData.items?.find((i: any) => i.type === "travel")
-                            ?.amount ??
-                          0)
-                      : (invoice.travel_amount ?? 0),
-                  ),
-                ) || 0;
-                return (baseSubtotal + travelAmt).toFixed(2);
-              })()}
+                ) || 0
+              ).toFixed(2)}
             </span>
           </div>
+
+          {(() => {
+            const travelAmt =
+              parseFloat(
+                String(
+                  isEditing
+                    ? (editData.travel_amount ??
+                        editData.items?.find((i: any) => i.type === "travel")
+                          ?.amount ??
+                        0)
+                    : (invoice.travel_amount ?? 0),
+                ),
+              ) || 0;
+            return travelAmt > 0 ? (
+              <div className="flex justify-between text-xs md:text-sm">
+                <span className="text-gray-500 font-medium uppercase tracking-wider text-[10px] md:text-xs">
+                  Travel:
+                </span>
+                <span className="font-bold text-gray-900">
+                  ${travelAmt.toFixed(2)}
+                </span>
+              </div>
+            ) : null;
+          })()}
 
           {/* Tax Breakdown */}
           {(() => {

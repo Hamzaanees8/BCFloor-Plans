@@ -209,6 +209,8 @@ interface VendorLocationData {
   vendorId: string | number;
   startLocationAddress: string;
   paymentPerKm: number;
+  travelPayMode?: string;
+  isBetweenAppointments?: boolean;
 }
 
 interface VendorPriceOption {
@@ -1031,11 +1033,18 @@ const Page = () => {
         return;
       }
 
+      const resolvedModeRaw = vendor?.settings?.travel_pay_mode || "inherit";
+      const resolvedBetween = resolveVendorTravelMode(
+        vendor?.settings?.travel_pay_mode,
+        orgOnlyBetweenAppointments,
+      );
       setVendorLocationData((prev) =>
         new Map(prev).set(vendorId, {
           vendorId,
           startLocationAddress,
           paymentPerKm,
+          travelPayMode: resolvedModeRaw,
+          isBetweenAppointments: resolvedBetween,
         }),
       );
 
@@ -1290,62 +1299,27 @@ const Page = () => {
 
       setTravelCosts(newTravelCosts);
 
-      // Compute exact completed-only travel total using the FULL day-wise chain
-      // (including earlier uncompleted/in-progress stops on the same day so a
-      // completed stop never loses its incoming leg and drops to 0 km), then sum
-      // ONLY legs whose destination order has a completed service.
-      const completedOrderIds = new Set(
-        withAddr.filter((u) => u.isCompleted).map((u) => u.orderId),
-      );
-      const allByOrder = new Map<
-        number,
-        { id: number; address: string; date: string; startTime: string }
-      >();
+      // Compute exact completed-only travel total directly from the per-service
+      // travel chain (newTravelCosts) so multi-slot orders with non-adjacent times
+      // on the same day (e.g. 11:00 and 16:45) never lose their later leg.
+      let completedKmRaw = 0;
+      let completedCostRaw = 0;
       withAddr.forEach((u) => {
-        if (!allByOrder.has(u.orderId)) {
-          allByOrder.set(u.orderId, {
-            id: u.orderId,
-            address: u.propertyAddress,
-            date: u.date || "",
-            startTime: u.startTime || "08:00",
-          });
+        if (!u.isCompleted) return;
+        const tc = newTravelCosts.get(`${u.orderId}-${u.serviceUuid}`);
+        if (tc) {
+          completedKmRaw += Number(tc.distance || 0);
+          completedCostRaw += Number(tc.travelCost || 0);
         }
       });
-
-      if (completedOrderIds.size > 0 && allByOrder.size > 0) {
-        const { legs: fullChainLegs } = buildDailyTravelLegs(
-          Array.from(allByOrder.values()),
-          {
-            startLocationAddress,
-            isBetweenAppointments,
-          },
-        );
-        const completedLegs = fullChainLegs.filter((leg) =>
-          completedOrderIds.has(Number(leg.stop.id)),
-        );
-        if (completedLegs.length > 0) {
-          const completedBatch = await batchCalculateTravelCosts(completedLegs);
-          const completedKm = parseFloat(completedBatch.totalDistance.toFixed(2));
-          const completedCost = parseFloat((completedKm * paymentPerKm).toFixed(2));
-          setCompletedTravelTotals((prev) => {
-            const next = new Map(prev);
-            next.set(vendorId, { cost: completedCost, km: completedKm });
-            return next;
-          });
-        } else {
-          setCompletedTravelTotals((prev) => {
-            const next = new Map(prev);
-            next.set(vendorId, { cost: 0, km: 0 });
-            return next;
-          });
-        }
-      } else {
-        setCompletedTravelTotals((prev) => {
-          const next = new Map(prev);
-          next.set(vendorId, { cost: 0, km: 0 });
-          return next;
+      setCompletedTravelTotals((prev) => {
+        const next = new Map(prev);
+        next.set(vendorId, {
+          cost: parseFloat(completedCostRaw.toFixed(2)),
+          km: parseFloat(completedKmRaw.toFixed(2)),
         });
-      }
+        return next;
+      });
 
       calculatedVendorIds.current.add(vendorId);
     } catch (error) {
@@ -2534,11 +2508,10 @@ const Page = () => {
                                       )}
                                     </div>
 
-                                    {/* All Time & Monthly Earnings Banner (Shifted ABOVE Invoices Table) */}
+                                    {/* Paid Invoices & Monthly Earnings Banner */}
                                     {(vendorInvoicesMap
                                       .get(vg.vendorId)
-                                      ?.some((inv) => inv.status === "paid") ||
-                                      vendorTotalEarnings.has(vg.vendorId)) && (
+                                      ?.some((inv) => inv.status === "paid")) && (
                                       <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded-lg text-left space-y-1 shadow-sm">
                                         {vendorInvoicesMap
                                           .get(vg.vendorId)
@@ -3142,8 +3115,29 @@ const Page = () => {
                                     const expectedGrandTotal =
                                       expectedServicesTotal + expectedTravelTotal;
 
+                                    const vendorLocMeta = vendorLocationData.get(vg.vendorId);
+                                    const activeModeText =
+                                      vendorLocMeta?.isBetweenAppointments === undefined
+                                        ? null
+                                        : vendorLocMeta.isBetweenAppointments
+                                          ? "Between Appointments Only"
+                                          : "Include Travel From Home";
+                                    const activeModeSource =
+                                      vendorLocMeta?.travelPayMode === "include_home" ||
+                                      vendorLocMeta?.travelPayMode === "between_appointments"
+                                        ? "Vendor override"
+                                        : "Org default";
+
                                     return (
                                       <div>
+                                        {activeModeText && (
+                                          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-700 font-medium">
+                                              Travel Mode: <strong>{activeModeText}</strong>
+                                              <span className="text-slate-500">({activeModeSource})</span>
+                                            </span>
+                                          </div>
+                                        )}
                                         {/* Compact Expected Unpaid Summary */}
                                         <div className="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
                                           <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 shadow-sm">

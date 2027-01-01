@@ -76,10 +76,6 @@ interface TourConfimation {
 import { useOptionalAppContext } from "@/app/context/AppContext";
 import { useOptionalWhiteLabel } from "@/app/context/Whitelabel";
 import { PublishTour, featureSheetService } from "../file-manager";
-import { GetOneOrder } from "../../orders/orders";
-import { GetInvoicesByOrder } from "@/app/dashboard/invoice/invoice_api";
-import { isMainInvoice } from "@/app/dashboard/invoice/invoice_utils";
-import { isPaidOrSucceeded } from "@/app/dashboard/billing/billing";
 import ActionNotificationPrompt from "@/components/ActionNotificationPrompt";
 import RuntimeEmailEditorModal from "@/components/RuntimeEmailEditorModal";
 import { RecipientRole } from "@/app/dashboard/global-settings/templates";
@@ -879,6 +875,103 @@ const TourConfirm = ({
 
   const tourUuid = filesData?.uuid;
 
+  const isServiceExemptFromTourPublish = React.useCallback((orderService: any) => {
+    const svc = orderService?.service;
+    const svcType = String(svc?.type || "").trim().toLowerCase();
+    if (["flyer", "tabloid", "design_and_print", "staging"].includes(svcType)) {
+      return true;
+    }
+
+    const categoryName = String(svc?.category?.name || "").trim().toLowerCase();
+    if (
+      categoryName &&
+      (categoryName.includes("staging") ||
+        categoryName.includes("sheet") ||
+        categoryName.includes("print") ||
+        categoryName.includes("flyer") ||
+        categoryName.includes("tabloid"))
+    ) {
+      return true;
+    }
+
+    return false;
+  }, []);
+
+  const publishEligibility = React.useMemo(() => {
+    if (userType === "admin") {
+      return { canPublish: true, unpaidRequiredNames: [] as string[] };
+    }
+
+    if (!orderData) {
+      return { canPublish: true, unpaidRequiredNames: [] as string[] };
+    }
+
+    if (parseBooleanSetting(orderData.release_media_before_payment, false)) {
+      return { canPublish: true, unpaidRequiredNames: [] as string[] };
+    }
+
+    const isOrderPaid =
+      String(orderData.payment_status || "").trim().toUpperCase() === "PAID";
+    const services = Array.isArray(orderData.services) ? orderData.services : [];
+
+    const unpaidRequiredNames: string[] = [];
+
+    for (const orderService of services) {
+      const status = String((orderService as any)?.status || "")
+        .trim()
+        .toLowerCase();
+      if (status === "cancelled" || status === "canceled") {
+        continue;
+      }
+
+      if (isServiceExemptFromTourPublish(orderService)) {
+        continue;
+      }
+
+      const mediaAccess = (orderService as any)?.media_access;
+      const servicePaymentStatus = String(
+        (orderService as any)?.payment_status || "",
+      )
+        .trim()
+        .toUpperCase();
+
+      const isRevoked = mediaAccess === false;
+      const isRefunded = servicePaymentStatus === "REFUNDED";
+      const isReleased = mediaAccess === true;
+      const isPaid = servicePaymentStatus === "PAID" || isOrderPaid;
+      const rawAmount = (orderService as any)?.amount;
+      const isFree =
+        rawAmount !== null &&
+        rawAmount !== undefined &&
+        rawAmount !== "" &&
+        Number.isFinite(Number(rawAmount)) &&
+        Number(rawAmount) <= 0;
+
+      const isCleared =
+        !isRevoked && !isRefunded && (isPaid || isReleased || isFree);
+
+      if (!isCleared) {
+        unpaidRequiredNames.push(orderService?.service?.name || "Service");
+      }
+    }
+
+    return {
+      canPublish: unpaidRequiredNames.length === 0,
+      unpaidRequiredNames,
+    };
+  }, [orderData, userType, isServiceExemptFromTourPublish]);
+
+  const isPublishBlockedByPayment =
+    !isPublished &&
+    userType !== "vendor" &&
+    userType !== "admin" &&
+    !publishEligibility.canPublish;
+
+  const publishBlockedTooltip =
+    publishEligibility.unpaidRequiredNames.length > 0
+      ? `Please pay for the required services before publishing: ${publishEligibility.unpaidRequiredNames.join(", ")}.`
+      : "Please pay for all required services before publishing this tour.";
+
   const handlePostTour = async () => {
     if (userType === "vendor") {
       toast.error("Vendors do not have permission to publish or unpublish tours.");
@@ -891,66 +984,14 @@ const TourConfirm = ({
       return;
     }
 
+    const nextStatus = !isPublished;
+    if (nextStatus && isPublishBlockedByPayment) {
+      toast.error(publishBlockedTooltip);
+      return;
+    }
+
     setIsPublishing(true);
     try {
-      const nextStatus = !isPublished;
-
-      if (nextStatus && userType !== "admin") {
-        if (!orderData?.uuid) {
-          throw new Error("Unable to verify payment status for this order.");
-        }
-
-        const latestOrderResponse = await GetOneOrder(token, orderData.uuid);
-        const latestOrder = latestOrderResponse?.data;
-        const isOrderPaid =
-          String(latestOrder?.payment_status || "")
-            .trim()
-            .toUpperCase() === "PAID";
-        const allowsPublishingBeforePayment = parseBooleanSetting(
-          latestOrder?.release_media_before_payment,
-          false,
-        );
-
-        let isMainInvoicePaid = false;
-        if (!isOrderPaid && !allowsPublishingBeforePayment) {
-          const invoicesResponse = await GetInvoicesByOrder(orderData.uuid);
-          if (invoicesResponse?.success === false || !Array.isArray(invoicesResponse?.data)) {
-            throw new Error("Unable to verify payment status for this order.");
-          }
-
-          const mainInvoices = invoicesResponse.data.filter(isMainInvoice);
-          isMainInvoicePaid =
-            mainInvoices.length > 0 &&
-            mainInvoices.every((invoice: any) => {
-              const status = String(invoice.status || "").trim().toLowerCase();
-              const refundedAmount = Number(invoice.refunded_amount) || 0;
-              const total = Number(invoice.total) || 0;
-              const netPaid =
-                (Number(invoice.paid_amount) || 0) - refundedAmount;
-
-              if (refundedAmount > 0) {
-                return total > 0 && netPaid >= total - 0.01;
-              }
-
-              return (
-                isPaidOrSucceeded(status) ||
-                (total > 0 && netPaid >= total - 0.01)
-              );
-            });
-        }
-
-        if (
-          !isOrderPaid &&
-          !isMainInvoicePaid &&
-          !allowsPublishingBeforePayment
-        ) {
-          toast.error(
-            "This order must be paid in full before the tour can be published.",
-          );
-          return;
-        }
-      }
-
       await PublishTour(token, tourUuid, nextStatus);
       setIsPublished(nextStatus);
       toast.success(
@@ -1049,6 +1090,22 @@ const TourConfirm = ({
                   </TooltipTrigger>
                   <TooltipContent>
                     Vendors do not have permission to publish or unpublish tours
+                  </TooltipContent>
+                </Tooltip>
+              ) : isPublishBlockedByPayment ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={0} className="inline-block cursor-not-allowed">
+                      <Button
+                        disabled
+                        className="w-[185px] opacity-60 cursor-not-allowed bg-gray-400 text-white hover:bg-gray-400"
+                      >
+                        Publish Tour
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    {publishBlockedTooltip}
                   </TooltipContent>
                 </Tooltip>
               ) : (

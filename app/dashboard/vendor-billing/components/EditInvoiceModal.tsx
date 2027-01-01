@@ -138,6 +138,16 @@ export default function EditInvoiceModal({
       0
     );
 
+    if (!taxRate || taxRate <= 0) {
+      return {
+        subtotal: subtotal.toFixed(2),
+        travel_amount: travelAmount.toFixed(2),
+        tax_amount: "0.00",
+        total: totalLines.toFixed(2),
+        tax_details: {},
+      };
+    }
+
     const normalizedProv = (province || "BC").toUpperCase().trim();
     const isHstProvince = ["ON", "ONTARIO", "NB", "NEW BRUNSWICK", "NL", "NEWFOUNDLAND", "NS", "NOVA SCOTIA", "PE", "PRINCE EDWARD ISLAND"].includes(normalizedProv);
     const hasPst = ["BC", "BRITISH COLUMBIA", "SK", "SASKATCHEWAN", "MB", "MANITOBA", "QC", "QUEBEC"].includes(normalizedProv);

@@ -175,7 +175,19 @@ export default function PendingItemsPage() {
                         .map((item) => item.service?.order?.id)
                         .filter(Boolean),
                 );
-                const ordersToCalculateTravel: any[] = [];
+                const pendingServiceUuids = new Set(
+                    pendingResponse.items
+                        .map((item) => item.service?.uuid)
+                        .filter(Boolean),
+                );
+                const ordersToCalculateTravel: {
+                    id: string;
+                    orderId: number;
+                    serviceUuid: string;
+                    address: string;
+                    date: string;
+                    startTime: string;
+                }[] = [];
 
                 allOrdersList.forEach((order: any) => {
                     if (String(order.order_status || "").toLowerCase() === "cancelled") return;
@@ -201,24 +213,34 @@ export default function PendingItemsPage() {
                             order.property?.province || order.property?.state,
                         country: order.property?.country,
                     });
-                    // Include all non-cancelled travel-required stops in the day chain
-                    // so an order never loses its incoming leg from an earlier stop;
-                    // we ONLY bill legs whose destination is in pendingOrderIds.
-                    const hasTravelRequiredSvc = order.services?.some((s: any) =>
-                        String(s?.status || "").toLowerCase() !== "cancelled" &&
-                        vendorSlots.some((slot: any) => String(slot.service_id) === String(s.service_id)) &&
-                        (s.service?.is_travel_required || s.is_travel_required)
-                    );
+                    if (!addr) return;
 
-                    if (addr && hasTravelRequiredSvc) {
-                        const firstSlot = vendorSlots[0];
+                    // Push ONE stop per travel-required service (NOT collapsed by orderId!)
+                    // so multi-slot orders with non-adjacent times on the same day
+                    // (e.g. 11:00 and 16:45) keep their later travel leg.
+                    const seenServiceIds = new Set<string>();
+                    vendorSlots.forEach((slot: any) => {
+                        const sidKey = String(slot.service_id);
+                        if (seenServiceIds.has(sidKey)) return;
+                        const svc = order.services?.find(
+                            (s: any) =>
+                                String(s?.status || "").toLowerCase() !== "cancelled" &&
+                                (String(s.service_id) === sidKey ||
+                                    String(s.service?.id) === sidKey),
+                        );
+                        if (!svc || !(svc.service?.is_travel_required || svc.is_travel_required)) {
+                            return;
+                        }
+                        seenServiceIds.add(sidKey);
                         ordersToCalculateTravel.push({
-                            id: order.id,
+                            id: `${order.id}-${svc.uuid || sidKey}`,
+                            orderId: order.id,
+                            serviceUuid: svc.uuid || "",
                             address: addr,
-                            date: firstSlot?.date || order.date || order.created_at?.split("T")[0] || "",
-                            startTime: firstSlot?.start_time || "08:00",
+                            date: slot?.date || order.date || order.created_at?.split("T")[0] || "",
+                            startTime: slot?.start_time || "08:00",
                         });
-                    }
+                    });
                 });
 
                 if (ordersToCalculateTravel.length > 0) {
@@ -227,10 +249,18 @@ export default function PendingItemsPage() {
                         startLocationAddress,
                         isBetweenAppointments,
                     });
-                    // Bill ONLY legs whose destination order is actually on this invoice.
-                    const tripLegs = allDayLegs.filter((leg) =>
-                        pendingOrderIds.has(Number(leg.stop.id)),
+                    const stopById = new Map(
+                        ordersToCalculateTravel.map((s) => [s.id, s]),
                     );
+                    // Bill ONLY legs whose destination service is actually on this invoice.
+                    const tripLegs = allDayLegs.filter((leg) => {
+                        const stop = stopById.get(String(leg.stop.id));
+                        if (!stop) return false;
+                        return (
+                            (stop.serviceUuid && pendingServiceUuids.has(stop.serviceUuid)) ||
+                            pendingOrderIds.has(Number(stop.orderId))
+                        );
+                    });
 
                     if (tripLegs.length > 0) {
                         try {
@@ -401,6 +431,16 @@ export default function PendingItemsPage() {
                 acc + (parseFloat(String(item.quantity || 1)) * parseFloat(String(item.unit_price || item.amount || 0)) || 0),
             0
         );
+
+        if (!taxRate || taxRate <= 0) {
+            return {
+                subtotal: subtotal.toFixed(2),
+                travel_amount: travelAmount.toFixed(2),
+                tax_amount: "0.00",
+                total: totalLines.toFixed(2),
+                tax_details: {},
+            };
+        }
 
         const normalizedProv = (province || "BC").toUpperCase().trim();
         const isHstProvince = ["ON", "ONTARIO", "NB", "NEW BRUNSWICK", "NL", "NEWFOUNDLAND", "NS", "NOVA SCOTIA", "PE", "PRINCE EDWARD ISLAND"].includes(normalizedProv);

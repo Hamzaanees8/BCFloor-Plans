@@ -378,7 +378,9 @@ const PortalSettings = React.forwardRef<
                                         </Label>
                                     </div>
                                     <p className="text-xs text-gray-500 ml-11">
-                                        When enabled, vendor travel compensation is calculated only between consecutive appointments on the same day. The first appointment of the day receives $0.00 travel pay.
+                                        {formState.only_pay_travel_between_appointments
+                                            ? "Vendor travel is calculated only between same-day appointments ($0.00 for the first stop)."
+                                            : "Vendor travel includes driving from home to the first appointment, then between same-day appointments."}
                                     </p>
                                 </div>
 
